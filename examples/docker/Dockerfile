@@ -1,5 +1,5 @@
 ARG TYPERB_VERSION=latest
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 FROM ghcr.io/type-rb/trb:${TYPERB_VERSION} AS typerb
 

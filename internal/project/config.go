@@ -17,7 +17,7 @@ import (
 const ConfigName = "trbconfig.jsonc"
 
 // DefaultGoVersion is the current Go toolchain supported by TypeRB.
-const DefaultGoVersion = "1.27.4"
+const DefaultGoVersion = "1.27.5"
 
 // Generated Go uses generic methods introduced in Go 1.27.
 const minimumGoVersion = "1.27"
