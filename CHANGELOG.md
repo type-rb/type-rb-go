@@ -2,6 +2,11 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.3 - 2026-12-09
+
+- The Go companion ships as `trbg` alongside Native v0.5.0-alpha.3.
+  The Node.js runtime used to test TypeScript output is now 26.14.0.
+
 ## 0.5.0-alpha.2 - 2026-11-25
 
 - The Go compiler remains available as `trbg` for Go, Ruby, and TypeScript
