@@ -41,6 +41,12 @@ class Node
 		@value = value
 		@next = nil
 	end
+	def select_from<T>(values: Array<T>): T
+		return values[@value]
+	end
+	def position(): Point
+		return Point.new(x: @value, y: @value + 1)
+	end
 	def link(value: Node)
 		@next = value
 	end
@@ -52,6 +58,13 @@ end
 describe("Values") do
 	test("record") do
 		expect(Point.new(x: 1, y: 2)).to_equal(Point.new(x: 1, y: 3))
+	end
+	test("method result") do
+		expect(Node.new(7).position()).to_be_nil()
+	end
+	test("generic method result") do
+		points := [Point.new(x: 1, y: 2), Point.new(x: 3, y: 4)]
+		expect(Node.new(1).select_from<Point>(points)).to_be_nil()
 	end
 	test("generic record") do
 		expect(Box<String>.new(value: "text")).to_be_nil()

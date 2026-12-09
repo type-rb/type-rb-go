@@ -2296,7 +2296,7 @@ func (g *generator) exprRaw(expression ir.Expression) string {
 					parts[index] = "__trbNativeUndefined(" + parts[index] + ")"
 				}
 			}
-			callee := g.expr(n.Callee)
+			callee := g.exprRaw(n.Callee)
 			if identifier, ok := n.Callee.(*ir.Identifier); ok {
 				callee = g.identifierName(identifier)
 			}
@@ -2335,7 +2335,8 @@ func (g *generator) exprRaw(expression ir.Expression) string {
 			}
 			return g.awaitCall(n, g.identifierName(identifier)+"("+args+")")
 		}
-		return g.awaitCall(n, g.expr(n.Callee)+"("+args+")")
+		// Inspect the result of the call. Wrapping its member reference detaches the receiver.
+		return g.awaitCall(n, g.exprRaw(n.Callee)+"("+args+")")
 	case *ir.EnumCall:
 		parts := make([]string, len(n.Arguments))
 		for index, argument := range n.Arguments {
@@ -2381,7 +2382,7 @@ func (g *generator) exprRaw(expression ir.Expression) string {
 		for index, argument := range n.Arguments {
 			arguments[index] = g.tsType(argument)
 		}
-		name := g.expr(n.Receiver)
+		name := g.exprRaw(n.Receiver)
 		if identifier, ok := n.Receiver.(*ir.Identifier); ok {
 			name = g.identifierName(identifier)
 			if g.topFunctions[identifier.Name] {

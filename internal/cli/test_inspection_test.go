@@ -88,6 +88,8 @@ func TestAssertionValuesUseAuthoredNamesAcrossBackends(t *testing.T) {
 				"nested generic record": "expected Box(value: Point(x: 1, y: 2)) to be nil",
 				"long array":            "expected [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, ...] to be nil",
 				"record":                "expected Point(x: 1, y: 2) to equal Point(x: 1, y: 3)",
+				"method result":         "expected Point(x: 7, y: 8) to be nil",
+				"generic method result": "expected Point(x: 3, y: 4) to be nil",
 				"generic record":        `expected Box(value: "text") to be nil`,
 				"nested array":          "expected [Point(x: 1, y: 2)] to be nil",
 				"hash":                  `expected {"a" => 1, "b" => 2} to be nil`,
