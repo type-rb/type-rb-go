@@ -2,6 +2,12 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.4 - 2026-12-11
+
+- TypeScript tests preserve method receivers when assertions inspect their
+  values. Calls that read instance state now behave as they do outside an
+  assertion.
+
 ## 0.5.0-alpha.3 - 2026-12-09
 
 - The Go companion ships as `trbg` alongside Native v0.5.0-alpha.3.
