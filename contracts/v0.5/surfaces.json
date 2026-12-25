@@ -6901,6 +6901,7 @@
       "TestRunNegativeIndexesArrayIndexAndRangeToArrayAcrossAvailableBackends (internal/cli/cli_test.go)",
       "TestRunNullableNarrowingAcrossAvailableBackends (internal/cli/cli_test.go)",
       "TestRunORMApplicationConformanceAcrossBackendsAndDatabases (internal/cli/orm_application_conformance_test.go)",
+      "TestRunORMAssociationTargetsRejectModifiedQueriesAcrossBackends (internal/cli/orm_association_write_test.go)",
       "TestRunORMBackedWebJSONAcrossBackends (internal/cli/orm_application_conformance_test.go)",
       "TestRunORMExpiredTransactionReturnsErrors (internal/cli/orm_result_transaction_runtime_test.go)",
       "TestRunORMNullableAssociationsAndRelationWritesAcrossBackends (internal/cli/orm_association_write_test.go)",
