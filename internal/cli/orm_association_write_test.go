@@ -411,6 +411,20 @@ def preload_modifiers(): DbResult<String>
 	return DbResult<String>::Ok(ids.join(","))
 end
 
+# A repeated declaration replaces the earlier one before it is checked.
+def replaced_preload(): DbResult<String>
+	paged := Team.order(id: :asc).preload(:members, Member.limit(0)).preload(:members, Member.where(id: 2))
+	filtered := Team.order(id: :asc).preload(:members, Member.where(id: 1)).preload(:members, Member.where(id: 2))
+	mut ids: Array<String> := []
+	[try paged.limit(1).all(), try filtered.limit(1).all()].each do |teams|
+		teams.each do |team|
+			members := try team.members
+			ids.push(members.map { |member| member.id.to_s() }.join("+"))
+		end
+	end
+	return DbResult<String>::Ok(ids.join(","))
+end
+
 def paged_preload(): DbResult<String>
 	teams := try Team.preload(:widened, Member.limit(0)).all()
 	return DbResult<String>::Ok(teams.size().to_s())
@@ -512,6 +526,7 @@ def main()
 	show("joined scope", joined_scope())
 	show("supplied targets", supplied_targets())
 	show("preload modifiers", preload_modifiers())
+	show("replaced preload", replaced_preload())
 	show("paged preload", paged_preload())
 	show("paged unscoped preload", paged_unscoped_preload())
 	show("chosen delete", chosen_delete())
@@ -547,6 +562,7 @@ transaction scopes 21,00,00
 joined scope 2
 supplied targets 0,1,0,1,0,1 10,00,00
 preload modifiers 2,1,2,1
+replaced preload 2,2
 paged preload invalid
 paged unscoped preload invalid
 chosen delete invalid

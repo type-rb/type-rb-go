@@ -676,7 +676,7 @@ export function offset(source: TrbOrmQuery, value: number): TrbOrmQuery { return
 export function lock(source: TrbOrmQuery): TrbOrmQuery { return { ...cloneQuery(source), lock: true }; }
 export function distinct(source: TrbOrmQuery): TrbOrmQuery { return { ...cloneQuery(source), distinct: true }; }
 export function preload(source: TrbOrmQuery, association: string, target?: TrbOrmQuery): TrbOrmQuery {
-  return { ...cloneQuery(source), preloads: [...source.preloads, { association, query: target }] };
+  return { ...cloneQuery(source), preloads: replacePreloads(source.preloads, [{ association, query: target }]) };
 }
 export function select<T>(source: TrbOrmQuery, column: string): TrbOrmSubquery<T> { return { query: cloneQuery(source), column }; }
 export function group(source: TrbOrmQuery, column: string): TrbOrmGroupedQuery { return { query: cloneQuery(source), column, having: null }; }
@@ -702,8 +702,17 @@ function combineQueries(base: TrbOrmQuery, added: TrbOrmQuery): TrbOrmQuery {
     model: added.model, transaction: base.transaction, predicate: combine("and", base.predicate, added.predicate),
     joins: [...base.joins, ...added.joins], orders: [...base.orders, ...added.orders],
     limit: added.limit ?? base.limit, offset: added.offset ?? base.offset,
-    lock: base.lock || added.lock, distinct: base.distinct || added.distinct, preloads: [...base.preloads, ...added.preloads],
+    lock: base.lock || added.lock, distinct: base.distinct || added.distinct, preloads: replacePreloads(base.preloads, added.preloads),
   };
+}
+// The latest declaration of an association replaces an earlier one in place.
+function replacePreloads(current: TrbOrmPreload[], added: TrbOrmPreload[]): TrbOrmPreload[] {
+  const entries = [...current];
+  for (const entry of added) {
+    const index = entries.findIndex(existing => existing.association === entry.association);
+    if (index < 0) entries.push(entry); else entries[index] = entry;
+  }
+  return entries;
 }
 // A join or existence check uses only the target's conditions.
 function associationConditions(owner: string, name: string, target?: TrbOrmQuery): TrbOrmQuery {

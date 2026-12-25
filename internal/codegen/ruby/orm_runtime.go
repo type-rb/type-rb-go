@@ -330,7 +330,7 @@ module TrbOrmRuntime
 			association = TrbOrmRuntime.association!(@metadata, name)
 			TrbOrmRuntime.invalid!("association is not preloadable") unless association.preloadable
 			target_query ||= TrbOrmRuntime.query_by_name(association.target)
-			copy(preloads: @preloads + [[association, target_query]])
+			copy(preloads: TrbOrmRuntime.replace_preloads(@preloads, [[association, target_query]]))
 		end
 
 		def all_result
@@ -930,8 +930,17 @@ module TrbOrmRuntime
 				row_offset: added.row_offset.nil? ? base.row_offset : added.row_offset,
 				distinct: base.distinct_rows? || added.distinct_rows?,
 				lock: base.lock_rows? || added.lock_rows?,
-				preloads: base.preloads + added.preloads,
+				preloads: replace_preloads(base.preloads, added.preloads),
 			)
+		end
+
+		# The latest declaration of an association replaces an earlier one in place.
+		def replace_preloads(current, added)
+			added.reduce(current.dup) do |entries, entry|
+				index = entries.index { |existing| existing.fetch(0).name == entry.fetch(0).name }
+				index.nil? ? entries.push(entry) : entries[index] = entry
+				entries
+			end
 		end
 
 		# A join or existence check uses only the target's conditions.
