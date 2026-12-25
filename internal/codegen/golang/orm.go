@@ -715,7 +715,7 @@ func (g *generator) ormThroughAssociationQuery(member *ir.Member, source orminte
 	targetQualifier := g.ormModelQualifier(target)
 	targetScope := targetQualifier + goORMUsing(target) + "(" + transaction + ")"
 	query := targetQualifier + goORMJoin(target) + "(" + targetScope + ", " + join + ")"
-	return g.ormAssociationScope(association, target, query)
+	return g.ormOwnedAssociationScope(association, target, query)
 }
 
 // ormAssociationKey renders the predicate arguments that match related rows. A
@@ -730,15 +730,16 @@ func (g *generator) ormAssociationKey(source ormintegration.Model, receiver, sou
 	return "[]string{" + strconv.Quote(targetColumn) + "}, []string{" + strconv.Quote(operator) + "}, []any{" + value + "}"
 }
 
-// ormOwnedAssociationScope applies the declared scope without letting it select
-// rows that belong to another owner.
+// ormOwnedAssociationScope evaluates the declared scope on a new query, as
+// preloads and joins do. The owner's conditions, joins and transaction are added
+// afterwards, so no scope expression can discard them.
 func (g *generator) ormOwnedAssociationScope(association ormintegration.Association, target ormintegration.Model, query string) string {
-	scoped := g.ormAssociationScope(association, target, "trbOrmOwned")
-	if scoped == "trbOrmOwned" {
+	unscoped := g.ormModelQualifier(target) + goORMWhere(target) + "([]string{}, []string{}, []any{})"
+	scoped := g.ormAssociationScope(association, target, unscoped)
+	if scoped == unscoped {
 		return query
 	}
-	queryType := g.ormModelQualifier(target) + goORMQueryType(target)
-	return "func(trbOrmOwned " + queryType + ") " + queryType + " { return " + g.ormModelQualifier(target) + goORMQueryWithin(target) + "(trbOrmOwned, " + scoped + ") }(" + query + ")"
+	return g.ormModelQualifier(target) + goORMQueryWithin(target) + "(" + query + ", " + scoped + ")"
 }
 
 func (g *generator) ormAssociationScope(association ormintegration.Association, target ormintegration.Model, query string) string {
@@ -1799,6 +1800,8 @@ func (g *generator) ormModelRuntime(manifest *ormintegration.Manifest, adapter o
 	g.line("func " + goORMQueryWithin(model) + "(owned " + queryType + ", scoped " + queryType + ") " + queryType + " {")
 	g.indent++
 	g.line("scoped.predicate = " + goORMCombinePredicates(model) + "(\"and\", owned.predicate, scoped.predicate)")
+	g.line("scoped.joins = append(append([]" + g.ormLifecycleAlias() + ".TrbOrmJoin(nil), owned.joins...), scoped.joins...)")
+	g.line("scoped.scope, scoped.transaction = owned.scope, owned.transaction")
 	g.line("return scoped")
 	g.indent--
 	g.line("}")

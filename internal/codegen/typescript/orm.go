@@ -1075,13 +1075,18 @@ function associationQuery(value: any, ownerName: string, associationName: string
     // The target need not declare an inverse association for this join.
     const inward: TrbOrmAssociation = { name: source.name, kind: "belongs_to", target: middle.name, sourceColumn: source.targetColumn, targetColumn: source.sourceColumn, inverse: "", through: "", source: "", dependent: "" };
     target.joins.push({ kind: "INNER JOIN", association: source.name, relation: inward, query: where(query(middle.name), [through.targetColumn], ["="], [associationKey(value, through.sourceColumn)]) });
-    return associationScope(relation, target);
+    return ownedScope(relation, target);
   }
   const target = transactionValue === null ? query(relation.target) : using(relation.target, transactionValue);
   const owned = where(target, [relation.targetColumn], ["="], [associationKey(value, relation.sourceColumn)]);
+  return ownedScope(relation, owned);
+}
+// The scope starts from a new query, as in a join. The owner's conditions, joins
+// and transaction are added afterwards so that it cannot discard them.
+function ownedScope(relation: TrbOrmAssociation, owned: TrbOrmQuery): TrbOrmQuery {
   if (relation.scope === undefined) return owned;
-  // The scope may narrow the owner's rows but not select other rows.
-  const scoped = associationScope(relation, owned); return { ...cloneQuery(scoped), predicate: combine("and", owned.predicate, scoped.predicate) };
+  const scoped = cloneQuery(associationScope(relation, query(relation.target)));
+  return { ...scoped, predicate: combine("and", owned.predicate, scoped.predicate), joins: [...owned.joins, ...scoped.joins], transaction: owned.transaction };
 }
 export function associationRelation(value: any, ownerName: string, associationName: string): TrbOrmQuery { return associationQuery(value, ownerName, associationName); }
 function associationCache(value: object): Map<string, { loaded: boolean; value: unknown }> { let cache = __trbOrmAssociations.get(value); if (cache === undefined) { cache = new Map(); __trbOrmAssociations.set(value, cache); } return cache; }

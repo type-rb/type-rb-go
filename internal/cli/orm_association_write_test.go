@@ -70,6 +70,9 @@ empty.badges
 empty.widened
 empty.destroy()
 Member.where(team_code: nil).count()
+first := Team.find(1) catch |error|; puts(error.message); nil; end
+first.widened_query().count()
+first.chosen_badges
 :quit
 `
 	var stdout, stderr bytes.Buffer
@@ -84,6 +87,9 @@ DbResult::Ok(value: []) : DbResult<Array<Badge>>
 DbResult::Ok(value: []) : DbResult<Array<Member>>
 DbResult::Ok(value: true) : DbResult<Boolean>
 DbResult::Ok(value: 2) : DbResult<Integer>
+#<Team code: "x", id: 1> : Team?
+DbResult::Ok(value: 2) : DbResult<Integer>
+DbResult::Ok(value: [#<Badge id: 10, member_id: 1>]) : DbResult<Array<Badge>>
 `
 	if stdout.String() != want || stderr.Len() != 0 {
 		t.Fatalf("unexpected REPL output\nwant:\n%s\ngot:\n%s\nstderr:\n%s", want, stdout.String(), stderr.String())
@@ -144,7 +150,7 @@ func ormAssociationWriteProject(t *testing.T, mode, source string) *project.Conf
 	return config
 }
 
-const ormAssociationWriteModels = `import { Database, DbErrorKind, DbResult, Model, belongs_to, has_many, has_one } from trb/orm
+const ormAssociationWriteModels = `import { Database, DbError, DbErrorKind, DbResult, Model, belongs_to, has_many, has_one } from trb/orm
 
 class Team < Model
 	has_many(Member, foreign_key: :team_code, references: :code, dependent: :delete)
@@ -152,9 +158,12 @@ class Team < Model
 		members.where(mentor_id: nil)
 	end
 	has_many(Member, name: :widened, foreign_key: :team_code, references: :code) do |members|
-		members.or(Member.where(active: true))
+		members.where(active: true).or(Member.where(mentor_id: nil))
 	end
 	has_many(Badge, through: :members)
+	has_many(Badge, name: :chosen_badges, through: :members, source: :badge) do |_badges|
+		Badge.where(id: [10, 12])
+	end
 end
 
 class Member < Model
@@ -174,7 +183,9 @@ class Note < Model
 end
 class Club < Model
 	has_many(Player, foreign_key: :club_code, references: :code, dependent: :nullify)
-	has_many(Fan, foreign_key: :club_code, references: :code, dependent: :destroy)
+	has_many(Fan, foreign_key: :club_code, references: :code, dependent: :destroy) do |_fans|
+		Fan.where("id", ">", 0)
+	end
 	has_many(Coach, foreign_key: :club_code, references: :code, dependent: :restrict)
 end
 
@@ -308,14 +319,60 @@ def destroy_unkeyed_team(): DbResult<String>
 	return DbResult<String>::Ok(destroyed.to_s() + "," + members.to_s())
 end
 
-def widened_teams(): DbResult<String>
+# A scope that starts another query still belongs to its owner, its join and its
+# transaction.
+def scoped_sizes(teams: Array<Team>): DbResult<String>
 	mut parts: Array<String> := []
-	teams := try Team.order(id: :asc).all()
 	teams.each do |team|
 		members := try team.widened
-		parts.push(members.size().to_s())
+		badges := try team.chosen_badges
+		parts.push(members.size().to_s() + badges.size().to_s())
 	end
 	return DbResult<String>::Ok(parts.join(","))
+end
+
+def lazy_scopes(): DbResult<String>
+	return scoped_sizes(try Team.order(id: :asc).all())
+end
+
+def preloaded_scopes(): DbResult<String>
+	return scoped_sizes(try Team.order(id: :asc).preload(:widened).preload(:chosen_badges).all())
+end
+
+def transaction_scopes(): DbResult<String>
+	return Database.transaction() do |transaction|
+		try scoped_sizes(try Team.using(transaction).order(id: :asc).all())
+	end
+end
+
+def joined_scope(): DbResult<String>
+	return count_text(try Team.join(:widened).count())
+end
+
+def chosen_delete(): DbResult<String>
+	team := try Team.find(1)
+	if team == nil
+		return DbResult<String>::Ok("missing")
+	end
+	return count_text(try team.chosen_badges_query().delete_all())
+end
+
+def abandoned_destroy(): DbResult<Boolean>
+	return Database.transaction() do |transaction|
+		club := try Club.using(transaction).find(1)
+		if club != nil
+			_destroyed := try club.destroy()
+		end
+		try DbResult<Boolean>::Err(DbError.new(kind: DbErrorKind::Constraint, message: "stop"))
+	end
+end
+
+def rolled_back_destroy(): DbResult<String>
+	message := abandoned_destroy() catch |error|
+		puts("abandoned " + error.message)
+		false
+	end
+	return DbResult<String>::Ok(message.to_s() + "," + (try Fan.count()).to_s())
 end
 
 def transaction_through(): DbResult<String>
@@ -377,7 +434,12 @@ def main()
 	show("lazy badges", lazy_badges())
 	show("preloaded badges", preloaded_badges())
 	show("unmatched", unmatched_member())
-	show("widened", widened_teams())
+	show("lazy scopes", lazy_scopes())
+	show("preloaded scopes", preloaded_scopes())
+	show("transaction scopes", transaction_scopes())
+	show("joined scope", joined_scope())
+	show("chosen delete", chosen_delete())
+	show("rolled back destroy", rolled_back_destroy())
 	show("transaction", transaction_through())
 	show("limit", limited_delete())
 	show("order", ordered_delete())
@@ -403,7 +465,13 @@ preloaded members 1-b,11b,-2-,--b
 lazy badges 1,1,-
 preloaded badges 1,1,-
 unmatched --b
-widened 2,0,0
+lazy scopes 21,00,00
+preloaded scopes 21,00,00
+transaction scopes 21,00,00
+joined scope 2
+chosen delete invalid
+abandoned stop
+rolled back destroy false,2
 transaction 2,0,0
 limit invalid
 order invalid

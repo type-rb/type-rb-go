@@ -220,8 +220,11 @@ Associations use the same Result rules. `user.posts` and `post.author` return a
 fills the same cache. `load()` and `reload()` also return `DbResult`; `loaded?()`
 remains an ordinary Boolean cache query.
 An owner whose association key is `nil` has no related rows, even when other
-rows also store SQL `NULL` in that key. An association scope can narrow an
-owner's related rows but cannot add rows that belong to another owner.
+rows also store SQL `NULL` in that key. An association scope receives a new
+query of the target model, and the owner's key, joins, and transaction are added
+to its result. A scope such as `posts.where(pinned: true).or(Post.where(draft:
+false))` therefore selects only the owner's rows in lazy reads, preloads, and
+joins. Calling `or` on the parameter itself has no left condition and fails.
 
 ```trb
 import { DbResult } from trb/orm

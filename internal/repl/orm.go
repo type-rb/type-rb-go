@@ -2169,7 +2169,7 @@ func (e *Evaluator) ormAssociationQuery(typ types.Type, model ormintegration.Mod
 		if scope, scopeOK := object.Fields["@__trb_orm_query_scope"].Data.(*ormQueryValue); scopeOK {
 			query.transaction = scope.transaction
 		}
-		scoped, err := e.ormAssociationScope(query, association, model.ModulePath)
+		scoped, err := e.ormOwnedAssociationScope(query, association, model.ModulePath)
 		if err != nil {
 			return Value{}, err
 		}
@@ -2187,14 +2187,20 @@ func (e *Evaluator) ormAssociationQuery(typ types.Type, model ormintegration.Mod
 	return ormQueryResult(typ, scoped), nil
 }
 
-// ormOwnedAssociationScope applies the declared scope without letting it select
-// rows that belong to another owner.
+// ormOwnedAssociationScope evaluates the declared scope on a new query, as
+// preloads and joins do. The owner's conditions, joins and transaction are added
+// afterwards, so no scope expression can discard them.
 func (e *Evaluator) ormOwnedAssociationScope(query *ormQueryValue, association ormintegration.Association, module string) (*ormQueryValue, error) {
-	scoped, err := e.ormAssociationScope(query, association, module)
-	if err != nil || association.Scope == nil {
-		return scoped, err
+	if association.Scope == nil {
+		return query, nil
+	}
+	scoped, err := e.ormAssociationScope(&ormQueryValue{model: query.model}, association, module)
+	if err != nil {
+		return nil, err
 	}
 	scoped.predicate = ormCombinePredicates("and", query.predicate, scoped.predicate)
+	scoped.joins = append(append([]ormJoin(nil), query.joins...), scoped.joins...)
+	scoped.transaction = query.transaction
 	return scoped, nil
 }
 

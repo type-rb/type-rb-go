@@ -457,6 +457,14 @@ func (g *generator) ormDestroyRuntime(model ormintegration.Model) {
 	g.line("func " + core + "(value *" + modelName + ", transaction " + transactionType + ") " + g.ormResultType(booleanType) + " {")
 	g.indent++
 	for _, association := range model.Associations {
+		// A scope that starts another query reads the ambient execution scope.
+		if association.Dependent != "" && association.Scope != nil {
+			g.line("__trbScope := value." + goORMQueryScopeField() + ".scope")
+			g.line("_ = __trbScope")
+			break
+		}
+	}
+	for _, association := range model.Associations {
 		if association.Dependent == "" {
 			continue
 		}
