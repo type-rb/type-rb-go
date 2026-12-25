@@ -457,6 +457,14 @@ func (g *generator) ormDestroyRuntime(model ormintegration.Model) {
 	g.line("func " + core + "(value *" + modelName + ", transaction " + transactionType + ") " + g.ormResultType(booleanType) + " {")
 	g.indent++
 	for _, association := range model.Associations {
+		// A scope that starts another query reads the ambient execution scope.
+		if association.Dependent != "" && association.Scope != nil {
+			g.line("__trbScope := value." + goORMQueryScopeField() + ".scope")
+			g.line("_ = __trbScope")
+			break
+		}
+	}
+	for _, association := range model.Associations {
 		if association.Dependent == "" {
 			continue
 		}
@@ -466,8 +474,8 @@ func (g *generator) ormDestroyRuntime(model ormintegration.Model) {
 		}
 		qualifier := g.ormModelQualifier(target)
 		query := qualifier + goORMUsing(target) + "(transaction)"
-		query = qualifier + goORMQueryWhere(target) + "(" + query + ", []string{" + strconv.Quote(association.TargetColumn) + "}, []string{\"=\"}, []any{value." + goORMColumnGetter(association.SourceColumn) + "()})"
-		query = g.ormAssociationScope(association, target, query)
+		query = qualifier + goORMQueryWhere(target) + "(" + query + ", " + g.ormAssociationKey(model, "value", association.SourceColumn, association.TargetColumn) + ")"
+		query = g.ormScopedQuery(association, target, query)
 		variable := "dependent" + goIdentifier(association.Name, true)
 		switch association.Dependent {
 		case ormintegration.DependentRestrict:

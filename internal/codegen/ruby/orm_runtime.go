@@ -256,7 +256,22 @@ module TrbOrmRuntime
 
 		def or_query(other)
 			TrbOrmRuntime.invalid!("or() requires queries for the same model") unless other.is_a?(Query) && other.metadata.name == @metadata.name
-			copy(predicate: ["or", @predicate || ["true"], other.predicate || ["true"]])
+			TrbOrmRuntime.invalid!("ORM or requires conditions on both queries") if @predicate.nil? || other.predicate.nil?
+			TrbOrmRuntime.invalid!("ORM or requires unmodified predicate queries; apply distinct, joins, order, limit, offset, lock, and preload after or") if modified? || other.modified?
+			TrbOrmRuntime.invalid!("ORM or requires queries from the same transaction scope") unless @transaction.equal?(other.transaction)
+			copy(predicate: ["or", @predicate, other.predicate])
+		end
+
+		def modified?
+			!@orders.empty? || !@joins.empty? || !@preloads.empty? || !@row_limit.nil? || !@row_offset.nil? || @distinct || @lock
+		end
+
+		def distinct_rows?
+			@distinct
+		end
+
+		def lock_rows?
+			@lock
 		end
 
 		def distinct_rows
@@ -315,7 +330,7 @@ module TrbOrmRuntime
 			association = TrbOrmRuntime.association!(@metadata, name)
 			TrbOrmRuntime.invalid!("association is not preloadable") unless association.preloadable
 			target_query ||= TrbOrmRuntime.query_by_name(association.target)
-			copy(preloads: @preloads + [[association.name, target_query]])
+			copy(preloads: TrbOrmRuntime.replace_preloads(@preloads, [[association, target_query]]))
 		end
 
 		def all_result
@@ -424,11 +439,22 @@ module TrbOrmRuntime
 		end
 
 		def update_all_result(values)
-			TrbOrmRuntime.result { TrbOrmRuntime.update_query(self, values) }
+			TrbOrmRuntime.result do
+				reject_bulk_modifiers!("update")
+				TrbOrmRuntime.update_query(self, values)
+			end
 		end
 
 		def delete_all_result
-			TrbOrmRuntime.result { TrbOrmRuntime.delete_query(self) }
+			TrbOrmRuntime.result do
+				reject_bulk_modifiers!("delete")
+				TrbOrmRuntime.delete_query(self)
+			end
+		end
+
+		def reject_bulk_modifiers!(operation)
+			return unless modified?
+			TrbOrmRuntime.invalid!("database bulk " + operation + " does not accept distinct, joins, order, limit, offset, lock, or preload")
 		end
 
 		def destroy_all_result
@@ -886,15 +912,60 @@ module TrbOrmRuntime
 			metadata.associations.find { |association| association.name == name } || invalid!("unknown ORM association " + metadata.name + "." + name)
 		end
 
+		# The scope starts from a new query. Supplied conditions are combined with it
+		# afterwards so that it cannot discard them.
 		def association_target_query(association, target_query = nil)
 			target_query ||= query_by_name(association.target)
 			invalid!("association query targets the wrong model") unless target_query.metadata.name == association.target
-			association.scope.nil? ? target_query : association.scope.call(target_query)
+			association.scope.nil? ? target_query : combine_queries(target_query, association.scope.call(query_by_name(association.target)))
+		end
+
+		def combine_queries(base, added)
+			added.copy(
+				transaction: base.transaction,
+				predicate: and_predicates(base.predicate, added.predicate),
+				joins: base.joins + added.joins,
+				orders: base.orders + added.orders,
+				row_limit: added.row_limit.nil? ? base.row_limit : added.row_limit,
+				row_offset: added.row_offset.nil? ? base.row_offset : added.row_offset,
+				distinct: base.distinct_rows? || added.distinct_rows?,
+				lock: base.lock_rows? || added.lock_rows?,
+				preloads: replace_preloads(base.preloads, added.preloads),
+			)
+		end
+
+		# The latest declaration of an association replaces an earlier one in place.
+		def replace_preloads(current, added)
+			added.reduce(current.dup) do |entries, entry|
+				index = entries.index { |existing| existing.fetch(0).name == entry.fetch(0).name }
+				index.nil? ? entries.push(entry) : entries[index] = entry
+				entries
+			end
+		end
+
+		# A join or existence check uses only the target's conditions.
+		def association_conditions(association, target_query)
+			unless target_query.nil?
+				invalid!("ORM association predicate query must not have a transaction scope; scope the base query instead") unless target_query.transaction.nil?
+				invalid!("ORM association predicate query accepts only where, not, and or") if target_query.modified? || exists_predicate?(target_query.predicate)
+			end
+			target = association_target_query(association, target_query)
+			return target if association.scope.nil?
+			invalid!("ORM association scope must not have a transaction scope; scope the base query instead") unless target.transaction.nil?
+			unusable = !target.row_limit.nil? || !target.row_offset.nil? || target.lock_rows? || !target.joins.empty? || exists_predicate?(target.predicate)
+			invalid!("ORM association scope accepts filters, order, distinct, and preload only") if unusable
+			target
+		end
+
+		def exists_predicate?(value)
+			return false unless value.is_a?(Array)
+			return true if ["exists", "not_exists"].include?(value.first) && value[1].is_a?(Query)
+			value.any? { |item| exists_predicate?(item) }
 		end
 
 		def association_joins(metadata, name, kind, target_query = nil)
 			association = association!(metadata, name)
-			target_query = association_target_query(association, target_query)
+			target_query = association_conditions(association, target_query)
 			if association.through.empty?
 				target = metadata_by_name(association.target)
 				return [{ kind: kind, table: target.table, left_table: metadata.table, left_column: association.source_column, right_column: association.target_column, target_model: target.name, predicate: target_query.predicate }]
@@ -910,7 +981,7 @@ module TrbOrmRuntime
 		end
 
 		def correlated_association_query(metadata, association, target_query = nil)
-			target = association_target_query(association, target_query)
+			target = association_conditions(association, target_query)
 			if association.through.empty?
 				return target.where([[association.target_column, "=", RawColumn.new(metadata.table, association.source_column)]])
 			end
@@ -924,6 +995,10 @@ module TrbOrmRuntime
 		end
 
 		def association_query(model, name)
+			association_target_query(association!(metadata(model), name), owner_query(model, name))
+		end
+
+		def owner_query(model, name)
 			metadata = metadata(model)
 			association = association!(metadata, name)
 			if !association.through.empty?
@@ -935,11 +1010,12 @@ module TrbOrmRuntime
 				predicate = [middle.table, through.target_column, "=", model.instance_variable_get("@" + through.source_column)]
 				query = query_by_name(association.target).copy(joins: [join], predicate: ["qualified", predicate])
 			else
-				query = query_by_name(association.target).where([[association.target_column, "=", model.instance_variable_get("@" + association.source_column)]])
+				key = model.instance_variable_get("@" + association.source_column)
+				# A null key identifies no row, unlike an IS NULL comparison.
+				query = query_by_name(association.target).where([[association.target_column, "=", key.nil? ? [] : key]])
 			end
 			transaction = model.instance_variable_get(:@__trb_orm_transaction)
-			query = query.using(transaction) unless transaction.nil?
-			association_target_query(association, query)
+			transaction.nil? ? query : query.using(transaction)
 		end
 
 		def association_loaded?(model, name)
@@ -963,11 +1039,16 @@ module TrbOrmRuntime
 		end
 
 		def apply_preloads(models, preloads)
+			preloads = preloads.map do |association, target_query|
+				target = association_target_query(association, target_query)
+				invalid!("ORM preload query must not have a transaction scope; scope the base query instead") unless target.transaction.nil?
+				invalid!("ORM preload query does not accept limit, offset, or lock") if !target.row_limit.nil? || !target.row_offset.nil? || target.lock_rows?
+				[association, target]
+			end
 			models.each do |model|
-				preloads.each do |name, target_query|
-					association = association!(metadata(model), name)
-					query = association_query(model, name)
-					query = merge_target_query(query, target_query)
+				preloads.each do |association, target|
+					name = association.name
+					query = combine_queries(owner_query(model, name), target)
 					loaded = association.kind == "belongs_to" ? query.first_result : query.all_result
 					raise Failure.new(loaded.error) if loaded.is_a?(Result::Err)
 					value = loaded.value
@@ -979,16 +1060,6 @@ module TrbOrmRuntime
 					model.instance_variable_set("@__trb_association_" + name + "_loaded", true)
 				end
 			end
-		end
-
-		def merge_target_query(base, target)
-			invalid!("preload query targets the wrong model") unless base.metadata.name == target.metadata.name
-			base.copy(
-				predicate: and_predicates(base.predicate, target.predicate), joins: base.joins + target.joins,
-				selections: target.selections, group_column: target.group_column, having: target.having,
-				orders: target.orders, row_limit: target.row_limit, row_offset: target.row_offset,
-				preloads: target.preloads,
-			)
 		end
 
 		def equality_values(predicate)

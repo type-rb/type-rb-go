@@ -52,7 +52,10 @@ func (g *generator) ormWhereExists(call *ir.Call, negated bool) string {
 		targetQuery = g.expr(call.Arguments[1].Value)
 	}
 	if association.Scope != nil {
-		targetQuery = g.ormAssociationScope(association, target, targetQuery)
+		if len(call.Arguments) > 1 {
+			targetQuery = g.ormModelQualifier(target) + goORMAssociationConditions(target) + "(" + targetQuery + ")"
+		}
+		targetQuery = g.ormScopedQuery(association, target, targetQuery)
 		predicate = g.ormModelQualifier(target) + goORMAssociationFilterPredicate(target) + "(" + targetQuery + ")"
 	} else if len(call.Arguments) > 1 {
 		predicate = g.ormModelQualifier(target) + goORMAssociationPredicate(target) + "(" + targetQuery + ")"

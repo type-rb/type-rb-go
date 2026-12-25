@@ -219,6 +219,15 @@ Associations use the same Result rules. `user.posts` and `post.author` return a
 `DbResult` that loads on first access and caches its success value. Preload
 fills the same cache. `load()` and `reload()` also return `DbResult`; `loaded?()`
 remains an ordinary Boolean cache query.
+An owner whose association key is `nil` has no related rows, even when other
+rows also store SQL `NULL` in that key. An association scope receives a new
+query of the target model, and the owner's key, joins, and transaction are added
+to its result. A scope such as `posts.where(pinned: true).or(Post.where(draft:
+false))` therefore selects only the owner's rows in lazy reads, preloads, and
+joins. A target query passed to `preload`, `join`, `left_join`, or
+`where_exists` is combined with the scope's result in the same way, so both
+conditions apply. Calling `or` on the parameter itself has no left condition
+and fails.
 
 ```trb
 import { DbResult } from trb/orm
@@ -310,8 +319,11 @@ ends. The same rule applies to a nested transaction whose savepoint has ended,
 even while the outer transaction can still execute queries.
 
 Model classes and filtered relations both support `update_all()`, `delete_all()`,
-and `destroy_all()`. Direct deletes skip lifecycle behavior; destroy operations
-run the configured `dependent: destroy`, `delete`, `nullify`, or `restrict` rule.
+and `destroy_all()`. `update_all()` and `delete_all()` accept only row
+conditions: a relation with `distinct`, a join, an order, a limit, an offset, a
+lock, or a preload returns an `InvalidData` error without changing rows. Direct
+deletes skip lifecycle behavior; destroy operations run the configured
+`dependent: destroy`, `delete`, `nullify`, or `restrict` rule.
 
 ## REPL
 
