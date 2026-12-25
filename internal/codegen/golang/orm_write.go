@@ -475,7 +475,7 @@ func (g *generator) ormDestroyRuntime(model ormintegration.Model) {
 		qualifier := g.ormModelQualifier(target)
 		query := qualifier + goORMUsing(target) + "(transaction)"
 		query = qualifier + goORMQueryWhere(target) + "(" + query + ", " + g.ormAssociationKey(model, "value", association.SourceColumn, association.TargetColumn) + ")"
-		query = g.ormOwnedAssociationScope(association, target, query)
+		query = g.ormScopedQuery(association, target, query)
 		variable := "dependent" + goIdentifier(association.Name, true)
 		switch association.Dependent {
 		case ormintegration.DependentRestrict:

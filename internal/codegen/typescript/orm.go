@@ -694,7 +694,18 @@ function association(owner: TrbOrmModel, name: string): TrbOrmAssociation {
   if (value === undefined) throw new Error("ORM association is not registered: " + owner.name + "." + name);
   return value;
 }
-function associationScope(relation: TrbOrmAssociation, source: TrbOrmQuery): TrbOrmQuery { return relation.scope === undefined ? source : relation.scope(source); }
+// The scope starts from a new query. The owner's conditions or a supplied target
+// query are combined with it afterwards, so it cannot discard them.
+function associationScope(relation: TrbOrmAssociation, source: TrbOrmQuery): TrbOrmQuery {
+  if (relation.scope === undefined) return source;
+  const scoped = relation.scope(query(relation.target));
+  return {
+    model: scoped.model, transaction: source.transaction, predicate: combine("and", source.predicate, scoped.predicate),
+    joins: [...source.joins, ...scoped.joins], orders: [...source.orders, ...scoped.orders],
+    limit: scoped.limit ?? source.limit, offset: scoped.offset ?? source.offset,
+    lock: source.lock || scoped.lock, distinct: source.distinct || scoped.distinct, preloads: [...source.preloads, ...scoped.preloads],
+  };
+}
 function relationPredicate(owner: TrbOrmModel, relation: TrbOrmAssociation, targetQuery: TrbOrmQuery, args: unknown[], ownerAlias: string): string {
   const target = model(relation.target);
   const targetAlias = "trb_assoc_" + args.length;
@@ -1075,19 +1086,14 @@ function associationQuery(value: any, ownerName: string, associationName: string
     // The target need not declare an inverse association for this join.
     const inward: TrbOrmAssociation = { name: source.name, kind: "belongs_to", target: middle.name, sourceColumn: source.targetColumn, targetColumn: source.sourceColumn, inverse: "", through: "", source: "", dependent: "" };
     target.joins.push({ kind: "INNER JOIN", association: source.name, relation: inward, query: where(query(middle.name), [through.targetColumn], ["="], [associationKey(value, through.sourceColumn)]) });
-    return ownedScope(relation, target);
+    return associationScope(relation, target);
   }
   const target = transactionValue === null ? query(relation.target) : using(relation.target, transactionValue);
   const owned = where(target, [relation.targetColumn], ["="], [associationKey(value, relation.sourceColumn)]);
-  return ownedScope(relation, owned);
+  return associationScope(relation, owned);
 }
 // The scope starts from a new query, as in a join. The owner's conditions, joins
 // and transaction are added afterwards so that it cannot discard them.
-function ownedScope(relation: TrbOrmAssociation, owned: TrbOrmQuery): TrbOrmQuery {
-  if (relation.scope === undefined) return owned;
-  const scoped = cloneQuery(associationScope(relation, query(relation.target)));
-  return { ...scoped, predicate: combine("and", owned.predicate, scoped.predicate), joins: [...owned.joins, ...scoped.joins], transaction: owned.transaction };
-}
 export function associationRelation(value: any, ownerName: string, associationName: string): TrbOrmQuery { return associationQuery(value, ownerName, associationName); }
 function associationCache(value: object): Map<string, { loaded: boolean; value: unknown }> { let cache = __trbOrmAssociations.get(value); if (cache === undefined) { cache = new Map(); __trbOrmAssociations.set(value, cache); } return cache; }
 export function associationLoaded(value: object, name: string): boolean { return associationCache(value).get(name)?.loaded === true; }

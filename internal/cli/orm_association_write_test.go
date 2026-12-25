@@ -73,6 +73,10 @@ Member.where(team_code: nil).count()
 first := Team.find(1) catch |error|; puts(error.message); nil; end
 first.widened_query().count()
 first.chosen_badges
+Team.join(:widened, Member.where(id: 999)).count()
+Team.join(:widened, Member.where(id: 2)).count()
+Team.where_exists(:widened, Member.where(id: 999)).count()
+Team.join(:chosen_badges, Badge.where(id: 11)).count()
 :quit
 `
 	var stdout, stderr bytes.Buffer
@@ -90,6 +94,10 @@ DbResult::Ok(value: 2) : DbResult<Integer>
 #<Team code: "x", id: 1> : Team?
 DbResult::Ok(value: 2) : DbResult<Integer>
 DbResult::Ok(value: [#<Badge id: 10, member_id: 1>]) : DbResult<Array<Badge>>
+DbResult::Ok(value: 0) : DbResult<Integer>
+DbResult::Ok(value: 1) : DbResult<Integer>
+DbResult::Ok(value: 0) : DbResult<Integer>
+DbResult::Ok(value: 0) : DbResult<Integer>
 `
 	if stdout.String() != want || stderr.Len() != 0 {
 		t.Fatalf("unexpected REPL output\nwant:\n%s\ngot:\n%s\nstderr:\n%s", want, stdout.String(), stderr.String())
@@ -349,6 +357,22 @@ def joined_scope(): DbResult<String>
 	return count_text(try Team.join(:widened).count())
 end
 
+# Conditions supplied by the caller also hold when the scope starts another query.
+def supplied_targets(): DbResult<String>
+	missing := Member.where(id: 999)
+	present := Member.where(id: 2)
+	counts := [
+		try Team.join(:widened, missing).count(),
+		try Team.join(:widened, present).count(),
+		try Team.where_exists(:widened, missing).count(),
+		try Team.where_exists(:widened, present).count(),
+		try Team.join(:chosen_badges, Badge.where(id: 11)).count(),
+		try Team.join(:chosen_badges, Badge.where(id: 10)).count(),
+	]
+	teams := try Team.order(id: :asc).preload(:widened, present).preload(:chosen_badges, Badge.where(id: 11)).all()
+	return DbResult<String>::Ok(counts.map { |count| count.to_s() }.join(",") + " " + (try scoped_sizes(teams)))
+end
+
 def chosen_delete(): DbResult<String>
 	team := try Team.find(1)
 	if team == nil
@@ -438,6 +462,7 @@ def main()
 	show("preloaded scopes", preloaded_scopes())
 	show("transaction scopes", transaction_scopes())
 	show("joined scope", joined_scope())
+	show("supplied targets", supplied_targets())
 	show("chosen delete", chosen_delete())
 	show("rolled back destroy", rolled_back_destroy())
 	show("transaction", transaction_through())
@@ -469,6 +494,7 @@ lazy scopes 21,00,00
 preloaded scopes 21,00,00
 transaction scopes 21,00,00
 joined scope 2
+supplied targets 0,1,0,1,0,1 10,00,00
 chosen delete invalid
 abandoned stop
 rolled back destroy false,2

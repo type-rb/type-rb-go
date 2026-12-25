@@ -681,7 +681,7 @@ func (g *generator) ormAssociationQuery(call *ir.Call) string {
 	qualifier := g.ormModelQualifier(target)
 	scope := qualifier + goORMUsing(target) + "(" + g.expr(member.Receiver) + ".TrbOrmTransaction())"
 	query := qualifier + goORMQueryWhere(target) + "(" + scope + ", " + g.ormAssociationKey(source, g.expr(member.Receiver), association.SourceColumn, association.TargetColumn) + ")"
-	return g.ormOwnedAssociationScope(association, target, query)
+	return g.ormScopedQuery(association, target, query)
 }
 
 func (g *generator) ormThroughAssociationQuery(member *ir.Member, source ormintegration.Model, association ormintegration.Association) string {
@@ -715,7 +715,7 @@ func (g *generator) ormThroughAssociationQuery(member *ir.Member, source orminte
 	targetQualifier := g.ormModelQualifier(target)
 	targetScope := targetQualifier + goORMUsing(target) + "(" + transaction + ")"
 	query := targetQualifier + goORMJoin(target) + "(" + targetScope + ", " + join + ")"
-	return g.ormOwnedAssociationScope(association, target, query)
+	return g.ormScopedQuery(association, target, query)
 }
 
 // ormAssociationKey renders the predicate arguments that match related rows. A
@@ -730,10 +730,10 @@ func (g *generator) ormAssociationKey(source ormintegration.Model, receiver, sou
 	return "[]string{" + strconv.Quote(targetColumn) + "}, []string{" + strconv.Quote(operator) + "}, []any{" + value + "}"
 }
 
-// ormOwnedAssociationScope evaluates the declared scope on a new query, as
-// preloads and joins do. The owner's conditions, joins and transaction are added
-// afterwards, so no scope expression can discard them.
-func (g *generator) ormOwnedAssociationScope(association ormintegration.Association, target ormintegration.Model, query string) string {
+// ormScopedQuery evaluates the declared scope on a new query. The owner's
+// conditions or a supplied target query are combined with it afterwards, so no
+// scope expression can discard them.
+func (g *generator) ormScopedQuery(association ormintegration.Association, target ormintegration.Model, query string) string {
 	unscoped := g.ormModelQualifier(target) + goORMWhere(target) + "([]string{}, []string{}, []any{})"
 	scoped := g.ormAssociationScope(association, target, unscoped)
 	if scoped == unscoped {
@@ -791,7 +791,7 @@ func (g *generator) ormPreloadExpression(call *ir.Call, model ormintegration.Mod
 	if len(call.Arguments) > 1 {
 		targetQuery = g.expr(call.Arguments[1].Value)
 	}
-	targetQuery = g.ormAssociationScope(association, target, targetQuery)
+	targetQuery = g.ormScopedQuery(association, target, targetQuery)
 	return g.ormModelQualifier(model) + goORMTypedPreload(model, association) + "(" + query + ", " + targetQuery + ")"
 }
 
@@ -1802,6 +1802,12 @@ func (g *generator) ormModelRuntime(manifest *ormintegration.Manifest, adapter o
 	g.line("scoped.predicate = " + goORMCombinePredicates(model) + "(\"and\", owned.predicate, scoped.predicate)")
 	g.line("scoped.joins = append(append([]" + g.ormLifecycleAlias() + ".TrbOrmJoin(nil), owned.joins...), scoped.joins...)")
 	g.line("scoped.scope, scoped.transaction = owned.scope, owned.transaction")
+	g.line("scoped.orders = append(append([]" + orderType + "(nil), owned.orders...), scoped.orders...)")
+	g.line("if scoped.limit == nil { scoped.limit = owned.limit }; if scoped.offset == nil { scoped.offset = owned.offset }")
+	g.line("scoped.lock, scoped.distinct = scoped.lock || owned.lock, scoped.distinct || owned.distinct")
+	g.line("declared := scoped.preloads")
+	g.line("scoped.preloads = append([]" + preloadType + "(nil), owned.preloads...)")
+	g.line("for _, preload := range declared { scoped = " + goORMPreload(model) + "(scoped, preload.name, preload.load) }")
 	g.line("return scoped")
 	g.indent--
 	g.line("}")

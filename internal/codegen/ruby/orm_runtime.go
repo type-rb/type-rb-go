@@ -907,7 +907,21 @@ module TrbOrmRuntime
 		def association_target_query(association, target_query = nil)
 			target_query ||= query_by_name(association.target)
 			invalid!("association query targets the wrong model") unless target_query.metadata.name == association.target
-			association.scope.nil? ? target_query : association.scope.call(target_query)
+			return target_query if association.scope.nil?
+			# The scope starts from a new query. Supplied conditions, joins and the
+			# transaction are added afterwards so that it cannot discard them.
+			scoped = association.scope.call(query_by_name(association.target))
+			scoped.copy(
+				transaction: target_query.transaction,
+				predicate: and_predicates(target_query.predicate, scoped.predicate),
+				joins: target_query.joins + scoped.joins,
+				orders: target_query.orders + scoped.orders,
+				row_limit: scoped.row_limit.nil? ? target_query.row_limit : scoped.row_limit,
+				row_offset: scoped.row_offset.nil? ? target_query.row_offset : scoped.row_offset,
+				distinct: [target_query, scoped].any? { |query| query.instance_variable_get(:@distinct) },
+				lock: [target_query, scoped].any? { |query| query.instance_variable_get(:@lock) },
+				preloads: target_query.preloads + scoped.preloads,
+			)
 		end
 
 		def association_joins(metadata, name, kind, target_query = nil)
@@ -959,11 +973,7 @@ module TrbOrmRuntime
 			end
 			transaction = model.instance_variable_get(:@__trb_orm_transaction)
 			query = query.using(transaction) unless transaction.nil?
-			return query if association.scope.nil?
-			# The scope starts from a new query, as in a join. The owner's conditions,
-			# joins and transaction are added afterwards so that it cannot discard them.
-			scoped = association_target_query(association)
-			scoped.copy(predicate: and_predicates(query.predicate, scoped.predicate), joins: query.joins + scoped.joins, transaction: query.transaction)
+			association_target_query(association, query)
 		end
 
 		def association_loaded?(model, name)

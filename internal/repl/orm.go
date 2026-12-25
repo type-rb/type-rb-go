@@ -44,6 +44,17 @@ type ormPreload struct {
 	query *ormQueryValue
 }
 
+// addPreload keeps the latest declaration for an association.
+func (q *ormQueryValue) addPreload(preload ormPreload) {
+	for index, existing := range q.preloads {
+		if existing.name == preload.name {
+			q.preloads[index] = preload
+			return
+		}
+	}
+	q.preloads = append(q.preloads, preload)
+}
+
 type ormJoin struct {
 	kind         string
 	table        string
@@ -538,7 +549,7 @@ func (e *Evaluator) ormIntrinsic(name string, arguments []evaluatedArgument, typ
 			predicate = provided.predicate
 		}
 		if association.Scope != nil {
-			scoped, scopeErr := e.ormAssociationScope(targetQuery, association, query.model.ModulePath)
+			scoped, scopeErr := e.ormScopedQuery(targetQuery, association, query.model.ModulePath)
 			if scopeErr != nil {
 				return Value{}, scopeErr
 			}
@@ -623,7 +634,7 @@ func (e *Evaluator) ormIntrinsic(name string, arguments []evaluatedArgument, typ
 			predicate = provided.predicate
 		}
 		if association.Scope != nil {
-			scoped, scopeErr := e.ormAssociationScope(targetQuery, association, query.model.ModulePath)
+			scoped, scopeErr := e.ormScopedQuery(targetQuery, association, query.model.ModulePath)
 			if scopeErr != nil {
 				return Value{}, scopeErr
 			}
@@ -728,14 +739,7 @@ func (e *Evaluator) ormIntrinsic(name string, arguments []evaluatedArgument, typ
 			}
 			targetQuery = cloneORMQuery(provided)
 		}
-		preload := ormPreload{name: association, query: targetQuery}
-		for index, existing := range query.preloads {
-			if existing.name == association {
-				query.preloads[index] = preload
-				return ormQueryResult(typ, query), nil
-			}
-		}
-		query.preloads = append(query.preloads, preload)
+		query.addPreload(ormPreload{name: association, query: targetQuery})
 		return ormQueryResult(typ, query), nil
 	case "trb.orm.find", "trb.orm.scope.find":
 		primaryKey, ok := query.model.PrimaryKey()
@@ -1942,7 +1946,7 @@ func (e *Evaluator) ormPreload(values []Value, model ormintegration.Model, prelo
 	if !ok || !association.Preloadable {
 		return &ormFailure{kind: "InvalidData", message: "unsupported ORM preload " + preload.name}
 	}
-	scoped, err := e.ormAssociationScope(preload.query, association, model.ModulePath)
+	scoped, err := e.ormScopedQuery(preload.query, association, model.ModulePath)
 	if err != nil {
 		return &ormFailure{kind: "InvalidData", message: err.Error()}
 	}
@@ -2169,7 +2173,7 @@ func (e *Evaluator) ormAssociationQuery(typ types.Type, model ormintegration.Mod
 		if scope, scopeOK := object.Fields["@__trb_orm_query_scope"].Data.(*ormQueryValue); scopeOK {
 			query.transaction = scope.transaction
 		}
-		scoped, err := e.ormOwnedAssociationScope(query, association, model.ModulePath)
+		scoped, err := e.ormScopedQuery(query, association, model.ModulePath)
 		if err != nil {
 			return Value{}, err
 		}
@@ -2180,17 +2184,17 @@ func (e *Evaluator) ormAssociationQuery(typ types.Type, model ormintegration.Mod
 	if scope, ok := object.Fields["@__trb_orm_query_scope"].Data.(*ormQueryValue); ok {
 		query.transaction = scope.transaction
 	}
-	scoped, err := e.ormOwnedAssociationScope(query, association, model.ModulePath)
+	scoped, err := e.ormScopedQuery(query, association, model.ModulePath)
 	if err != nil {
 		return Value{}, err
 	}
 	return ormQueryResult(typ, scoped), nil
 }
 
-// ormOwnedAssociationScope evaluates the declared scope on a new query, as
-// preloads and joins do. The owner's conditions, joins and transaction are added
-// afterwards, so no scope expression can discard them.
-func (e *Evaluator) ormOwnedAssociationScope(query *ormQueryValue, association ormintegration.Association, module string) (*ormQueryValue, error) {
+// ormScopedQuery evaluates the declared scope on a new query. The owner's
+// conditions or a supplied target query are combined with it afterwards, so no
+// scope expression can discard them.
+func (e *Evaluator) ormScopedQuery(query *ormQueryValue, association ormintegration.Association, module string) (*ormQueryValue, error) {
 	if association.Scope == nil {
 		return query, nil
 	}
@@ -2200,7 +2204,21 @@ func (e *Evaluator) ormOwnedAssociationScope(query *ormQueryValue, association o
 	}
 	scoped.predicate = ormCombinePredicates("and", query.predicate, scoped.predicate)
 	scoped.joins = append(append([]ormJoin(nil), query.joins...), scoped.joins...)
+	scoped.orders = append(append([]ormOrder(nil), query.orders...), scoped.orders...)
 	scoped.transaction = query.transaction
+	if scoped.limit == nil {
+		scoped.limit = query.limit
+	}
+	if scoped.offset == nil {
+		scoped.offset = query.offset
+	}
+	scoped.lock = scoped.lock || query.lock
+	scoped.distinct = scoped.distinct || query.distinct
+	declared := scoped.preloads
+	scoped.preloads = append([]ormPreload(nil), query.preloads...)
+	for _, preload := range declared {
+		scoped.addPreload(preload)
+	}
 	return scoped, nil
 }
 

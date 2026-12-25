@@ -122,7 +122,7 @@ func (e *Evaluator) ormDestroyObject(query *ormQueryValue, model ormintegration.
 			predicate: &ormPredicate{kind: "atom", condition: ormCondition{column: association.TargetColumn, operator: "=", value: sourceKey}},
 		}
 		if association.Scope != nil {
-			scoped, scopeErr := e.ormOwnedAssociationScope(targetQuery, association, model.ModulePath)
+			scoped, scopeErr := e.ormScopedQuery(targetQuery, association, model.ModulePath)
 			if scopeErr != nil {
 				return false, &ormFailure{kind: "InvalidData", message: scopeErr.Error()}
 			}

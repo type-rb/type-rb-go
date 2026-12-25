@@ -224,7 +224,10 @@ rows also store SQL `NULL` in that key. An association scope receives a new
 query of the target model, and the owner's key, joins, and transaction are added
 to its result. A scope such as `posts.where(pinned: true).or(Post.where(draft:
 false))` therefore selects only the owner's rows in lazy reads, preloads, and
-joins. Calling `or` on the parameter itself has no left condition and fails.
+joins. A target query passed to `preload`, `join`, `left_join`, or
+`where_exists` is combined with the scope's result in the same way, so both
+conditions apply. Calling `or` on the parameter itself has no left condition
+and fails.
 
 ```trb
 import { DbResult } from trb/orm
