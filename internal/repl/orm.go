@@ -2125,6 +2125,15 @@ func ormValueKey(value Value) string {
 	return fmt.Sprintf("%T:%v", value.Data, value.Data)
 }
 
+// ormAssociationCondition matches related rows. A null key identifies no row,
+// so it must not become an IS NULL comparison.
+func ormAssociationCondition(column string, key Value) ormCondition {
+	if key.Data == nil {
+		return ormCondition{column: column, operator: "IN", value: Value{Type: types.Type{Kind: types.Array, Name: "Array"}, Data: &arrayValue{}}}
+	}
+	return ormCondition{column: column, operator: "=", value: key}
+}
+
 func (e *Evaluator) ormAssociationQuery(typ types.Type, model ormintegration.Model, receiver Value, call *ir.Call) (Value, error) {
 	object, ok := receiver.Data.(*objectInstance)
 	if !ok {
@@ -2155,7 +2164,7 @@ func (e *Evaluator) ormAssociationQuery(typ types.Type, model ormintegration.Mod
 		query.joins = append(query.joins, ormJoin{
 			kind: "INNER JOIN", table: middle.Table,
 			sourceColumn: via.TargetColumn, targetColumn: via.SourceColumn,
-			predicate: ormPredicateGroup([]ormCondition{{column: through.TargetColumn, operator: "=", value: value}}),
+			predicate: ormPredicateGroup([]ormCondition{ormAssociationCondition(through.TargetColumn, value)}),
 		})
 		if scope, scopeOK := object.Fields["@__trb_orm_query_scope"].Data.(*ormQueryValue); scopeOK {
 			query.transaction = scope.transaction
@@ -2167,15 +2176,26 @@ func (e *Evaluator) ormAssociationQuery(typ types.Type, model ormintegration.Mod
 		return ormQueryResult(typ, scoped), nil
 	}
 	value := object.Fields["@"+association.SourceColumn]
-	query := &ormQueryValue{model: target, predicate: ormPredicateGroup([]ormCondition{{column: association.TargetColumn, operator: "=", value: value}})}
+	query := &ormQueryValue{model: target, predicate: ormPredicateGroup([]ormCondition{ormAssociationCondition(association.TargetColumn, value)})}
 	if scope, ok := object.Fields["@__trb_orm_query_scope"].Data.(*ormQueryValue); ok {
 		query.transaction = scope.transaction
 	}
-	scoped, err := e.ormAssociationScope(query, association, model.ModulePath)
+	scoped, err := e.ormOwnedAssociationScope(query, association, model.ModulePath)
 	if err != nil {
 		return Value{}, err
 	}
 	return ormQueryResult(typ, scoped), nil
+}
+
+// ormOwnedAssociationScope applies the declared scope without letting it select
+// rows that belong to another owner.
+func (e *Evaluator) ormOwnedAssociationScope(query *ormQueryValue, association ormintegration.Association, module string) (*ormQueryValue, error) {
+	scoped, err := e.ormAssociationScope(query, association, module)
+	if err != nil || association.Scope == nil {
+		return scoped, err
+	}
+	scoped.predicate = ormCombinePredicates("and", query.predicate, scoped.predicate)
+	return scoped, nil
 }
 
 func (e *Evaluator) ormAssociationScope(query *ormQueryValue, association ormintegration.Association, module string) (*ormQueryValue, error) {

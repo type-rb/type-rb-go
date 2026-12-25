@@ -555,7 +555,7 @@ type TrbOrmColumn = { name: string; kind: string; nullable: boolean; primary: bo
 type TrbOrmAssociation = { name: string; kind: string; target: string; sourceColumn: string; targetColumn: string; inverse: string; through: string; source: string; dependent: string; scope?: (query: TrbOrmQuery) => TrbOrmQuery };
 type TrbOrmModel = { name: string; table: string; columns: TrbOrmColumn[]; unique: string[][]; associations: TrbOrmAssociation[]; factory?: new () => any };
 type TrbOrmPredicate = { kind: "conditions"; columns: string[]; operators: string[]; values: unknown[] } | { kind: "and" | "or"; left: TrbOrmPredicate; right: TrbOrmPredicate };
-type TrbOrmJoin = { kind: "INNER JOIN" | "LEFT JOIN"; association: string; query?: TrbOrmQuery };
+type TrbOrmJoin = { kind: "INNER JOIN" | "LEFT JOIN"; association: string; query?: TrbOrmQuery; relation?: TrbOrmAssociation };
 type TrbOrmPreload = { association: string; query?: TrbOrmQuery };
 export type TrbOrmQuery = { model: string; transaction: Transaction | null; predicate: TrbOrmPredicate | null; joins: TrbOrmJoin[]; orders: Array<[string, string]>; limit: number | null; offset: number | null; lock: boolean; distinct: boolean; preloads: TrbOrmPreload[] };
 export type TrbOrmDraft = { model: string; query: TrbOrmQuery; columns: string[]; values: unknown[] };
@@ -659,7 +659,13 @@ export function where(source: TrbOrmQuery, columns: string[], operators: string[
 export function not(source: TrbOrmQuery, columns: string[], operators: string[], values: unknown[]): TrbOrmQuery {
   return where(source, columns, operators.map(value => value === "=" ? "!=" : value), values);
 }
+function queryModified(source: TrbOrmQuery): boolean {
+  return source.orders.length > 0 || source.joins.length > 0 || source.preloads.length > 0 || source.limit !== null || source.offset !== null || source.distinct || source.lock;
+}
 export function or(left: TrbOrmQuery, right: TrbOrmQuery): TrbOrmQuery {
+  if (left.predicate === null || right.predicate === null) throw new Error("ORM or requires conditions on both queries");
+  if (queryModified(left) || queryModified(right)) throw new Error("ORM or requires unmodified predicate queries; apply distinct, joins, order, limit, offset, lock, and preload after or");
+  if (left.transaction !== right.transaction) throw new Error("ORM or requires queries from the same transaction scope");
   return { ...cloneQuery(left), predicate: combine("or", left.predicate, right.predicate) };
 }
 export function order(source: TrbOrmQuery, columns: string[], directions: string[]): TrbOrmQuery {
@@ -752,7 +758,7 @@ function predicateSQL(owner: TrbOrmModel, predicate: TrbOrmPredicate, args: unkn
   return conditions.length === 0 ? "1 = 1" : conditions.join(" AND ");
 }
 function joinSQL(owner: TrbOrmModel, entry: TrbOrmJoin, args: unknown[], index: number, ownerAlias: string): string {
-  const relation = association(owner, entry.association);
+  const relation = entry.relation ?? association(owner, entry.association);
   const middleAlias = "trb_join_" + index + "_middle";
   const targetAlias = "trb_join_" + index + "_target";
   if (relation.through !== "") {
@@ -867,6 +873,8 @@ function instantiate(owner: TrbOrmModel, row: Record<string, unknown>, scope: Tr
   return value;
 }
 export function column(value: any, name: string): any { return value["__trb_" + name]; }
+// Later writes address the row itself, not the filters that once selected it.
+function identityScope(source: TrbOrmQuery): TrbOrmQuery { return { ...query(source.model), transaction: source.transaction }; }
 function scopeFor(value: any, name: string): TrbOrmQuery { return __trbOrmScopes.get(value) ?? query(name); }
 async function unsafe(source: TrbOrmQuery, sql: string, args: unknown[]): Promise<any[]> {
   if (source.lock && source.transaction === null) throw new TrbOrmExecutionError(DbErrorKind.InvalidData, "database lock requires an explicit transaction scope");
@@ -996,20 +1004,28 @@ export async function update(name: string, value: any, columns: string[], values
     if (__trbOrmAdapter !== "mysql") sql += " RETURNING " + projection(owner).replaceAll(quote(owner.table) + ".", "");
     const source = scopeFor(value, name); const rows = await unsafe(source, sql, args);
     if (__trbOrmAdapter !== "mysql") return resultOk(instantiate(owner, rows[0]!, source));
-    return await first(where(source, [primary.name], ["="], [column(value, primary.name)]));
+    return await first(where(identityScope(source), [primary.name], ["="], [column(value, primary.name)]));
   } catch (error) { return databaseError<any>(error, "database update failed"); }
 }
+function bulkModifierError(source: TrbOrmQuery, operation: string): DbResult<number> | null {
+  if (!queryModified(source)) return null;
+  return resultErr(DbErrorKind.InvalidData, "database bulk " + operation + " does not accept distinct, joins, order, limit, offset, lock, or preload");
+}
 export async function updateAll(source: TrbOrmQuery, columns: string[], values: unknown[]): Promise<DbResult<number>> {
+  const invalid = bulkModifierError(source, "update"); if (invalid !== null) return invalid;
   try { const owner = model(source.model); const args: unknown[] = []; const binds = values.map((value, index) => bindValue(owner, columns[index]!, value, args)); let sql = "UPDATE " + quote(owner.table) + " SET " + columns.map((item, index) => quote(item) + " = " + binds[index]).join(", "); if (source.predicate !== null) sql += " WHERE " + predicateSQL(owner, source.predicate, args); const rows = await unsafe(source, sql, args); return resultOk(affectedRows(rows)); }
   catch (error) { return databaseError<number>(error, "database bulk update failed"); }
 }
 export async function deleteAll(source: TrbOrmQuery): Promise<DbResult<number>> {
+  return bulkModifierError(source, "delete") ?? deleteMatching(source);
+}
+async function deleteMatching(source: TrbOrmQuery): Promise<DbResult<number>> {
   try { const owner = model(source.model); const args: unknown[] = []; let sql = "DELETE FROM " + quote(owner.table); if (source.predicate !== null) sql += " WHERE " + predicateSQL(owner, source.predicate, args); const rows = await unsafe(source, sql, args); return resultOk(affectedRows(rows)); }
   catch (error) { return databaseError<number>(error, "database bulk delete failed"); }
 }
 export async function deleteValue(name: string, value: any, source = scopeFor(value, name)): Promise<DbResult<boolean>> {
   const owner = model(name); const primary = owner.columns.find(column => column.primary); if (primary === undefined) return resultErr(DbErrorKind.InvalidData, "model has no primary key");
-  const deleted = await deleteAll(where(source, [primary.name], ["="], [column(value, primary.name)])); return deleted.kind === "Err" ? deleted : resultOk(deleted.value > 0);
+  const deleted = await deleteMatching(where(identityScope(source), [primary.name], ["="], [column(value, primary.name)])); return deleted.kind === "Err" ? deleted : resultOk(deleted.value > 0);
 }
 async function destroyInTransaction(name: string, value: any, transactionValue: Transaction): Promise<DbResult<boolean>> {
   const owner = model(name);
@@ -1049,16 +1065,23 @@ export async function upsertAll(name: string, drafts: TrbOrmDraft[], unique: str
   return transaction(null, async tx => { let count = 0; for (const draft of drafts) { const value = await upsert({ ...draft, query: using(name, tx) }, unique, updates); if (value.kind === "Err") return value as DbResult<number>; count += 1; } return resultOk(count); });
 }
 
+// A null key identifies no row, unlike an IS NULL comparison.
+function associationKey(value: any, name: string): unknown { return column(value, name) ?? []; }
 function associationQuery(value: any, ownerName: string, associationName: string, transactionOverride?: Transaction): TrbOrmQuery {
   const owner = model(ownerName); const relation = association(owner, associationName); const transactionValue = transactionOverride ?? scopeFor(value, ownerName).transaction;
   if (relation.through !== "") {
     const through = association(owner, relation.through); const middle = model(through.target); const source = association(middle, relation.source);
-    let target = transactionValue === null ? query(relation.target) : using(relation.target, transactionValue);
-    target = join(target, source.inverse === "" ? middle.name.toLowerCase() : source.inverse, where(transactionValue === null ? query(middle.name) : using(middle.name, transactionValue), [through.targetColumn], ["="], [column(value, through.sourceColumn)]), "INNER JOIN");
+    const target = transactionValue === null ? query(relation.target) : using(relation.target, transactionValue);
+    // The target need not declare an inverse association for this join.
+    const inward: TrbOrmAssociation = { name: source.name, kind: "belongs_to", target: middle.name, sourceColumn: source.targetColumn, targetColumn: source.sourceColumn, inverse: "", through: "", source: "", dependent: "" };
+    target.joins.push({ kind: "INNER JOIN", association: source.name, relation: inward, query: where(query(middle.name), [through.targetColumn], ["="], [associationKey(value, through.sourceColumn)]) });
     return associationScope(relation, target);
   }
   const target = transactionValue === null ? query(relation.target) : using(relation.target, transactionValue);
-  return associationScope(relation, where(target, [relation.targetColumn], ["="], [column(value, relation.sourceColumn)]));
+  const owned = where(target, [relation.targetColumn], ["="], [associationKey(value, relation.sourceColumn)]);
+  if (relation.scope === undefined) return owned;
+  // The scope may narrow the owner's rows but not select other rows.
+  const scoped = associationScope(relation, owned); return { ...cloneQuery(scoped), predicate: combine("and", owned.predicate, scoped.predicate) };
 }
 export function associationRelation(value: any, ownerName: string, associationName: string): TrbOrmQuery { return associationQuery(value, ownerName, associationName); }
 function associationCache(value: object): Map<string, { loaded: boolean; value: unknown }> { let cache = __trbOrmAssociations.get(value); if (cache === undefined) { cache = new Map(); __trbOrmAssociations.set(value, cache); } return cache; }

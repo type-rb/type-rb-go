@@ -219,6 +219,9 @@ Associations use the same Result rules. `user.posts` and `post.author` return a
 `DbResult` that loads on first access and caches its success value. Preload
 fills the same cache. `load()` and `reload()` also return `DbResult`; `loaded?()`
 remains an ordinary Boolean cache query.
+An owner whose association key is `nil` has no related rows, even when other
+rows also store SQL `NULL` in that key. An association scope can narrow an
+owner's related rows but cannot add rows that belong to another owner.
 
 ```trb
 import { DbResult } from trb/orm
@@ -310,8 +313,11 @@ ends. The same rule applies to a nested transaction whose savepoint has ended,
 even while the outer transaction can still execute queries.
 
 Model classes and filtered relations both support `update_all()`, `delete_all()`,
-and `destroy_all()`. Direct deletes skip lifecycle behavior; destroy operations
-run the configured `dependent: destroy`, `delete`, `nullify`, or `restrict` rule.
+and `destroy_all()`. `update_all()` and `delete_all()` accept only row
+conditions: a relation with `distinct`, a join, an order, a limit, an offset, a
+lock, or a preload returns an `InvalidData` error without changing rows. Direct
+deletes skip lifecycle behavior; destroy operations run the configured
+`dependent: destroy`, `delete`, `nullify`, or `restrict` rule.
 
 ## REPL
 

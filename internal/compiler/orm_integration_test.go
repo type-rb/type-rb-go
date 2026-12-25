@@ -1342,7 +1342,8 @@ end
 	}
 	output := string(artifacts[0].Output)
 	for _, expected := range []string{
-		`TrbOrmMembershipAssociationPredicate(TrbOrmMembershipQueryWhere(TrbOrmMembershipUsing(`,
+		// A join predicate rejects a transaction scope; the project query carries it.
+		`TrbOrmMembershipAssociationPredicate(TrbOrmMembershipWhere([]string{"user_id"}`,
 		`orm.TrbOrmJoin{Kind: "INNER JOIN", Table: "memberships", SourceColumn: "id", TargetColumn: "project_id"`,
 		`TrbOrmProjectJoin(TrbOrmProjectUsing(`,
 		`trbArrayIndex_` + naming.PrivateSuffix("array-index:main") + `(users, 0).TrbOrmTransaction())`,

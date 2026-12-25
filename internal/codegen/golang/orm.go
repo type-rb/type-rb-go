@@ -679,10 +679,9 @@ func (g *generator) ormAssociationQuery(call *ir.Call) string {
 		return "nil"
 	}
 	qualifier := g.ormModelQualifier(target)
-	value := g.expr(member.Receiver) + "." + goORMColumnGetter(association.SourceColumn) + "()"
 	scope := qualifier + goORMUsing(target) + "(" + g.expr(member.Receiver) + ".TrbOrmTransaction())"
-	query := qualifier + goORMQueryWhere(target) + "(" + scope + ", []string{" + strconv.Quote(association.TargetColumn) + "}, []string{\"=\"}, []any{" + value + "})"
-	return g.ormAssociationScope(association, target, query)
+	query := qualifier + goORMQueryWhere(target) + "(" + scope + ", " + g.ormAssociationKey(source, g.expr(member.Receiver), association.SourceColumn, association.TargetColumn) + ")"
+	return g.ormOwnedAssociationScope(association, target, query)
 }
 
 func (g *generator) ormThroughAssociationQuery(member *ir.Member, source ormintegration.Model, association ormintegration.Association) string {
@@ -705,8 +704,8 @@ func (g *generator) ormThroughAssociationQuery(member *ir.Member, source orminte
 	receiver := g.expr(member.Receiver)
 	transaction := receiver + ".TrbOrmTransaction()"
 	middleQualifier := g.ormModelQualifier(middle)
-	middleScope := middleQualifier + goORMUsing(middle) + "(" + transaction + ")"
-	middleQuery := middleQualifier + goORMQueryWhere(middle) + "(" + middleScope + ", []string{" + strconv.Quote(through.TargetColumn) + "}, []string{\"=\"}, []any{" + receiver + "." + goORMColumnGetter(through.SourceColumn) + "()})"
+	// The related query carries the transaction; a join predicate cannot.
+	middleQuery := middleQualifier + goORMWhere(middle) + "(" + g.ormAssociationKey(source, receiver, through.SourceColumn, through.TargetColumn) + ")"
 	predicate := middleQualifier + goORMAssociationPredicate(middle) + "(" + middleQuery + ")"
 	join := g.ormLifecycleAlias() + ".TrbOrmJoin{" +
 		"Kind: \"INNER JOIN\", Table: " + strconv.Quote(middle.Table) +
@@ -717,6 +716,29 @@ func (g *generator) ormThroughAssociationQuery(member *ir.Member, source orminte
 	targetScope := targetQualifier + goORMUsing(target) + "(" + transaction + ")"
 	query := targetQualifier + goORMJoin(target) + "(" + targetScope + ", " + join + ")"
 	return g.ormAssociationScope(association, target, query)
+}
+
+// ormAssociationKey renders the predicate arguments that match related rows. A
+// null key identifies no row, so it must not become an IS NULL comparison.
+func (g *generator) ormAssociationKey(source ormintegration.Model, receiver, sourceColumn, targetColumn string) string {
+	value := receiver + "." + goORMColumnGetter(sourceColumn) + "()"
+	operator := "="
+	if column, ok := source.Column(sourceColumn); ok && column.Nullable {
+		operator = "IN"
+		value = g.ormLifecycleAlias() + ".TrbOrmAssociationKeys(" + value + ")"
+	}
+	return "[]string{" + strconv.Quote(targetColumn) + "}, []string{" + strconv.Quote(operator) + "}, []any{" + value + "}"
+}
+
+// ormOwnedAssociationScope applies the declared scope without letting it select
+// rows that belong to another owner.
+func (g *generator) ormOwnedAssociationScope(association ormintegration.Association, target ormintegration.Model, query string) string {
+	scoped := g.ormAssociationScope(association, target, "trbOrmOwned")
+	if scoped == "trbOrmOwned" {
+		return query
+	}
+	queryType := g.ormModelQualifier(target) + goORMQueryType(target)
+	return "func(trbOrmOwned " + queryType + ") " + queryType + " { return " + g.ormModelQualifier(target) + goORMQueryWithin(target) + "(trbOrmOwned, " + scoped + ") }(" + query + ")"
 }
 
 func (g *generator) ormAssociationScope(association ormintegration.Association, target ormintegration.Model, query string) string {
@@ -816,7 +838,12 @@ func (g *generator) ormLoadAssociation(call *ir.Call, reload bool) string {
 	loadedValue := rawLoaded + ".OkValue"
 	result.WriteString("func() " + resultType + " { ")
 	if !reload {
-		result.WriteString("if cached, ok := " + getter + "; ok { value, valid := cached.(" + g.goType(valueType) + "); if !valid { return " + g.ormResultErr(valueType, g.ormErrorValue("InvalidData", "cached ORM association "+source.Name+"."+association.Name+" has an invalid type")) + " }; return " + g.ormResultOK(valueType, "value") + " }; ")
+		// Preloading records an absent singular association without a typed value.
+		absent := ""
+		if association.Kind != ormintegration.HasMany {
+			absent = "if cached == nil { return " + g.ormResultOK(valueType, "nil") + " }; "
+		}
+		result.WriteString("if cached, ok := " + getter + "; ok { " + absent + "value, valid := cached.(" + g.goType(valueType) + "); if !valid { return " + g.ormResultErr(valueType, g.ormErrorValue("InvalidData", "cached ORM association "+source.Name+"."+association.Name+" has an invalid type")) + " }; return " + g.ormResultOK(valueType, "value") + " }; ")
 	}
 	result.WriteString(rawLoaded + " := " + load + "; if " + rawLoaded + ".Kind == " + g.ormPackageAlias() + ".DbResultErrTag { return " + g.ormResultErr(valueType, rawLoaded+".ErrError") + " }; ")
 	if association.Kind == ormintegration.HasOne {
@@ -1357,6 +1384,7 @@ func (g *generator) ormPoolRuntime(manifest *ormintegration.Manifest, adapter or
 	g.line("type TrbOrmAssociationPredicate func(arguments *[]any) string")
 	g.b.WriteByte('\n')
 	g.line("type TrbOrmExistsPredicate func(arguments *[]any) string")
+	g.line("func TrbOrmAssociationKeys[T any](key *T) []any { if key == nil { return []any{} }; return []any{*key} }")
 	g.b.WriteByte('\n')
 	g.line("type TrbOrmJoin struct {")
 	g.indent++
@@ -1765,6 +1793,13 @@ func (g *generator) ormModelRuntime(manifest *ormintegration.Manifest, adapter o
 	g.line("if left.transaction != right.transaction { panic(\"ORM or requires queries from the same transaction scope\") }")
 	g.line("left.predicate = " + goORMCombinePredicates(model) + "(\"or\", left.predicate, right.predicate)")
 	g.line("return left")
+	g.indent--
+	g.line("}")
+	g.b.WriteByte('\n')
+	g.line("func " + goORMQueryWithin(model) + "(owned " + queryType + ", scoped " + queryType + ") " + queryType + " {")
+	g.indent++
+	g.line("scoped.predicate = " + goORMCombinePredicates(model) + "(\"and\", owned.predicate, scoped.predicate)")
+	g.line("return scoped")
 	g.indent--
 	g.line("}")
 	g.b.WriteByte('\n')
@@ -2260,7 +2295,11 @@ func (g *generator) ormAssociationPreloader(manifest *ormintegration.Manifest, m
 	g.line("for _, relatedValue := range " + g.arrayValues("loaded.OkValue") + " {")
 	g.indent++
 	if association.Kind == ormintegration.BelongsTo {
-		g.line("related[relatedValue." + goFieldName(targetColumn.Name) + "] = relatedValue")
+		if targetColumn.Nullable {
+			g.line("if relatedValue." + goFieldName(targetColumn.Name) + " != nil { related[*relatedValue." + goFieldName(targetColumn.Name) + "] = relatedValue }")
+		} else {
+			g.line("related[relatedValue." + goFieldName(targetColumn.Name) + "] = relatedValue")
+		}
 	} else if association.Kind == ormintegration.HasOne {
 		if targetColumn.Nullable {
 			g.line("if relatedValue." + goFieldName(targetColumn.Name) + " != nil {")
@@ -2292,7 +2331,12 @@ func (g *generator) ormAssociationPreloader(manifest *ormintegration.Manifest, m
 			g.line("value." + valueField + " = related[value." + goFieldName(sourceColumn.Name) + "]")
 		}
 	} else {
-		g.line("items := related[value." + goFieldName(sourceColumn.Name) + "]")
+		if sourceColumn.Nullable {
+			g.line("var items []" + targetType)
+			g.line("if value." + goFieldName(sourceColumn.Name) + " != nil { items = related[*value." + goFieldName(sourceColumn.Name) + "] }")
+		} else {
+			g.line("items := related[value." + goFieldName(sourceColumn.Name) + "]")
+		}
 		g.line("if items == nil { items = []" + targetType + "{} }")
 		g.line("value." + valueField + " = " + g.arrayReference("items"))
 	}
@@ -2504,6 +2548,10 @@ func goORMNot(model ormintegration.Model) string {
 
 func goORMQueryNot(model ormintegration.Model) string {
 	return "TrbOrm" + goIdentifier(model.Name, true) + "QueryNot"
+}
+
+func goORMQueryWithin(model ormintegration.Model) string {
+	return "TrbOrm" + goIdentifier(model.Name, true) + "QueryWithin"
 }
 
 func goORMQueryOr(model ormintegration.Model) string {

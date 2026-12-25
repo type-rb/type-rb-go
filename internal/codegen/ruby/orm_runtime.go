@@ -256,7 +256,14 @@ module TrbOrmRuntime
 
 		def or_query(other)
 			TrbOrmRuntime.invalid!("or() requires queries for the same model") unless other.is_a?(Query) && other.metadata.name == @metadata.name
-			copy(predicate: ["or", @predicate || ["true"], other.predicate || ["true"]])
+			TrbOrmRuntime.invalid!("ORM or requires conditions on both queries") if @predicate.nil? || other.predicate.nil?
+			TrbOrmRuntime.invalid!("ORM or requires unmodified predicate queries; apply distinct, joins, order, limit, offset, lock, and preload after or") if modified? || other.modified?
+			TrbOrmRuntime.invalid!("ORM or requires queries from the same transaction scope") unless @transaction.equal?(other.transaction)
+			copy(predicate: ["or", @predicate, other.predicate])
+		end
+
+		def modified?
+			!@orders.empty? || !@joins.empty? || !@preloads.empty? || !@row_limit.nil? || !@row_offset.nil? || @distinct || @lock
 		end
 
 		def distinct_rows
@@ -424,11 +431,22 @@ module TrbOrmRuntime
 		end
 
 		def update_all_result(values)
-			TrbOrmRuntime.result { TrbOrmRuntime.update_query(self, values) }
+			TrbOrmRuntime.result do
+				reject_bulk_modifiers!("update")
+				TrbOrmRuntime.update_query(self, values)
+			end
 		end
 
 		def delete_all_result
-			TrbOrmRuntime.result { TrbOrmRuntime.delete_query(self) }
+			TrbOrmRuntime.result do
+				reject_bulk_modifiers!("delete")
+				TrbOrmRuntime.delete_query(self)
+			end
+		end
+
+		def reject_bulk_modifiers!(operation)
+			return unless modified?
+			TrbOrmRuntime.invalid!("database bulk " + operation + " does not accept distinct, joins, order, limit, offset, lock, or preload")
 		end
 
 		def destroy_all_result
@@ -935,11 +953,15 @@ module TrbOrmRuntime
 				predicate = [middle.table, through.target_column, "=", model.instance_variable_get("@" + through.source_column)]
 				query = query_by_name(association.target).copy(joins: [join], predicate: ["qualified", predicate])
 			else
-				query = query_by_name(association.target).where([[association.target_column, "=", model.instance_variable_get("@" + association.source_column)]])
+				key = model.instance_variable_get("@" + association.source_column)
+				# A null key identifies no row, unlike an IS NULL comparison.
+				query = query_by_name(association.target).where([[association.target_column, "=", key.nil? ? [] : key]])
 			end
 			transaction = model.instance_variable_get(:@__trb_orm_transaction)
 			query = query.using(transaction) unless transaction.nil?
-			association_target_query(association, query)
+			scoped = association_target_query(association, query)
+			# The scope may narrow the owner's rows but not select other rows.
+			association.scope.nil? || query.predicate.nil? ? scoped : scoped.copy(predicate: and_predicates(query.predicate, scoped.predicate))
 		end
 
 		def association_loaded?(model, name)
