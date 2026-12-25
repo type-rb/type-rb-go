@@ -107,6 +107,8 @@ func ormAssociationWriteProject(t *testing.T, mode, source string) *project.Conf
 		"CREATE TABLE players (id INTEGER PRIMARY KEY, club_code TEXT REFERENCES clubs(code))",
 		"CREATE TABLE fans (id INTEGER PRIMARY KEY, club_code TEXT REFERENCES clubs(code))",
 		"CREATE TABLE coaches (id INTEGER PRIMARY KEY, club_code TEXT REFERENCES clubs(code))",
+		"CREATE TABLE notes (kind TEXT NOT NULL)",
+		"INSERT INTO notes VALUES ('a'), ('a'), ('b')",
 		"INSERT INTO clubs VALUES (1, 'a'), (2, NULL), (3, 'c')",
 		"INSERT INTO players VALUES (1, 'a'), (2, NULL), (3, 'c')",
 		"INSERT INTO fans VALUES (1, 'a'), (2, NULL)",
@@ -168,6 +170,8 @@ end
 `
 
 const ormAssociationWriteSource = ormAssociationWriteModels + `
+class Note < Model
+end
 class Club < Model
 	has_many(Player, foreign_key: :club_code, references: :code, dependent: :nullify)
 	has_many(Fan, foreign_key: :club_code, references: :code, dependent: :destroy)
@@ -348,6 +352,14 @@ def delete_changed_model(): DbResult<String>
 	return DbResult<String>::Ok(member.id.to_s() + "," + deleted.to_s())
 end
 
+# Two distinct rows leave nothing after an offset of two.
+def distinct_pages(): DbResult<String>
+	second := try Note.distinct().offset(1).exists?()
+	third := try Note.distinct().offset(2).exists?()
+	count := try Note.distinct().count()
+	return DbResult<String>::Ok(count.to_s() + "," + second.to_s() + "," + third.to_s())
+end
+
 def delete_selected_model(): DbResult<String>
 	badge := try Badge.order(id: :asc).limit(1).first()
 	if badge == nil
@@ -374,6 +386,7 @@ def main()
 	show("preload", preload_update())
 	show("joins", joined_delete())
 	show("remaining", remaining())
+	show("distinct pages", distinct_pages())
 	show("destroy", destroy_unkeyed_team())
 	show("delete", delete_selected_model())
 	show("changed", delete_changed_model())
@@ -399,6 +412,7 @@ distinct invalid
 preload invalid
 joins invalid
 remaining 3,3
+distinct pages 2,true,false
 destroy true,4
 delete true
 changed 3,true

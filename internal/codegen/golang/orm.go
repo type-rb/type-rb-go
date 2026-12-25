@@ -2208,7 +2208,8 @@ func (g *generator) ormModelRuntime(manifest *ormintegration.Manifest, adapter o
 	g.line("database, databaseError := trbOrmExecutorForQuery(query.scope, query.transaction, query.lock)")
 	g.line("if databaseError != nil { return " + g.ormResultErr(booleanType, "*databaseError") + " }")
 	writePresenceStatement()
-	g.line("row := database.QueryRow(\"SELECT EXISTS(\"+statement+\")\", arguments...)")
+	// SQLite drops DISTINCT directly inside EXISTS and then miscounts an offset.
+	g.line("row := database.QueryRow(\"SELECT EXISTS(SELECT 1 FROM (\"+statement+\") AS trb_exists)\", arguments...)")
 	g.line("var exists bool")
 	g.line("if err := row.Scan(&exists); err != nil { return " + g.ormResultErr(booleanType, "trbOrmError(err, "+g.ormErrorKind("Query")+", \"database existence query failed\")") + " }")
 	g.line("return " + g.ormResultOK(booleanType, "exists"))
