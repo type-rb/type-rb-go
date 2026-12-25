@@ -61,6 +61,31 @@ func TestRunORMOrRejectsModifiedQueriesAcrossBackends(t *testing.T) {
 	}
 }
 
+// A join or existence check reads only conditions from its target query.
+func TestRunORMAssociationTargetsRejectModifiedQueriesAcrossBackends(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		for _, query := range []string{
+			"Team.join(:widened, Member.limit(0))",
+			"Team.join(:members, Member.order(id: :desc))",
+			"Team.where_exists(:widened, Member.distinct())",
+		} {
+			t.Run(mode+" "+query, func(t *testing.T) {
+				t.Parallel()
+				requireORMApplicationRuntime(t, mode, "sqlite")
+				source := ormAssociationWriteModels + "\ndef main()\n\tcount := " + query + ".count() catch |error|\n\t\tputs(error.message)\n\t\treturn\n\tend\n\tputs(\"counted \" + count.to_s())\nend\n"
+				config := ormAssociationWriteProject(t, mode, source)
+				var stdout, stderr bytes.Buffer
+				command := &CLI{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr}
+				command.Run([]string{"run", "--config", config.Path})
+				output := stdout.String() + stderr.String()
+				if strings.Contains(output, "counted") || !strings.Contains(output, "ORM association predicate query accepts only where, not, and or") {
+					t.Fatalf("%s accepted a modified target query: %s", mode, output)
+				}
+			})
+		}
+	}
+}
+
 func TestReplORMNullableAssociationsDoNotMatchNullKeys(t *testing.T) {
 	config := ormAssociationWriteProject(t, "go", ormAssociationWriteModels)
 	input := `empty := Team.find(3) catch |error|; puts(error.message); nil; end
@@ -373,6 +398,29 @@ def supplied_targets(): DbResult<String>
 	return DbResult<String>::Ok(counts.map { |count| count.to_s() }.join(",") + " " + (try scoped_sizes(teams)))
 end
 
+# A preload keeps the supplied order and rejects a page of all owners' rows.
+def preload_modifiers(): DbResult<String>
+	teams := try Team.order(id: :asc).preload(:members, Member.order(id: :desc)).preload(:widened, Member.order(id: :desc)).limit(1).all()
+	mut ids: Array<String> := []
+	teams.each do |team|
+		members := try team.members
+		members.each { |member| ids.push(member.id.to_s()) }
+		widened := try team.widened
+		widened.each { |member| ids.push(member.id.to_s()) }
+	end
+	return DbResult<String>::Ok(ids.join(","))
+end
+
+def paged_preload(): DbResult<String>
+	teams := try Team.preload(:widened, Member.limit(0)).all()
+	return DbResult<String>::Ok(teams.size().to_s())
+end
+
+def paged_unscoped_preload(): DbResult<String>
+	teams := try Team.where(id: 999).preload(:members, Member.offset(1)).all()
+	return DbResult<String>::Ok(teams.size().to_s())
+end
+
 def chosen_delete(): DbResult<String>
 	team := try Team.find(1)
 	if team == nil
@@ -463,6 +511,9 @@ def main()
 	show("transaction scopes", transaction_scopes())
 	show("joined scope", joined_scope())
 	show("supplied targets", supplied_targets())
+	show("preload modifiers", preload_modifiers())
+	show("paged preload", paged_preload())
+	show("paged unscoped preload", paged_unscoped_preload())
 	show("chosen delete", chosen_delete())
 	show("rolled back destroy", rolled_back_destroy())
 	show("transaction", transaction_through())
@@ -495,6 +546,9 @@ preloaded scopes 21,00,00
 transaction scopes 21,00,00
 joined scope 2
 supplied targets 0,1,0,1,0,1 10,00,00
+preload modifiers 2,1,2,1
+paged preload invalid
+paged unscoped preload invalid
 chosen delete invalid
 abandoned stop
 rolled back destroy false,2

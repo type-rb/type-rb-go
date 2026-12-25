@@ -54,6 +54,9 @@ func (g *generator) ormJoin(call *ir.Call, kind string) string {
 		targetQuery = g.expr(call.Arguments[1].Value)
 	}
 	if association.Scope != nil {
+		if len(call.Arguments) > 1 {
+			targetQuery = g.ormModelQualifier(target) + goORMAssociationConditions(target) + "(" + targetQuery + ")"
+		}
 		targetQuery = g.ormScopedQuery(association, target, targetQuery)
 		predicate = g.ormModelQualifier(target) + goORMAssociationFilterPredicate(target) + "(" + targetQuery + ")"
 	} else if len(call.Arguments) > 1 {
@@ -120,6 +123,10 @@ func ormJoinAssociation(expression ir.Expression) (string, bool) {
 
 func goORMJoin(model ormintegration.Model) string {
 	return "TrbOrm" + goIdentifier(model.Name, true) + "Join"
+}
+
+func goORMAssociationConditions(model ormintegration.Model) string {
+	return "TrbOrm" + goIdentifier(model.Name, true) + "AssociationConditions"
 }
 
 func goORMAssociationPredicate(model ormintegration.Model) string {
