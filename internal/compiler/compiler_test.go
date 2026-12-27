@@ -1584,6 +1584,8 @@ func TestNullableFieldNarrowingRequiresStableReceiverAndReadonlyField(t *testing
 				return err
 			}
 			for _, body := range []string{
+				`return @value != nil ? @value : "none"`,
+				`return @value == nil ? "none" : @value`,
 				"if @value != nil\nreturn @value\nend\nreturn \"none\"",
 				"if @value != nil\nclear()\nreturn @value\nend\nreturn \"none\"",
 				"if nil == @value\nreturn \"none\"\nend\nreturn @value",

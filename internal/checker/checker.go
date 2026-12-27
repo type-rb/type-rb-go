@@ -3095,10 +3095,32 @@ func (c *Checker) nullableFieldHint(expression ast.Expression) string {
 		if _, readonly, _, found := c.dataMember(c.result.Expressions[node.Receiver], node.Name); !found || readonly {
 			return ""
 		}
+	case *ast.IfStatement:
+		if hint := c.nullableBranchHint(node.Then); hint != "" {
+			return hint
+		}
+		for _, branch := range node.ElseIf {
+			if hint := c.nullableBranchHint(branch.Body); hint != "" {
+				return hint
+			}
+		}
+		return c.nullableBranchHint(node.Else)
+	case *ast.CaseStatement:
+		for _, branch := range node.Branches {
+			if hint := c.nullableBranchHint(branch.Body); hint != "" {
+				return hint
+			}
+		}
+		return c.nullableBranchHint(node.Else)
 	default:
 		return ""
 	}
 	return ". Read the mutable field into a local binding and check that binding for nil"
+}
+
+func (c *Checker) nullableBranchHint(body []ast.Statement) string {
+	_, result := controlFlowBranchExpression(body)
+	return c.nullableFieldHint(result)
 }
 
 func nullableComparisonValue(value, nilValue ast.Expression) (ast.Expression, bool) {
