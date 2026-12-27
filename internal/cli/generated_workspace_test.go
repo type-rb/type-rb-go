@@ -248,52 +248,83 @@ func TestRunKeepGeneratedRetainsExactTargetTree(t *testing.T) {
 }
 
 func TestRunCleansGeneratedWorkspaceAcrossBackends(t *testing.T) {
-	for _, mode := range []string{"go", "ruby", "typescript"} {
-		t.Run(mode, func(t *testing.T) {
-			required := map[string]string{"go": "go", "ruby": "ruby", "typescript": "bun"}[mode]
-			if _, err := exec.LookPath(required); err != nil {
-				t.Skipf("%s is unavailable: %v", required, err)
-			}
-			root := t.TempDir()
-			config := project.New(root, mode)
-			config.SourceDir = "src"
-			if mode == "go" {
-				config.Go.Module = "example.com/type-rb/workspace-cleanup"
-			}
-			if mode == "typescript" {
-				config.TypeScript.Runtime = project.TypeScriptRuntimeBun
-				config.TypeScript.PackageManager = "bun"
-			}
-			if err := config.Save(); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(config.SourcePath(), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if mode == "go" {
-				module := "module example.com/type-rb/workspace-cleanup\n\ngo 1.27\n"
-				if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(module), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			source := "def main()\n\tputs(\"workspace-cleanup\")\n\treturn\nend\n"
-			if err := os.WriteFile(filepath.Join(config.SourcePath(), "main.trb"), []byte(source), 0o644); err != nil {
-				t.Fatal(err)
-			}
+	const source = `import { File, FileMode } from trb/std/file
+import { Path } from trb/std/path
+import { FileSystemError } from trb/std/errors
+import { Result } from trb/std/result
 
-			var stdout, stderr bytes.Buffer
-			command := &CLI{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr}
-			if status := command.Run([]string{"run", "--config", config.Path}); status != 0 {
-				t.Fatalf("status=%d stdout=%s stderr=%s", status, stdout.String(), stderr.String())
-			}
-			if stdout.String() != "workspace-cleanup\n" {
-				t.Fatalf("unexpected run output %q", stdout.String())
-			}
-			entries, err := os.ReadDir(filepath.Join(root, ".trb", "run"))
-			if err != nil || len(entries) != 0 {
-				t.Fatalf("%s run workspace leaked: entries=%v err=%v", mode, entries, err)
-			}
-		})
+def copy_text(): Result<Integer, FileSystemError>
+	text := try File.open(Path.new("input.txt")) do |file|
+		try file.read_text(max_bytes: 100)
+	end
+	return File.open(Path.new("output.txt"), mode: FileMode::Write) do |file|
+		try file.write_text(text)
+		text.size()
+	end
+end
+
+def main()
+	size := copy_text() catch |error|
+		puts(error.message)
+		return
+	end
+	puts(size)
+end
+`
+	for _, backend := range dirBoundaryBackends {
+		for _, kind := range []string{"project", "standalone"} {
+			t.Run(backend.name+"/"+kind, func(t *testing.T) {
+				requireDirBoundaryRuntime(t, backend)
+				root, caller := t.TempDir(), t.TempDir()
+				t.Chdir(caller)
+				writeTRBModeFile(t, "input.txt", "hello")
+				// An unrelated caller must not supply the project's dependencies.
+				writeTRBModeFile(t, "go.mod", "invalid module")
+				writeTRBModeFile(t, "Gemfile", "raise 'wrong Gemfile'")
+				writeTRBModeFile(t, "package.json", "invalid package")
+				var args []string
+				var workspaces string
+				if kind == "standalone" {
+					temp := t.TempDir()
+					t.Setenv("TMPDIR", temp)
+					t.Setenv("TMP", temp)
+					workspaces = filepath.Join(temp, "trb-standalone-run-*")
+					entry := filepath.Join(root, "main.trb")
+					writeTRBModeFile(t, entry, source)
+					args = []string{"run", "--mode", backend.mode}
+					if backend.bun {
+						args = append(args, "--runtime", "bun")
+					}
+					args = append(args, entry)
+				} else {
+					config := project.New(root, backend.mode)
+					config.SourceDir = "src"
+					if config.Go != nil {
+						config.Go.Module = "example.com/type-rb/workspace-cleanup"
+					}
+					if backend.bun {
+						config.TypeScript.Runtime = project.TypeScriptRuntimeBun
+						config.TypeScript.PackageManager = "bun"
+					}
+					if err := config.Save(); err != nil {
+						t.Fatal(err)
+					}
+					writeTRBModeFile(t, filepath.Join(config.SourcePath(), "main.trb"), source)
+					args = []string{"run", "--config", config.Path}
+					workspaces = filepath.Join(root, ".trb", "run", "*")
+				}
+				status, stdout, stderr := runTRBModeCommand(args...)
+				if status != 0 || stdout != "5\n" {
+					t.Fatalf("status=%d stdout=%s stderr=%s", status, stdout, stderr)
+				}
+				if data, err := os.ReadFile("output.txt"); err != nil || string(data) != "hello" {
+					t.Fatalf("caller output=%q err=%v", data, err)
+				}
+				if entries, err := filepath.Glob(workspaces); err != nil || len(entries) != 0 {
+					t.Fatalf("run workspace leaked: entries=%v err=%v", entries, err)
+				}
+			})
+		}
 	}
 }
 

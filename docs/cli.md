@@ -252,6 +252,10 @@ If a configuration is discovered or passed through `--config`, its mode and
 runtime always win. Supplying standalone `--mode` or `--runtime` options in
 that case is an error instead of an implicit project override.
 
+Programs run in the directory where you invoked `trb run`. Relative file
+reads and writes use that directory even when you pass a file or a project
+configuration from another directory.
+
 Project execution writes target source below `.trb/run`; standalone execution
 uses an operating-system temporary directory. Both remove generated source
 after the child process exits. TypeRB forwards interrupts and termination

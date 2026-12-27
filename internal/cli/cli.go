@@ -1338,28 +1338,33 @@ func (c *CLI) runProgramWithJobs(args []string, invocation jobsInvocation) (resu
 	var command *exec.Cmd
 	switch config.Mode {
 	case "ruby":
-		command = rubyRunCommand(target, programArgs)
-	case "go":
-		if invocation.command == "start" {
-			// Supervise the generated worker itself. A `go run` launcher can
-			// exit on a signal while its worker still owns a running claim.
-			executable := filepath.Join(runRoot, ".jobs-worker")
-			if runtime.GOOS == "windows" {
-				executable += ".exe"
-			}
-			build := exec.Command("go", "build", "-mod=mod", "-o", executable, ".")
-			build.Dir = filepath.Dir(target)
-			build.Stdout, build.Stderr = c.Stdout, c.Stderr
-			if err := relay.Run(build); err != nil {
-				return fmt.Errorf("build jobs worker: %w", err)
-			}
-			if relay.interrupted {
-				return errors.New("jobs start interrupted during build")
-			}
-			command = exec.Command(executable, programArgs...)
+		// Bundler normally discovers the Gemfile from the process directory.
+		// Standalone programs have no project bundle to activate.
+		gemfile := filepath.Join(config.Root, "Gemfile")
+		if _, err := os.Stat(gemfile); standalone || errors.Is(err, os.ErrNotExist) {
+			command = exec.Command("ruby", append([]string{target}, programArgs...)...)
 		} else {
-			command = exec.Command("go", append([]string{"run", "-mod=mod", "."}, programArgs...)...)
+			command = rubyRunCommand(target, programArgs)
+			command.Env = append(os.Environ(), "BUNDLE_GEMFILE="+gemfile)
 		}
+	case "go":
+		// Build in the generated module, then supervise the program directly.
+		// A go run launcher would also impose its directory on the program.
+		executable := filepath.Join(runRoot, ".trb-program")
+		if runtime.GOOS == "windows" {
+			executable += ".exe"
+		}
+		defer os.Remove(executable)
+		build := exec.Command("go", "build", "-mod=mod", "-o", executable, ".")
+		build.Dir = filepath.Dir(target)
+		build.Stdout, build.Stderr = c.Stdout, c.Stderr
+		if err := relay.Run(build); err != nil {
+			return fmt.Errorf("build Go program: %w", err)
+		}
+		if relay.interrupted {
+			return errors.New("interrupted during Go build")
+		}
+		command = exec.Command(executable, programArgs...)
 		if config.Go.Sqldef != nil {
 			database := filepath.Join(config.Root, config.Go.Sqldef.Database)
 			command.Env = append(os.Environ(), "TRB_DATABASE="+database)
@@ -1370,12 +1375,15 @@ func (c *CLI) runProgramWithJobs(args []string, invocation jobsInvocation) (resu
 			return err
 		}
 	}
-	command.Dir = runRoot
-	if config.Mode == "go" {
-		command.Dir = filepath.Dir(target)
-	}
-	if config.Mode == "ruby" && !standalone {
-		command.Dir = config.Root
+	if invocation.command != "" {
+		switch config.Mode {
+		case "go":
+			command.Dir = filepath.Dir(target)
+		case "ruby":
+			command.Dir = config.Root
+		case "typescript":
+			command.Dir = runRoot
+		}
 	}
 	command.Stdin = c.Stdin
 	command.Stdout = c.Stdout
