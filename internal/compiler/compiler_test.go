@@ -3686,6 +3686,17 @@ func TestPayloadEnumDiagnosticsAreModeIndependent(t *testing.T) {
 		{"constructor arity", "enum Token\n\tText(value: String)\nend\ndef bad(): Token\n\treturn Token::Text()\nend\n", "Token::Text() is missing required argument 1"},
 		{"payload member value", "enum Token\n\tText(value: String)\nend\ndef bad(): Token\n\treturn Token::Text\nend\n", "requires 1 payload argument(s)"},
 		{"payloadless call", "enum Token\n\tEOF\nend\ndef bad(): Token\n\treturn Token::EOF()\nend\n", "has no payload and is not callable"},
+		{"duplicate binding", `enum Shape
+	Rect(width: Integer, height: Integer)
+end
+
+def main()
+	case Shape::Rect(1, 2)
+	when Shape::Rect(_size, _size)
+		puts("rect")
+	end
+end
+`, "enum pattern binding _size is duplicated"},
 		{"pattern arity", "enum Token\n\tText(value: String)\nend\ndef bad(token: Token): String\n\tcase token\n\twhen Token::Text\n\t\treturn \"bad\"\n\tend\nend\n", "expects 1 binding(s), got 0"},
 		{"payload equality", "enum Token\n\tText(value: String)\nend\ndef bad(left: Token, right: Token): Boolean\n\treturn left == right\nend\n", "operator == does not support Token and Token"},
 	}

@@ -3266,7 +3266,9 @@ func (c *Checker) checkCase(node *ast.CaseStatement, sc *scope, expression bool)
 					declared.used = &used
 					declared.useKind = "pattern binding"
 				}
-				branchScope.values[binding.Name] = declared
+				if binding.Name != "_" {
+					branchScope.values[binding.Name] = declared
+				}
 				bindings = append(bindings, CaseBinding{Name: binding.Name, Field: field})
 			}
 			c.result.CasePatterns[branch.Value] = CasePattern{

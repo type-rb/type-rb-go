@@ -4174,6 +4174,25 @@ func TestReplEvaluatesSemicolonSeparatedDeclarations(t *testing.T) {
 }
 
 func TestReplEvaluatesPayloadEnumPatternBindings(t *testing.T) {
+	t.Run("repeated discards", func(t *testing.T) {
+		runPortableExecutionCase(t, `enum Shape
+	Rect(width: Integer, height: Integer)
+end
+
+def dimension(value: Integer): Integer
+	puts(value)
+	return value
+end
+
+def main()
+	case Shape::Rect(dimension(1), dimension(2))
+	when Shape::Rect(_, _)
+		puts("rect")
+	end
+end
+`, "1\n2\nrect\n", "")
+	})
+
 	root := t.TempDir()
 	config := project.New(root, "go")
 	config.SourceDir = "src"
