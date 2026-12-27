@@ -1167,6 +1167,9 @@ func goORMTemporalScan(name string) string { return "trbOrmScan" + name }
 
 func (g *generator) ormTemporalRuntime(models []ormintegration.Model) {
 	g.requireImport("time", "stdtime")
+	// The shared scanners can live in a file whose own models have no time
+	// columns. Import their runtime here, independently of source bindings.
+	owner := g.requireSourceImport(pathpkg.Join(g.goModule, "trb/std/time"), "time")
 	g.line("func trbOrmTemporalText(source any, kind string) (string, error) {")
 	g.indent++
 	g.line("if source == nil { return \"\", nil }")
@@ -1198,10 +1201,7 @@ func (g *generator) ormTemporalRuntime(models []ormintegration.Model) {
 				continue
 			}
 			used[name] = true
-			typ := column.Type
-			typ.Nullable = false
-			resultType := g.goType(typ)
-			owner := strings.TrimPrefix(strings.TrimSuffix(resultType, "."+name), "*")
+			resultType := "*" + owner + "." + name
 			method := name + "TryParse"
 			g.line("func " + goORMTemporalScan(name) + "(source any) (" + resultType + ", error) {")
 			g.indent++
