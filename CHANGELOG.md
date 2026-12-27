@@ -2,6 +2,17 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.6 - 2026-12-27
+
+- ORM `update_all` and `delete_all` return `InvalidData` for ordered, limited
+  and other modified queries. Ruby and Bun previously changed every matching
+  row. `or` also rejects modified queries in every target.
+- An association with a `nil` key has no related rows. Association scopes stay
+  within their owner in lazy reads, preloads, joins and dependent deletes.
+- `join`, `left_join`, `where_exists` and `preload` reject target queries with
+  modifiers that they cannot apply. Go output now compiles associations that
+  use nullable columns.
+
 ## 0.5.0-alpha.5 - 2026-12-13
 
 - The Go companion ships as `trbg` alongside Native v0.5.0-alpha.5.
