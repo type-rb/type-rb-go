@@ -893,6 +893,48 @@ func TestRubyRunCommandUsesOneInterpreterForBundler(t *testing.T) {
 	if strings.Join(command.Args, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("unexpected Ruby run command: want %#v, got %#v", want, command.Args)
 	}
+
+	for _, test := range []struct {
+		name, manifest, override string
+	}{
+		{"parent", "Gemfile", ""},
+		{"nearest", "app/gems.rb", ""},
+		{"explicit", "custom.rb", "absolute"},
+		{"relative", "app/custom.rb", "custom.rb"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := exec.LookPath("ruby"); err != nil {
+				t.Skipf("ruby unavailable: %v", err)
+			}
+			root := t.TempDir()
+			t.Chdir(t.TempDir())
+			writeTRBModeFile(t, "Gemfile", "raise 'unrelated caller Gemfile'")
+			config := project.New(filepath.Join(root, "app"), "ruby")
+			config.PackageManagement = project.ExternalPackages
+			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "main.trb"), "def main()\n\tputs(\"ok\")\nend\n")
+			if err := config.Save(); err != nil {
+				t.Fatal(err)
+			}
+			if test.name != "parent" {
+				writeTRBModeFile(t, filepath.Join(config.Root, "Gemfile"), "raise 'wrong project Gemfile'")
+			}
+			manifest := filepath.Join(root, test.manifest)
+			writeTRBModeFile(t, manifest, `source "https://example.invalid"
+File.write(File.join(__dir__, "loaded"), "ok")
+`)
+			override := test.override
+			if override == "absolute" {
+				override = manifest
+			}
+			t.Setenv("BUNDLE_GEMFILE", override)
+			if status, stdout, stderr := runTRBModeCommand("run", "--config", config.Path); status != 0 || stdout != "ok\n" {
+				t.Fatalf("status=%d stdout=%s stderr=%s", status, stdout, stderr)
+			}
+			if _, err := os.Stat(filepath.Join(filepath.Dir(manifest), "loaded")); err != nil {
+				t.Fatalf("Bundler did not load %s: %v", manifest, err)
+			}
+		})
+	}
 }
 
 func TestRunTypeScriptProjectWithBunRuntime(t *testing.T) {

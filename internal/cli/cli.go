@@ -1338,14 +1338,13 @@ func (c *CLI) runProgramWithJobs(args []string, invocation jobsInvocation) (resu
 	var command *exec.Cmd
 	switch config.Mode {
 	case "ruby":
-		// Bundler normally discovers the Gemfile from the process directory.
-		// Standalone programs have no project bundle to activate.
-		gemfile := filepath.Join(config.Root, "Gemfile")
-		if _, err := os.Stat(gemfile); standalone || errors.Is(err, os.ErrNotExist) {
-			command = exec.Command("ruby", append([]string{target}, programArgs...)...)
-		} else {
+		if invocation.command != "" {
 			command = rubyRunCommand(target, programArgs)
-			command.Env = append(os.Environ(), "BUNDLE_GEMFILE="+gemfile)
+		} else {
+			command, err = rubyProgramCommand(config.Root, standalone, target, programArgs)
+			if err != nil {
+				return err
+			}
 		}
 	case "go":
 		// Build in the generated module, then supervise the program directly.
@@ -1469,6 +1468,52 @@ func writeStandaloneGoModule(config *project.Config, root string, compiled map[s
 
 func rubyRunCommand(target string, programArgs []string) *exec.Cmd {
 	return exec.Command("ruby", append([]string{"-rbundler/setup", target}, programArgs...)...)
+}
+
+// Run the script in the caller's directory while preserving the bundle that
+// Bundler would select from the project root. Standalone files have no
+// implicit project bundle.
+func rubyProgramCommand(root string, standalone bool, target string, programArgs []string) (*exec.Cmd, error) {
+	gemfile := os.Getenv("BUNDLE_GEMFILE")
+	if gemfile != "" {
+		if standalone || filepath.IsAbs(gemfile) {
+			return rubyRunCommand(target, programArgs), nil
+		}
+		gemfile = filepath.Join(root, gemfile)
+	} else if !standalone {
+		var err error
+		gemfile, err = projectGemfile(root)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if gemfile == "" {
+		return exec.Command("ruby", append([]string{target}, programArgs...)...), nil
+	}
+	command := rubyRunCommand(target, programArgs)
+	command.Env = append(os.Environ(), "BUNDLE_GEMFILE="+gemfile)
+	return command, nil
+}
+
+func projectGemfile(root string) (string, error) {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		for _, name := range []string{"gems.rb", "Gemfile"} {
+			path := filepath.Join(dir, name)
+			info, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return "", err
+			}
+			if info.Mode().IsRegular() {
+				return path, nil
+			}
+		}
+		if dir == filepath.Dir(dir) {
+			return "", nil
+		}
+	}
 }
 
 func typeScriptRunCommand(runtimeName, target string, programArgs []string) (*exec.Cmd, error) {
