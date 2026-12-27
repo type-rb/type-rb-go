@@ -391,9 +391,15 @@ func (s *scope) markUsed(name string) {
 	}
 }
 
+// Instance fields share the lexical lookup table, but a mutable field can
+// change through another reference between any two reads.
+func (s symbol) mutableField(name string) bool {
+	return s.mutable && strings.HasPrefix(name, "@")
+}
+
 func (s *scope) setAssignmentType(name string, declared, flow types.Type) {
 	value, _, ok := s.lookupOwner(name)
-	if !ok {
+	if !ok || value.mutableField(name) {
 		return
 	}
 	if value.declared.Kind == "" {
@@ -2258,7 +2264,7 @@ func (c *Checker) checkStatementSequence(statements []ast.Statement, sc *scope) 
 				variableType = c.typeFromRef(n.Type)
 				valueType = c.contextualizeCollectionLiteral(n.Value, variableType, valueType)
 				if !c.assignable(n.Value, variableType, valueType) {
-					c.error(n.Value.Span(), fmt.Sprintf("cannot assign %s to %s", valueType, variableType))
+					c.error(n.Value.Span(), fmt.Sprintf("cannot assign %s to %s", valueType, variableType)+c.nullableFieldHint(n.Value))
 				}
 			}
 			if c.containsScopedResourceType(valueType) && (!stdlib.IsScopedResourceType(variableType) || variableType.Nullable || n.Mutable || n.Constant) {
@@ -2424,7 +2430,7 @@ func (c *Checker) checkStatementSequence(statements []ast.Statement, sc *scope) 
 				accepted = c.assignable(n.Value, leftType, rightType)
 			}
 			if leftType.Kind != types.Any && !accepted {
-				c.error(n.Value.Span(), fmt.Sprintf("cannot assign %s to %s", assignedType, leftType))
+				c.error(n.Value.Span(), fmt.Sprintf("cannot assign %s to %s", assignedType, leftType)+c.nullableFieldHint(n.Value))
 			}
 			if member, ok := n.Target.(*ast.MemberExpression); ok {
 				alternatives := c.result.UnionMemberAccesses[member]
@@ -2473,7 +2479,7 @@ func (c *Checker) checkStatementSequence(statements []ast.Statement, sc *scope) 
 				expected := c.returns[len(c.returns)-1]
 				actual = c.contextualizeCollectionLiteral(n.Value, expected, actual)
 				if !c.assignable(n.Value, expected, actual) {
-					c.error(n.Span(), fmt.Sprintf("return type is %s, expected %s", actual, expected))
+					c.error(n.Span(), fmt.Sprintf("return type is %s, expected %s", actual, expected)+c.nullableFieldHint(n.Value))
 				}
 			}
 		case *ast.BreakStatement:
@@ -3043,7 +3049,7 @@ func (c *Checker) nullableConditionScopes(expression ast.Expression, sc *scope) 
 	}
 	if identifier, ok := valueExpression.(*ast.Identifier); ok {
 		value, found := sc.lookup(identifier.Name)
-		if !found || !value.typ.Nullable {
+		if !found || !value.typ.Nullable || value.mutableField(identifier.Name) {
 			return matched, unmatched
 		}
 		if value.declared.Kind == "" {
@@ -3076,6 +3082,47 @@ func (c *Checker) nullableConditionScopes(expression ast.Expression, sc *scope) 
 	return matched, unmatched
 }
 
+func (c *Checker) nullableFieldHint(expression ast.Expression) string {
+	if !c.result.Expressions[expression].Nullable {
+		return ""
+	}
+	switch node := expression.(type) {
+	case *ast.Identifier:
+		if c.current == nil || c.current.fields[node.Name] == nil || c.current.fields[node.Name].ReadOnly {
+			return ""
+		}
+	case *ast.MemberExpression:
+		if _, readonly, _, found := c.dataMember(c.result.Expressions[node.Receiver], node.Name); !found || readonly {
+			return ""
+		}
+	case *ast.IfStatement:
+		if hint := c.nullableBranchHint(node.Then); hint != "" {
+			return hint
+		}
+		for _, branch := range node.ElseIf {
+			if hint := c.nullableBranchHint(branch.Body); hint != "" {
+				return hint
+			}
+		}
+		return c.nullableBranchHint(node.Else)
+	case *ast.CaseStatement:
+		for _, branch := range node.Branches {
+			if hint := c.nullableBranchHint(branch.Body); hint != "" {
+				return hint
+			}
+		}
+		return c.nullableBranchHint(node.Else)
+	default:
+		return ""
+	}
+	return ". Read the mutable field into a local binding and check that binding for nil"
+}
+
+func (c *Checker) nullableBranchHint(body []ast.Statement) string {
+	_, result := controlFlowBranchExpression(body)
+	return c.nullableFieldHint(result)
+}
+
 func nullableComparisonValue(value, nilValue ast.Expression) (ast.Expression, bool) {
 	literal, ok := nilValue.(*ast.Literal)
 	return value, ok && literal.Kind == ast.NilLiteral
@@ -3106,7 +3153,7 @@ func (c *Checker) readonlyMemberPath(expression ast.Expression, sc *scope) (stri
 	switch value := expression.(type) {
 	case *ast.Identifier:
 		binding, ok := sc.lookup(value.Name)
-		if !ok {
+		if !ok || binding.mutableField(value.Name) {
 			return "", 0, nil, false
 		}
 		return value.Name, binding.span.Start.Offset, nil, true
@@ -3241,7 +3288,9 @@ func (c *Checker) checkCase(node *ast.CaseStatement, sc *scope, expression bool)
 					declared.used = &used
 					declared.useKind = "pattern binding"
 				}
-				branchScope.values[binding.Name] = declared
+				if binding.Name != "_" {
+					branchScope.values[binding.Name] = declared
+				}
 				bindings = append(bindings, CaseBinding{Name: binding.Name, Field: field})
 			}
 			c.result.CasePatterns[branch.Value] = CasePattern{
@@ -4713,6 +4762,11 @@ func checkerRecordJSONName(field *ast.RecordFieldStatement) string {
 	return field.Name
 }
 
+func (c *Checker) argumentTypeError(value ast.Expression, position int, name string, actual, expected types.Type) {
+	message := fmt.Sprintf("argument %d to %s() has type %s, expected %s", position, name, actual, expected)
+	c.error(value.Span(), message+c.nullableFieldHint(value))
+}
+
 func (c *Checker) checkTypedArguments(span token.Span, name string, parameters []types.Type, required int, variadic bool, arguments []ast.CallArgument, actual []types.Type) {
 	if len(arguments) < required || !variadic && len(arguments) > len(parameters) {
 		c.error(span, fmt.Sprintf("%s() expects %d..%d arguments, got %d", name, required, len(parameters), len(arguments)))
@@ -4729,7 +4783,7 @@ func (c *Checker) checkTypedArguments(span token.Span, name string, parameters [
 		expected := parameters[parameterIndex]
 		actualType = c.contextualizeCollectionLiteral(arguments[index].Value, expected, actualType)
 		if !c.assignable(arguments[index].Value, expected, actualType) {
-			c.error(arguments[index].Value.Span(), fmt.Sprintf("argument %d to %s() has type %s, expected %s", index+1, name, actualType, expected))
+			c.argumentTypeError(arguments[index].Value, index+1, name, actualType, expected)
 		}
 	}
 }
@@ -4758,7 +4812,7 @@ func (c *Checker) checkTypedArgumentsWithNativeResultBridges(span token.Span, na
 			continue
 		}
 		if !c.assignable(arguments[index].Value, expected, actualType) {
-			c.error(arguments[index].Value.Span(), fmt.Sprintf("argument %d to %s() has type %s, expected %s", index+1, name, actualType, expected))
+			c.argumentTypeError(arguments[index].Value, index+1, name, actualType, expected)
 		}
 	}
 }
@@ -7307,7 +7361,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 			} else if declared, exists := c.declarations().Type(receiverType.Name); exists {
 				c.error(n.Span(), fmt.Sprintf("externally provided type %s has no member %s", declared.Name, n.Name))
 			} else if portableReceiverKind(receiverType.Kind) {
-				c.error(n.Span(), fmt.Sprintf("type %s has no member %s", receiverType, n.Name))
+				c.error(n.Span(), fmt.Sprintf("type %s has no member %s", receiverType, n.Name)+c.nullableFieldHint(n.Receiver))
 			}
 		}
 	case *ast.CallExpression:
@@ -8826,7 +8880,7 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 			)
 		}
 		if !assignable && !bridgeChecked {
-			c.error(arguments[i].Value.Span(), fmt.Sprintf("argument %d to %s() has type %s, expected %s", i+1, name, actualType, expected))
+			c.argumentTypeError(arguments[i].Value, i+1, name, actualType, expected)
 		} else if library != nil {
 			c.recordAssignableConversion(arguments[i].Value, expected, actualType)
 		}
@@ -9478,7 +9532,7 @@ func (c *Checker) checkDeclarationArgumentsWithBindings(span token.Span, member 
 		actualForBoundary = c.contextualizeCollectionLiteral(argument.Value, expected, actualForBoundary)
 		actual[index] = actualForBoundary
 		if !c.assignable(argument.Value, expected, actualForBoundary) {
-			c.error(argument.Value.Span(), fmt.Sprintf("argument %d to %s() has type %s, expected %s", index+1, member.Name, authoredActual, expected))
+			c.argumentTypeError(argument.Value, index+1, member.Name, authoredActual, expected)
 		}
 	}
 	for _, parameter := range member.Parameters {
@@ -10218,7 +10272,7 @@ func (c *Checker) checkCallSignature(span token.Span, name string, parameters []
 			assignable = c.assignable(arguments[argumentIndex].Value, expected, argumentType)
 		}
 		if !assignable {
-			c.error(arguments[argumentIndex].Value.Span(), fmt.Sprintf("argument %d to %s() has type %s, expected %s", argumentIndex+1, name, argumentType, expected))
+			c.argumentTypeError(arguments[argumentIndex].Value, argumentIndex+1, name, argumentType, expected)
 		}
 	}
 	return indexes

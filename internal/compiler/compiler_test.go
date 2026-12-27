@@ -1562,6 +1562,56 @@ end
 }
 
 func TestNullableFieldNarrowingRequiresStableReceiverAndReadonlyField(t *testing.T) {
+	const holder = `class Holder
+	@value: String?
+	readonly @original: String?
+
+	def initialize()
+		@value = "x"
+		@original = @value
+	end
+
+	def clear()
+		@value = nil
+	end
+
+	def read(): String
+`
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			check := func(body string) error {
+				_, err := Compile("holder.trb", []byte(holder+body+"\n\tend\nend\n"), mode)
+				return err
+			}
+			for _, body := range []string{
+				`return @value != nil ? @value : "none"`,
+				`return @value == nil ? "none" : @value`,
+				"if @value != nil\nreturn @value\nend\nreturn \"none\"",
+				"if @value != nil\nclear()\nreturn @value\nend\nreturn \"none\"",
+				"if nil == @value\nreturn \"none\"\nend\nreturn @value",
+				"@value = \"x\"\nclear()\nreturn @value",
+			} {
+				if err := check(body); err == nil || !strings.Contains(err.Error(), "return type is String?, expected String") || !strings.Contains(err.Error(), "local binding") {
+					t.Errorf("expected mutable field diagnostic with a local binding hint for %q, got %v", body, err)
+				}
+			}
+			if err := check("if @value != nil && @value.size() > 0\nreturn \"yes\"\nend\nreturn \"no\""); err == nil || !strings.Contains(err.Error(), "local binding") {
+				t.Errorf("expected mutable field hint in a short-circuit condition, got %v", err)
+			}
+			if err := check(`value := @value
+		if value != nil
+			clear()
+			return value
+		end
+		if @original != nil
+			return @original
+		end
+		return "none"`); err != nil {
+				t.Errorf("readonly field and local binding should narrow: %v", err)
+			}
+		})
+	}
+
 	tests := []struct {
 		name   string
 		source string
@@ -3638,6 +3688,17 @@ func TestPayloadEnumDiagnosticsAreModeIndependent(t *testing.T) {
 		{"constructor arity", "enum Token\n\tText(value: String)\nend\ndef bad(): Token\n\treturn Token::Text()\nend\n", "Token::Text() is missing required argument 1"},
 		{"payload member value", "enum Token\n\tText(value: String)\nend\ndef bad(): Token\n\treturn Token::Text\nend\n", "requires 1 payload argument(s)"},
 		{"payloadless call", "enum Token\n\tEOF\nend\ndef bad(): Token\n\treturn Token::EOF()\nend\n", "has no payload and is not callable"},
+		{"duplicate binding", `enum Shape
+	Rect(width: Integer, height: Integer)
+end
+
+def main()
+	case Shape::Rect(1, 2)
+	when Shape::Rect(_size, _size)
+		puts("rect")
+	end
+end
+`, "enum pattern binding _size is duplicated"},
 		{"pattern arity", "enum Token\n\tText(value: String)\nend\ndef bad(token: Token): String\n\tcase token\n\twhen Token::Text\n\t\treturn \"bad\"\n\tend\nend\n", "expects 1 binding(s), got 0"},
 		{"payload equality", "enum Token\n\tText(value: String)\nend\ndef bad(left: Token, right: Token): Boolean\n\treturn left == right\nend\n", "operator == does not support Token and Token"},
 	}

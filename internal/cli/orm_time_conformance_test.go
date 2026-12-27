@@ -15,6 +15,7 @@ import (
 )
 
 func TestORMPortableTimeAcrossBackendsAndDatabases(t *testing.T) {
+	t.Run("sqlite/go/split-models", testGoORMTimeAcrossModelFiles)
 	requireLive := os.Getenv("TRB_REQUIRE_ORM_CONFORMANCE") == "1"
 	for _, adapter := range []string{"sqlite", "postgresql", "mysql"} {
 		adapter := adapter
@@ -64,6 +65,51 @@ func TestORMPortableTimeAcrossBackendsAndDatabases(t *testing.T) {
 						t.Fatalf("unexpected %s/%s ORM time output\nwant:\n%s\ngot:\n%s\nstderr:\n%s", mode, adapter, ormTimeConformanceOutput, stdout.String(), stderr.String())
 					}
 				})
+			}
+		})
+	}
+}
+
+func testGoORMTimeAcrossModelFiles(t *testing.T) {
+	for _, table := range []string{"projects", "tasks"} {
+		t.Run(table, func(t *testing.T) {
+			config := project.New(t.TempDir(), "go")
+			config.Go.Module = "example.com/calendar"
+			config.SourceDir = "src"
+			path := filepath.Join(config.Root, "calendar.sqlite3")
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			columns := map[string]string{table: ", due_on DATE NOT NULL, starts_at TIME, local_at DATETIME, exact_at TIMESTAMPTZ"}
+			for _, statement := range []string{
+				"CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL" + columns["projects"] + ")",
+				"CREATE TABLE tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id)" + columns["tasks"] + ")",
+			} {
+				if _, err := db.Exec(statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			config.PackageOptions["trb/orm"] = json.RawMessage(fmt.Sprintf(`{"adapter":"sqlite","database":%q}`, path))
+			if err := config.Save(); err != nil {
+				t.Fatal(err)
+			}
+			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "models/project.trb"), `import { Model, has_many } from trb/orm
+
+class Project < Model
+	has_many(Task)
+end
+`)
+			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "models/task.trb"), `import { Model, belongs_to } from trb/orm
+
+class Task < Model
+	belongs_to(Project)
+end
+`)
+			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "main.trb"), "def main()\n\tputs(\"ready\")\nend\n")
+			if status, stdout, stderr := runTRBModeCommand("run", "--config", config.Path); status != 0 || stdout != "ready\n" {
+				t.Fatalf("status=%d stdout=%s stderr=%s", status, stdout, stderr)
 			}
 		})
 	}

@@ -1608,7 +1608,8 @@ renamed := Token::Renamed(7, after: "new", before: "old")
   `when Token::Renamed(id, after: current, before: previous)`. Current patterns
   bind every payload field; partial patterns, guards, nested patterns, and
   wildcard syntax are reserved. Unknown or duplicate field labels, duplicate
-  branches, and duplicate bindings are errors.
+  branches, and duplicate bindings are errors. The discard `_` introduces
+  no binding and may appear more than once in a pattern.
 - Without `else`, a case must list every member. With `else`, omitted members
   are handled by that branch. The selector is evaluated exactly once in every
   backend and the REPL.

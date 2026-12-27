@@ -1338,28 +1338,32 @@ func (c *CLI) runProgramWithJobs(args []string, invocation jobsInvocation) (resu
 	var command *exec.Cmd
 	switch config.Mode {
 	case "ruby":
-		command = rubyRunCommand(target, programArgs)
-	case "go":
-		if invocation.command == "start" {
-			// Supervise the generated worker itself. A `go run` launcher can
-			// exit on a signal while its worker still owns a running claim.
-			executable := filepath.Join(runRoot, ".jobs-worker")
-			if runtime.GOOS == "windows" {
-				executable += ".exe"
-			}
-			build := exec.Command("go", "build", "-mod=mod", "-o", executable, ".")
-			build.Dir = filepath.Dir(target)
-			build.Stdout, build.Stderr = c.Stdout, c.Stderr
-			if err := relay.Run(build); err != nil {
-				return fmt.Errorf("build jobs worker: %w", err)
-			}
-			if relay.interrupted {
-				return errors.New("jobs start interrupted during build")
-			}
-			command = exec.Command(executable, programArgs...)
+		if invocation.command != "" {
+			command = rubyRunCommand(target, programArgs)
 		} else {
-			command = exec.Command("go", append([]string{"run", "-mod=mod", "."}, programArgs...)...)
+			command, err = rubyProgramCommand(config.Root, standalone, target, programArgs)
+			if err != nil {
+				return err
+			}
 		}
+	case "go":
+		// Build in the generated module, then supervise the program directly.
+		// A go run launcher would also impose its directory on the program.
+		executable := filepath.Join(runRoot, ".trb-program")
+		if runtime.GOOS == "windows" {
+			executable += ".exe"
+		}
+		defer os.Remove(executable)
+		build := exec.Command("go", "build", "-mod=mod", "-o", executable, ".")
+		build.Dir = filepath.Dir(target)
+		build.Stdout, build.Stderr = c.Stdout, c.Stderr
+		if err := relay.Run(build); err != nil {
+			return fmt.Errorf("build Go program: %w", err)
+		}
+		if relay.interrupted {
+			return errors.New("interrupted during Go build")
+		}
+		command = exec.Command(executable, programArgs...)
 		if config.Go.Sqldef != nil {
 			database := filepath.Join(config.Root, config.Go.Sqldef.Database)
 			command.Env = append(os.Environ(), "TRB_DATABASE="+database)
@@ -1370,12 +1374,15 @@ func (c *CLI) runProgramWithJobs(args []string, invocation jobsInvocation) (resu
 			return err
 		}
 	}
-	command.Dir = runRoot
-	if config.Mode == "go" {
-		command.Dir = filepath.Dir(target)
-	}
-	if config.Mode == "ruby" && !standalone {
-		command.Dir = config.Root
+	if invocation.command != "" {
+		switch config.Mode {
+		case "go":
+			command.Dir = filepath.Dir(target)
+		case "ruby":
+			command.Dir = config.Root
+		case "typescript":
+			command.Dir = runRoot
+		}
 	}
 	command.Stdin = c.Stdin
 	command.Stdout = c.Stdout
@@ -1461,6 +1468,52 @@ func writeStandaloneGoModule(config *project.Config, root string, compiled map[s
 
 func rubyRunCommand(target string, programArgs []string) *exec.Cmd {
 	return exec.Command("ruby", append([]string{"-rbundler/setup", target}, programArgs...)...)
+}
+
+// Run the script in the caller's directory while preserving the bundle that
+// Bundler would select from the project root. Standalone files have no
+// implicit project bundle.
+func rubyProgramCommand(root string, standalone bool, target string, programArgs []string) (*exec.Cmd, error) {
+	gemfile := os.Getenv("BUNDLE_GEMFILE")
+	if gemfile != "" {
+		if standalone || filepath.IsAbs(gemfile) {
+			return rubyRunCommand(target, programArgs), nil
+		}
+		gemfile = filepath.Join(root, gemfile)
+	} else if !standalone {
+		var err error
+		gemfile, err = projectGemfile(root)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if gemfile == "" {
+		return exec.Command("ruby", append([]string{target}, programArgs...)...), nil
+	}
+	command := rubyRunCommand(target, programArgs)
+	command.Env = append(os.Environ(), "BUNDLE_GEMFILE="+gemfile)
+	return command, nil
+}
+
+func projectGemfile(root string) (string, error) {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		for _, name := range []string{"gems.rb", "Gemfile"} {
+			path := filepath.Join(dir, name)
+			info, err := os.Stat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return "", err
+			}
+			if info.Mode().IsRegular() {
+				return path, nil
+			}
+		}
+		if dir == filepath.Dir(dir) {
+			return "", nil
+		}
+	}
 }
 
 func typeScriptRunCommand(runtimeName, target string, programArgs []string) (*exec.Cmd, error) {
