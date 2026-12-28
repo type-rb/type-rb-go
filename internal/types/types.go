@@ -470,3 +470,11 @@ func Equivalent(left, right Type) bool {
 	}
 	return true
 }
+
+// HasAlternative reports whether a union includes an alternative of the given kind.
+// UnionOf flattens nested alternatives before backend selection.
+func HasAlternative(t Type, kind Kind) bool {
+	return t.Kind == Union && slices.ContainsFunc(t.Args, func(alternative Type) bool {
+		return alternative.Kind == kind
+	})
+}

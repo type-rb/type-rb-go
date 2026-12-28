@@ -1,0 +1,264 @@
+package cli
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestNullableArrayAliasUsesArrayStorage(t *testing.T) {
+	runPortableExecutionCase(t, `alias Names = Array<String>
+alias List<T> = Array<T>
+alias Counts = List<Integer>
+
+def count(names: Names?): Integer
+	if names == nil
+		return 0
+	end
+	return names.size()
+end
+
+def items(present: Boolean): Counts?
+	if present
+		return [4]
+	end
+	return nil
+end
+
+def main()
+	puts(count(["one"]))
+	puts(count(nil))
+	values: List<Integer>? := items(true)
+	if values != nil
+		puts(values[0])
+	end
+end
+`, "1\n0\n4\n", "")
+	runPortableExecutionFiles(t, map[string]string{
+		"names.trb": `alias Names = Array<String>
+`,
+		"main.trb": `import { Names } from names
+
+def show(values: Names?)
+	if values != nil
+		puts(values)
+	end
+end
+
+def main()
+	show(["name"])
+	show(nil)
+end
+`,
+	}, "[\"name\"]\n", "")
+	runPortableExecutionFiles(t, map[string]string{
+		"output.trb": `def show<T>(value: T?)
+	if value != nil
+		puts(value)
+	else
+		puts("absent")
+	end
+end
+
+def named<T>(*, label: String, value: T?)
+	puts(label)
+	show<T>(value)
+end
+`,
+		"main.trb": `import { show, named } from output
+alias Names = Array<String>
+
+def optional<T>(value: T, present: Boolean): T?
+	if present
+		return value
+	end
+	return nil
+end
+
+def forward(values: Array<String>?)
+	show<Array<String>>(values)
+end
+
+def concrete<T>(values: Array<T>?)
+	if values != nil
+		puts(values.size())
+	end
+end
+
+def main()
+	show<Integer>(2)
+	show<Array<String>>(["a"])
+	show<Array<String>>(nil)
+	show<Array<String>>(optional<Array<String>>(["chain"], true))
+	show<Array<String>>(optional<Array<String>>(["unused"], false))
+	forward(["b"])
+	forward(nil)
+	named<Names>(value: ["c"], label: "named")
+	concrete<String>(["d"])
+end
+`,
+	}, "2\n[\"a\"]\nabsent\n[\"chain\"]\nabsent\n[\"b\"]\nabsent\nnamed\n[\"c\"]\n1\n", "")
+}
+
+func TestArrayOutputThroughUnions(t *testing.T) {
+	runPortableExecutionCase(t, `import trb/std/io
+
+def show(value: Array<Integer> | String)
+	IO.puts(value)
+end
+
+def nested(values: Array<Array<Integer> | String>)
+	puts(values)
+end
+
+def mixed(values: Array<Integer | String>)
+	puts(values)
+end
+
+def generic<T>(values: Array<T>)
+	puts(values)
+end
+
+def scalar(value: String | Float)
+	puts(value)
+end
+
+def number(value: Array<Integer> | Float)
+	puts(value)
+end
+
+def main()
+	show([3])
+	show("text")
+	puts([[1], []])
+	puts([[], ["x", "y"]])
+	nested([[1], "a"])
+	mixed([1, "a\n\"b"])
+	generic<String>(["a"])
+	dynamic: Array<Any> := ["b"]
+	puts(dynamic)
+	scalar("text")
+	scalar(8.0)
+	number([8])
+	number(8.0)
+end
+`, "[3]\ntext\n[[1], []]\n[[], [\"x\", \"y\"]]\n[[1], \"a\"]\n[1, \"a\\n\\\"b\"]\n[\"a\"]\n[\"b\"]\ntext\n8.0\n[8]\n8.0\n", "")
+
+	// The REPL uses inspection for array elements. Compiled output keeps
+	// whole Floats distinct unless both numeric array types erase to number[].
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	writeTRBModeFile(t, filename, `def show(value: Array<Float> | Array<String>)
+	puts(value)
+end
+
+def numbers(value: Array<Float> | Array<Integer>)
+	puts(value)
+end
+
+def main()
+	show([8.0, 0.5])
+	show(["a\n", "b"])
+	numbers([8.0])
+	numbers([8])
+end
+`)
+	for mode, whole := range map[string]string{"go": "8.0", "ruby": "8.0", "typescript": "8"} {
+		t.Run(mode+"/numeric-arrays", func(t *testing.T) {
+			requireWebServerRuntime(t, mode)
+			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
+			if status != 0 || stderr != "" || stdout != "[8.0, 0.5]\n[\"a\\n\", \"b\"]\n["+whole+"]\n[8]\n" {
+				t.Fatalf("status=%d stdout=%q stderr=%s", status, stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestNullableArrayOutputEvaluatesOnce(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	writeTRBModeFile(t, filename, `def read(mut calls: Array<Integer>): Array<Integer>?
+	calls[0] += 1
+	if calls[0] == 1
+		return [1, -2]
+	end
+	return nil
+end
+
+def nested(value: Array<Integer?> | String)
+	puts(value)
+end
+
+def main()
+	mut calls := [0]
+	puts(read(calls))
+	puts(read(calls))
+	puts(calls[0])
+	items: Array<Integer?> := [1, nil]
+	nested(items)
+end
+`)
+	for mode, absent := range map[string]string{"go": "<nil>", "typescript": "null"} {
+		t.Run(mode, func(t *testing.T) {
+			requireWebServerRuntime(t, mode)
+			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
+			if status != 0 || stderr != "" || stdout != "[1, -2]\n"+absent+"\n2\n[1, "+absent+"]\n" {
+				t.Fatalf("status=%d stdout=%q stderr=%s", status, stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestDynamicArrayOutput(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	writeTRBModeFile(t, filename, `def scalar<T>(value: T)
+	puts(value)
+end
+
+def items<T>(values: Array<T>)
+	puts(values)
+end
+
+def show(value: Any)
+	puts(value)
+end
+
+def main()
+	nested: Array<Any> := [[1], ["a"]]
+	puts(nested)
+	scalar<String>("a")
+	scalar<Array<String>>(["a"])
+	scalar<Float>(8.0)
+	items<Float>([8.0])
+	items<Array<String>>([["a"]])
+	items<Integer>([1])
+	show(["a"])
+	show("a")
+	show(8.0)
+	floating: Array<Any> := [8.0, "a", true]
+	puts(floating)
+	values: Array<Array<Any>> := [[8.0], ["a"]]
+	puts(values)
+	shared := ["a"]
+	repeated: Array<Any> := [shared, shared]
+	puts(repeated)
+	mut cycle: Array<Any> := []
+	cycle.push(cycle)
+	puts(cycle)
+end
+`)
+	// TypeScript erases both T and Any. An integral number at this boundary
+	// cannot be distinguished from a whole Float.
+	for mode, whole := range map[string]string{"go": "8.0", "ruby": "8.0", "typescript": "8"} {
+		t.Run(mode, func(t *testing.T) {
+			requireWebServerRuntime(t, mode)
+			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
+			want := strings.Join([]string{
+				`[[1], ["a"]]`, "a", `["a"]`, whole, "[" + whole + "]",
+				`[["a"]]`, "[1]", `["a"]`, "a", whole, "[" + whole + `, "a", true]`,
+				"[[" + whole + `], ["a"]]`, `[["a"], ["a"]]`, "[[...]]", "",
+			}, "\n")
+			if status != 0 || stderr != "" || stdout != want {
+				t.Fatalf("status=%d stdout=%q want=%q stderr=%s", status, stdout, want, stderr)
+			}
+		})
+	}
+}

@@ -142,6 +142,15 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 		g.requireImport("fmt", "")
 		if len(call.Arguments) == 1 {
 			argumentType := call.Arguments[0].Value.ExprType()
+			if argumentType.TypeParameter && argumentType.Nullable {
+				return "fmt.Println(func(value " + g.goType(argumentType) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.dynamicOutputCall("*value") + " }(" + arguments[0] + "))"
+			}
+			if argumentType.Kind == types.Any || argumentType.TypeParameter {
+				return "fmt.Println(" + g.dynamicOutputCall(arguments[0]) + ")"
+			}
+			if types.HasAlternative(argumentType, types.Array) || types.HasAlternative(argumentType, types.Float) {
+				return "fmt.Println(" + g.portableUnionString(arguments[0], argumentType, false) + ")"
+			}
 			if argumentType.Kind == types.Array {
 				return "fmt.Println(" + g.portableArrayString(arguments[0], argumentType) + ")"
 			}
@@ -939,31 +948,124 @@ func (g *generator) webContextFetch(call *ir.Call, arguments []string) string {
 	return "func() " + resultType + " { contextValue := " + arguments[0] + "; contextKey := " + arguments[1] + "; if contextState, ok := contextValue.TrbInternalContextState.(map[any]any); ok { if raw, found := contextState[contextKey]; found { value, valid := raw.(" + valueType + "); if !valid { panic(\"ContextKey value has an incompatible runtime type\") }; return " + okResult + "(value) } }; return " + errResult + "(" + errorType + "{Key: contextKey.TrbFieldName}) }()"
 }
 
+func (g *generator) dynamicOutputName() string {
+	return "trbDynamicOutput_" + naming.PrivateSuffix("dynamic-output:"+g.modulePath)
+}
+
+func (g *generator) dynamicOutputCall(value string) string {
+	g.dynamicOutput = true
+	return g.dynamicOutputName() + "(" + value + ")"
+}
+
+// Only Any and generic output need to discover the slice element type at
+// runtime. Track the active path so shared arrays can be printed repeatedly.
+func (g *generator) dynamicOutputSupport() {
+	g.requireImport("reflect", "")
+	g.requireImport("strconv", "")
+	g.requireImport("strings", "")
+	g.line(`func ` + g.dynamicOutputName() + `(value any) string {
+	var active map[any]bool
+	var format func(any, bool) string
+	format = func(item any, nested bool) string {
+		switch scalar := item.(type) {
+		case string:
+			if nested { return strconv.Quote(scalar) }
+			return scalar
+		case float64:
+			return ` + g.portableFloatString("scalar") + `
+		}
+		ref := reflect.ValueOf(item)
+		if ref.Kind() != reflect.Pointer || ref.IsNil() || ref.Elem().Kind() != reflect.Slice {
+			return fmt.Sprint(item)
+		}
+		if active[item] { return "[...]" }
+		if active == nil { active = make(map[any]bool) }
+		active[item] = true
+		values := ref.Elem()
+		parts := make([]string, values.Len())
+		for index := range parts { parts[index] = format(values.Index(index).Interface(), true) }
+		delete(active, item)
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
+	return format(value, false)
+}`)
+}
+
+func (g *generator) portableUnionString(value string, typ types.Type, element bool) string {
+	if typ.Nullable && typ.Kind == types.Union {
+		base := typ
+		base.Nullable = false
+		return "func(value " + g.goType(typ) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.portableUnionString("*value", base, element) + " }(" + value + ")"
+	}
+	// Dispatch before fmt can expose a backing pointer or discard a Float's
+	// decimal point. Only strings inside arrays need quotes.
+	var cases strings.Builder
+	if element {
+		g.requireImport("strconv", "")
+		cases.WriteString("case string: return strconv.Quote(item); ")
+	}
+	if types.HasAlternative(typ, types.Float) {
+		cases.WriteString("case float64: return " + g.portableFloatString("item") + "; ")
+	}
+	seen := map[string]bool{}
+	for _, alternative := range typ.Args {
+		if alternative.Kind != types.Array {
+			continue
+		}
+		name := g.goType(alternative)
+		if !seen[name] {
+			seen[name] = true
+			cases.WriteString("case " + name + ": return " + g.portableArrayString("item", alternative) + "; ")
+		}
+	}
+	return "func(value any) string { switch item := value.(type) { " + cases.String() + " }; return fmt.Sprint(value) }(" + value + ")"
+}
+
 func (g *generator) portableArrayString(value string, typ types.Type) string {
+	if typ.Nullable {
+		base := typ
+		base.Nullable = false
+		return "func(value " + g.goType(typ) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.portableArrayString("value", base) + " }(" + value + ")"
+	}
 	g.requireImport("strings", "")
 	elementType := types.Type{Kind: types.Any, Name: "Any"}
 	if len(typ.Args) > 0 {
 		elementType = typ.Args[0]
 	}
-	element := "fmt.Sprint(item)"
-	switch elementType.Kind {
-	case types.String:
+	if elementType.Kind == types.Any || elementType.TypeParameter {
+		return g.dynamicOutputCall(value)
+	}
+	element := g.arrayElementString("item", elementType)
+	return "func(values " + g.goArraySliceType(typ) + ") string { parts := make([]string, len(values)); for index, item := range values { parts[index] = " + element + " }; return \"[\" + strings.Join(parts, \", \") + \"]\" }(" + g.arrayValues(value) + ")"
+}
+
+func (g *generator) arrayElementString(value string, typ types.Type) string {
+	if typ.Nullable {
+		switch typ.Kind {
+		case types.String, types.Int, types.Float, types.Bool:
+			base := typ
+			base.Nullable = false
+			return "func(item " + g.goType(typ) + ") string { if item == nil { return fmt.Sprint(nil) }; return " + g.arrayElementString("*item", base) + " }(" + value + ")"
+		}
+	}
+	switch typ.Kind {
+	case types.String, types.StringLiteral:
 		g.requireImport("strconv", "")
-		element = "strconv.Quote(item)"
+		return "strconv.Quote(" + value + ")"
 	case types.Int:
 		g.requireImport("strconv", "")
-		element = "strconv.Itoa(item)"
+		return "strconv.Itoa(" + value + ")"
 	case types.Float:
-		element = g.portableFloatString("item")
+		return g.portableFloatString(value)
 	case types.Bool:
 		g.requireImport("strconv", "")
-		element = "strconv.FormatBool(item)"
+		return "strconv.FormatBool(" + value + ")"
 	case types.Array:
-		element = g.portableArrayString("item", elementType)
-	default:
-		g.requireImport("fmt", "")
+		return g.portableArrayString(value, typ)
+	case types.Union:
+		return g.portableUnionString(value, typ, true)
 	}
-	return "func(values " + g.goArraySliceType(typ) + ") string { parts := make([]string, len(values)); for index, item := range values { parts[index] = " + element + " }; return \"[\" + strings.Join(parts, \", \") + \"]\" }(" + g.arrayValues(value) + ")"
+	return "fmt.Sprint(" + value + ")"
 }
 
 func (g *generator) webLogger(call *ir.Call, arguments []string) string {

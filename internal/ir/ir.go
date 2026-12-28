@@ -734,6 +734,8 @@ type CallArgument struct {
 	// Field is populated for enum construction after positional and named-only
 	// arguments have been bound to their declared payload fields.
 	Field string
+	// NullableTypeArgument is the type bound to a formal T? parameter.
+	NullableTypeArgument *types.Type
 }
 type Call struct {
 	ExprBase
@@ -751,6 +753,8 @@ type Call struct {
 	// PresentType is the call result after a safe-navigation receiver is known
 	// to be non-nil. It remains zero for ordinary calls.
 	PresentType types.Type
+	// NullableReturn is the type bound to a declared T? result.
+	NullableReturn *types.Type
 }
 
 type NewtypeMethodCall struct {

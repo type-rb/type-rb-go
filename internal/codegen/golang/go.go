@@ -71,6 +71,7 @@ type generator struct {
 	executionActive   bool
 	oidcRuntime       bool
 	arrayRuntime      bool
+	dynamicOutput     bool
 	iterableRuntime   bool
 	arrayIndexRuntime bool
 	recordSources     bool
@@ -231,6 +232,9 @@ func generatePass(program *ir.Program, projectNames *goProjectNames, ormRuntime 
 	}
 	if g.iterableRuntime {
 		g.iterableRuntimeSupport()
+	}
+	if g.dynamicOutput {
+		g.dynamicOutputSupport()
 	}
 	if g.arrayRuntime {
 		g.arrayRuntimeSupport()
@@ -1008,7 +1012,7 @@ func enumMethodName(enumName, methodName string) string {
 }
 
 func (g *generator) typeAlias(alias *ir.TypeAlias) {
-	if _, erased := g.identityAliases[alias.Declaration]; erased {
+	if _, erased := g.identityAliases.parameters[alias.Declaration]; erased {
 		return
 	}
 	name := g.namedDeclaration(alias.Declaration, alias.Name)
@@ -1887,10 +1891,13 @@ func (g *generator) expr(expression ir.Expression) string {
 		parts := make([]string, len(n.Arguments))
 		for i, argument := range n.Arguments {
 			parts[i] = g.expr(argument.Value)
+			if typ := g.nullableArrayArgument(argument.NullableTypeArgument); typ != "" {
+				parts[i] = "func(v " + typ + ") *" + typ + " { if v == nil { return nil }; return &v }(" + parts[i] + ")"
+			}
 		}
 		args := strings.Join(parts, ", ")
 		if n.NewtypeMethod != nil {
-			return g.newtypeMethodCall(n, parts)
+			return g.genericCallResult(n, g.newtypeMethodCall(n, parts))
 		}
 		if application, ok := n.Callee.(*ir.TypeApply); ok && application.Kind == "method" && g.typeKinds[application.Owner] == "enum" && referenceIntrinsic(n.Callee) == "" {
 			if member, method := application.Receiver.(*ir.Member); method {
@@ -1908,7 +1915,7 @@ func (g *generator) expr(expression ir.Expression) string {
 				}
 				parts = g.sourceCallArguments(n.Arguments, n.CallSignature, parts)
 				values := append([]string{g.expr(member.Receiver)}, g.executionArguments(n, parts)...)
-				return name + "(" + strings.Join(values, ", ") + ")"
+				return g.genericCallResult(n, name+"("+strings.Join(values, ", ")+")")
 			}
 		}
 		if reference := expressionReference(n.Callee); reference != nil && reference.Runtime != nil {
@@ -2027,7 +2034,7 @@ func (g *generator) expr(expression ir.Expression) string {
 		if _, converted := n.Callee.(*ir.Conversion); converted {
 			callee = "(" + callee + ")"
 		}
-		return callee + "(" + args + ")"
+		return g.genericCallResult(n, callee+"("+args+")")
 	case *ir.EnumCall:
 		parts := make([]string, 0, len(n.Arguments)+1)
 		for _, argument := range n.Arguments {
@@ -2112,6 +2119,26 @@ func (g *generator) expr(expression ir.Expression) string {
 	default:
 		return ""
 	}
+}
+
+// A concrete nullable Array uses its slice pointer for absence. A generic
+// T? uses *T even when T itself is a slice pointer. Adapt both boundaries
+// without boxing nil or evaluating an argument or result twice.
+func (g *generator) nullableArrayArgument(argument *types.Type) string {
+	if argument != nil {
+		t := g.identityAliases.expand(*argument)
+		if t.Kind == types.Array || g.identityAliases.arrays[t.Declaration] {
+			return g.goType(t)
+		}
+	}
+	return ""
+}
+
+func (g *generator) genericCallResult(call *ir.Call, value string) string {
+	if typ := g.nullableArrayArgument(call.NullableReturn); typ != "" {
+		return "func(v *" + typ + ") " + typ + " { if v == nil { return nil }; return *v }(" + value + ")"
+	}
+	return value
 }
 
 func (g *generator) sourceCallArguments(arguments []ir.CallArgument, signature []callsignature.Parameter, authored []string) []string {
@@ -2246,6 +2273,7 @@ func (g *generator) rawEnumFromValue(call *ir.EnumCall, argument string) string 
 func (g *generator) absorbRuntimeRequirements(child *generator) {
 	g.oidcRuntime = g.oidcRuntime || child.oidcRuntime
 	g.arrayRuntime = g.arrayRuntime || child.arrayRuntime
+	g.dynamicOutput = g.dynamicOutput || child.dynamicOutput
 	g.iterableRuntime = g.iterableRuntime || child.iterableRuntime
 	g.arrayIndexRuntime = g.arrayIndexRuntime || child.arrayIndexRuntime
 	g.checkedInteger = g.checkedInteger || child.checkedInteger
@@ -3521,6 +3549,11 @@ func (g *generator) goType(t types.Type) string {
 			arguments[index] = g.goType(argument)
 		}
 		result += "[" + strings.Join(arguments, ", ") + "]"
+	}
+	// An Array alias already names a pointer to a slice. Its nil value
+	// represents absence just as it does for an explicitly spelled Array.
+	if t.Kind == types.Named && g.identityAliases.arrays[t.Declaration] {
+		return result
 	}
 	if t.Nullable && result != "" && (result != "any" || t.Kind == types.Union) && !strings.HasPrefix(result, "*") {
 		return "*" + result

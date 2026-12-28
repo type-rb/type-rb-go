@@ -1289,6 +1289,13 @@ func (l *lowerer) expressionWithoutConversion(node ast.Expression) ir.Expression
 		for _, argument := range n.Arguments {
 			result.Arguments = append(result.Arguments, ir.CallArgument{Name: argument.Name, Value: l.expression(argument.Value), Splat: argument.Splat})
 		}
+		if generic, ok := n.Callee.(*ast.GenericExpression); ok {
+			application := l.checked.GenericApplications[generic]
+			result.NullableReturn = application.NullableReturn
+			for i, parameter := range application.ArgumentIndexes {
+				result.Arguments[i].NullableTypeArgument = application.NullableParameters[parameter]
+			}
+		}
 		if n.Block != nil {
 			result.Block = l.expression(n.Block).(*ir.Block)
 		}

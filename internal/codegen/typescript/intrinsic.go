@@ -117,11 +117,20 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 	case "trb.std.path.join":
 		return pathJoinExpression(arguments[0], arguments[1], hostPathWindowsExpression())
 	case "trb.std.io.puts":
-		if len(call.Arguments) == 1 && call.Arguments[0].Value.ExprType().Kind == types.Array {
-			return "console.log(" + portableArrayString(arguments[0], call.Arguments[0].Value.ExprType()) + ")"
-		}
-		if len(call.Arguments) == 1 && call.Arguments[0].Value.ExprType().Kind == types.Float {
-			return "console.log(" + portableFloatString(arguments[0]) + ")"
+		if len(call.Arguments) == 1 {
+			typ := call.Arguments[0].Value.ExprType()
+			if typ.Kind == types.Any || typ.TypeParameter {
+				return "console.log(" + dynamicOutput(arguments[0]) + ")"
+			}
+			if types.HasAlternative(typ, types.Array) || types.HasAlternative(typ, types.Float) {
+				return "console.log(" + unionOutput(arguments[0], typ.Args, false) + ")"
+			}
+			if typ.Kind == types.Array {
+				return "console.log(" + g.portableArrayString(arguments[0], typ) + ")"
+			}
+			if typ.Kind == types.Float {
+				return "console.log(" + portableFloatString(arguments[0]) + ")"
+			}
 		}
 		return "console.log(" + strings.Join(arguments, ", ") + ")"
 	case "trb.std.url.encode_component":
@@ -578,19 +587,91 @@ func (g *generator) tsWebContextFetch(call *ir.Call, arguments []string) string 
 	return "((): " + resultType + " => { const contextValue = " + arguments[0] + "; const contextKey = " + arguments[1] + "; const contextState = (contextValue as any).__trb__trb_context_state; if (contextState instanceof Map && contextState.has(contextKey)) return " + result + ".Ok<" + valueType + ", " + errorType + ">(contextState.get(contextKey) as " + valueType + "); return " + result + ".Err<" + valueType + ", " + errorType + ">({ key: contextKey.__trb_name }); })()"
 }
 
-func portableArrayString(value string, typ types.Type) string {
+// T and Any have no numeric tag at runtime. Keep the original scalar
+// spelling and only inspect arrays, including arrays nested through Any.
+func dynamicOutput(value string) string {
+	return `((value: unknown) => {
+  if (!Array.isArray(value)) return value;
+  const active = new Set<unknown>();
+  function format(item: unknown): string {
+    if (!Array.isArray(item)) return typeof item === "string" ? JSON.stringify(item) : String(item);
+    if (active.has(item)) return "[...]";
+    active.add(item);
+    const text = "[" + item.map(format).join(", ") + "]";
+    active.delete(item);
+    return text;
+  }
+  return format(value);
+})(` + value + ")"
+}
+
+// TypeScript erases array alternatives to the same representation. Collect
+// the possible element types at each depth, without widening Integer to Float.
+func unionOutput(value string, alternatives []types.Type, element bool) string {
+	var children []types.Type
+	var integer, floating bool
+	var collect func(types.Type)
+	collect = func(t types.Type) {
+		switch t.Kind {
+		case types.Union:
+			for _, alternative := range t.Args {
+				collect(alternative)
+			}
+		case types.Array:
+			children = append(children, t.Args...)
+		case types.Int, types.IntLiteral:
+			integer = true
+		case types.Float:
+			floating = true
+		}
+	}
+	for _, alternative := range alternatives {
+		collect(alternative)
+	}
+	result := "value"
+	if element {
+		result = `typeof value === "string" ? JSON.stringify(value) : String(value)`
+	}
+	// Both numeric kinds become number. Keep the default spelling when
+	// both are possible at this depth.
+	if floating && !integer {
+		result = `typeof value === "number" ? ` + portableFloatString("value") + " : " + result
+	}
+	if len(children) > 0 {
+		result = `Array.isArray(value) ? "[" + value.map((item: unknown) => ` + unionOutput("item", children, true) + `).join(", ") + "]" : ` + result
+	}
+	return "((value: unknown) => " + result + ")(" + value + ")"
+}
+
+func (g *generator) portableArrayString(value string, typ types.Type) string {
+	if typ.Nullable {
+		base := typ
+		base.Nullable = false
+		return "((values: " + g.tsType(typ) + ") => values == null ? values : " + g.portableArrayString("values", base) + ")(" + value + ")"
+	}
 	elementType := types.Type{Kind: types.Any, Name: "Any"}
 	if len(typ.Args) > 0 {
 		elementType = typ.Args[0]
 	}
 	element := "String(item)"
 	switch elementType.Kind {
-	case types.String:
+	case types.String, types.StringLiteral:
 		element = "JSON.stringify(item)"
 	case types.Float:
 		element = portableFloatString("item")
 	case types.Array:
-		element = portableArrayString("item", elementType)
+		element = g.portableArrayString("item", elementType)
+	case types.Union:
+		element = unionOutput("item", elementType.Args, true)
+	case types.Any:
+		return dynamicOutput(value)
+	default:
+		if elementType.TypeParameter {
+			return dynamicOutput(value)
+		}
+	}
+	if elementType.Nullable {
+		element = "item == null ? String(item) : " + element
 	}
 	return "(\"[\" + (" + value + ").map((item) => " + element + ").join(\", \") + \"]\")"
 }
