@@ -119,6 +119,9 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 	case "trb.std.io.puts":
 		if len(call.Arguments) == 1 {
 			typ := call.Arguments[0].Value.ExprType()
+			if typ.Kind == types.Any || typ.TypeParameter {
+				return "console.log(" + dynamicOutput(arguments[0]) + ")"
+			}
 			if types.HasAlternative(typ, types.Array) || types.HasAlternative(typ, types.Float) {
 				return "console.log(" + unionOutput(arguments[0], typ.Args, false) + ")"
 			}
@@ -584,6 +587,24 @@ func (g *generator) tsWebContextFetch(call *ir.Call, arguments []string) string 
 	return "((): " + resultType + " => { const contextValue = " + arguments[0] + "; const contextKey = " + arguments[1] + "; const contextState = (contextValue as any).__trb__trb_context_state; if (contextState instanceof Map && contextState.has(contextKey)) return " + result + ".Ok<" + valueType + ", " + errorType + ">(contextState.get(contextKey) as " + valueType + "); return " + result + ".Err<" + valueType + ", " + errorType + ">({ key: contextKey.__trb_name }); })()"
 }
 
+// T and Any have no numeric tag at runtime. Keep the original scalar
+// spelling and only inspect arrays, including arrays nested through Any.
+func dynamicOutput(value string) string {
+	return `((value: unknown) => {
+  if (!Array.isArray(value)) return value;
+  const active = new Set<unknown>();
+  function format(item: unknown): string {
+    if (!Array.isArray(item)) return typeof item === "string" ? JSON.stringify(item) : String(item);
+    if (active.has(item)) return "[...]";
+    active.add(item);
+    const text = "[" + item.map(format).join(", ") + "]";
+    active.delete(item);
+    return text;
+  }
+  return format(value);
+})(` + value + ")"
+}
+
 // TypeScript erases array alternatives to the same representation. Collect
 // the possible element types at each depth, without widening Integer to Float.
 func unionOutput(value string, alternatives []types.Type, element bool) string {
@@ -640,11 +661,13 @@ func (g *generator) portableArrayString(value string, typ types.Type) string {
 		element = portableFloatString("item")
 	case types.Array:
 		element = g.portableArrayString("item", elementType)
-	case types.Union, types.Any:
+	case types.Union:
 		element = unionOutput("item", elementType.Args, true)
+	case types.Any:
+		return dynamicOutput(value)
 	default:
 		if elementType.TypeParameter {
-			element = unionOutput("item", nil, true)
+			return dynamicOutput(value)
 		}
 	}
 	if elementType.Nullable {

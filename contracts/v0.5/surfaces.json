@@ -6595,6 +6595,7 @@
       "TestDiscoveredRoutesInitializeAfterEntryDependencies (internal/cli/module_initialization_test.go)",
       "TestDiscriminatedUnionNarrowingAcrossAvailableBackendsAndREPL (internal/cli/cli_test.go)",
       "TestDivergingControlFlowExpressionsAcrossAvailableBackendsAndREPL (internal/cli/cli_test.go)",
+      "TestDynamicArrayOutput (internal/cli/array_output_test.go)",
       "TestEmbeddedCollectionBlocksAcrossExecutionPaths (internal/cli/embedded_collection_test.go)",
       "TestEnumMethodReturningCallableAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestEnumReceiverBeforeExplicitArgumentsAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",

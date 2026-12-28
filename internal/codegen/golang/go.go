@@ -71,6 +71,7 @@ type generator struct {
 	executionActive   bool
 	oidcRuntime       bool
 	arrayRuntime      bool
+	dynamicOutput     bool
 	iterableRuntime   bool
 	arrayIndexRuntime bool
 	recordSources     bool
@@ -231,6 +232,9 @@ func generatePass(program *ir.Program, projectNames *goProjectNames, ormRuntime 
 	}
 	if g.iterableRuntime {
 		g.iterableRuntimeSupport()
+	}
+	if g.dynamicOutput {
+		g.dynamicOutputSupport()
 	}
 	if g.arrayRuntime {
 		g.arrayRuntimeSupport()
@@ -2246,6 +2250,7 @@ func (g *generator) rawEnumFromValue(call *ir.EnumCall, argument string) string 
 func (g *generator) absorbRuntimeRequirements(child *generator) {
 	g.oidcRuntime = g.oidcRuntime || child.oidcRuntime
 	g.arrayRuntime = g.arrayRuntime || child.arrayRuntime
+	g.dynamicOutput = g.dynamicOutput || child.dynamicOutput
 	g.iterableRuntime = g.iterableRuntime || child.iterableRuntime
 	g.arrayIndexRuntime = g.arrayIndexRuntime || child.arrayIndexRuntime
 	g.checkedInteger = g.checkedInteger || child.checkedInteger

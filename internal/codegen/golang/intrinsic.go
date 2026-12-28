@@ -142,6 +142,12 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 		g.requireImport("fmt", "")
 		if len(call.Arguments) == 1 {
 			argumentType := call.Arguments[0].Value.ExprType()
+			if argumentType.TypeParameter && argumentType.Nullable {
+				return "fmt.Println(func(value " + g.goType(argumentType) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.dynamicOutputCall("*value") + " }(" + arguments[0] + "))"
+			}
+			if argumentType.Kind == types.Any || argumentType.TypeParameter {
+				return "fmt.Println(" + g.dynamicOutputCall(arguments[0]) + ")"
+			}
 			if types.HasAlternative(argumentType, types.Array) || types.HasAlternative(argumentType, types.Float) {
 				return "fmt.Println(" + g.portableUnionString(arguments[0], argumentType, false) + ")"
 			}
@@ -942,6 +948,49 @@ func (g *generator) webContextFetch(call *ir.Call, arguments []string) string {
 	return "func() " + resultType + " { contextValue := " + arguments[0] + "; contextKey := " + arguments[1] + "; if contextState, ok := contextValue.TrbInternalContextState.(map[any]any); ok { if raw, found := contextState[contextKey]; found { value, valid := raw.(" + valueType + "); if !valid { panic(\"ContextKey value has an incompatible runtime type\") }; return " + okResult + "(value) } }; return " + errResult + "(" + errorType + "{Key: contextKey.TrbFieldName}) }()"
 }
 
+func (g *generator) dynamicOutputName() string {
+	return "trbDynamicOutput_" + naming.PrivateSuffix("dynamic-output:"+g.modulePath)
+}
+
+func (g *generator) dynamicOutputCall(value string) string {
+	g.dynamicOutput = true
+	return g.dynamicOutputName() + "(" + value + ")"
+}
+
+// Only Any and generic output need to discover the slice element type at
+// runtime. Track the active path so shared arrays can be printed repeatedly.
+func (g *generator) dynamicOutputSupport() {
+	g.requireImport("reflect", "")
+	g.requireImport("strconv", "")
+	g.requireImport("strings", "")
+	g.line(`func ` + g.dynamicOutputName() + `(value any) string {
+	var active map[any]bool
+	var format func(any, bool) string
+	format = func(item any, nested bool) string {
+		switch scalar := item.(type) {
+		case string:
+			if nested { return strconv.Quote(scalar) }
+			return scalar
+		case float64:
+			return ` + g.portableFloatString("scalar") + `
+		}
+		ref := reflect.ValueOf(item)
+		if ref.Kind() != reflect.Pointer || ref.IsNil() || ref.Elem().Kind() != reflect.Slice {
+			return fmt.Sprint(item)
+		}
+		if active[item] { return "[...]" }
+		if active == nil { active = make(map[any]bool) }
+		active[item] = true
+		values := ref.Elem()
+		parts := make([]string, values.Len())
+		for index := range parts { parts[index] = format(values.Index(index).Interface(), true) }
+		delete(active, item)
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
+	return format(value, false)
+}`)
+}
+
 func (g *generator) portableUnionString(value string, typ types.Type, element bool) string {
 	if typ.Nullable && typ.Kind == types.Union {
 		base := typ
@@ -983,6 +1032,9 @@ func (g *generator) portableArrayString(value string, typ types.Type) string {
 	if len(typ.Args) > 0 {
 		elementType = typ.Args[0]
 	}
+	if elementType.Kind == types.Any || elementType.TypeParameter {
+		return g.dynamicOutputCall(value)
+	}
 	element := g.arrayElementString("item", elementType)
 	return "func(values " + g.goArraySliceType(typ) + ") string { parts := make([]string, len(values)); for index, item := range values { parts[index] = " + element + " }; return \"[\" + strings.Join(parts, \", \") + \"]\" }(" + g.arrayValues(value) + ")"
 }
@@ -1010,10 +1062,7 @@ func (g *generator) arrayElementString(value string, typ types.Type) string {
 		return "strconv.FormatBool(" + value + ")"
 	case types.Array:
 		return g.portableArrayString(value, typ)
-	case types.Union, types.Any:
-		return g.portableUnionString(value, typ, true)
-	}
-	if typ.TypeParameter {
+	case types.Union:
 		return g.portableUnionString(value, typ, true)
 	}
 	return "fmt.Sprint(" + value + ")"

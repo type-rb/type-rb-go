@@ -2,6 +2,7 @@ package cli
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -154,6 +155,62 @@ end
 			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
 			if status != 0 || stderr != "" || stdout != "[1, -2]\n"+absent+"\n2\n[1, "+absent+"]\n" {
 				t.Fatalf("status=%d stdout=%q stderr=%s", status, stdout, stderr)
+			}
+		})
+	}
+}
+
+func TestDynamicArrayOutput(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	writeTRBModeFile(t, filename, `def scalar<T>(value: T)
+	puts(value)
+end
+
+def items<T>(values: Array<T>)
+	puts(values)
+end
+
+def show(value: Any)
+	puts(value)
+end
+
+def main()
+	nested: Array<Any> := [[1], ["a"]]
+	puts(nested)
+	scalar<String>("a")
+	scalar<Array<String>>(["a"])
+	scalar<Float>(8.0)
+	items<Float>([8.0])
+	items<Array<String>>([["a"]])
+	items<Integer>([1])
+	show(["a"])
+	show("a")
+	show(8.0)
+	floating: Array<Any> := [8.0, "a", true]
+	puts(floating)
+	values: Array<Array<Any>> := [[8.0], ["a"]]
+	puts(values)
+	shared := ["a"]
+	repeated: Array<Any> := [shared, shared]
+	puts(repeated)
+	mut cycle: Array<Any> := []
+	cycle.push(cycle)
+	puts(cycle)
+end
+`)
+	// TypeScript erases both T and Any. An integral number at this boundary
+	// cannot be distinguished from a whole Float.
+	for mode, whole := range map[string]string{"go": "8.0", "ruby": "8.0", "typescript": "8"} {
+		t.Run(mode, func(t *testing.T) {
+			requireWebServerRuntime(t, mode)
+			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
+			want := strings.Join([]string{
+				`[[1], ["a"]]`, "a", `["a"]`, whole, "[" + whole + "]",
+				`[["a"]]`, "[1]", `["a"]`, "a", whole, "[" + whole + `, "a", true]`,
+				"[[" + whole + `], ["a"]]`, `[["a"], ["a"]]`, "[[...]]", "",
+			}, "\n")
+			if status != 0 || stderr != "" || stdout != want {
+				t.Fatalf("status=%d stdout=%q want=%q stderr=%s", status, stdout, want, stderr)
 			}
 		})
 	}
