@@ -1246,6 +1246,30 @@ end
 	}
 }
 
+func TestNullableIndexRequiresNarrowing(t *testing.T) {
+	for _, test := range []struct{ name, declaration, access string }{
+		{"array", "items: Array<String>?", "return items[0]"},
+		{"hash", "items: Hash<String, String>?", `return items["key"]`},
+		{"string", "items: String?", "return items[0]"},
+		{"array write", "mut items: Array<String>?", "items[0] = \"x\"\nreturn \"ok\""},
+		{"hash write", "mut items: Hash<String, String>?", "items[\"key\"] = \"x\"\nreturn \"ok\""},
+	} {
+		for _, mode := range []string{"go", "ruby", "typescript"} {
+			t.Run(test.name+"/"+mode, func(t *testing.T) {
+				prefix := "def pick(" + test.declaration + "): String\n"
+				_, err := Compile("main.trb", []byte(prefix+test.access+"\nend\n"), mode)
+				if err == nil || !strings.Contains(err.Error(), "cannot be indexed without narrowing") {
+					t.Fatalf("expected a nullable index diagnostic, got %v", err)
+				}
+				guarded := prefix + "if items == nil\nreturn \"none\"\nend\n" + test.access + "\nend\n"
+				if _, err := Compile("main.trb", []byte(guarded), mode); err != nil {
+					t.Fatalf("guarded access: %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestNullableBindingsNarrowAcrossPortableControlFlow(t *testing.T) {
 	source := []byte(`def guarded(value: String?): String
 	if value == nil

@@ -1080,16 +1080,25 @@ func (g *generator) webParameterBinding(call *ir.Call, receiver, source string) 
 		variable := "field" + strconv.Itoa(index)
 		values := "values" + strconv.Itoa(index)
 		fieldType := g.goCodecType(field.Schema)
+		// A plain array is already a pointer. A nullable newtype around
+		// that array has an additional pointer for the optional value.
+		optionalWrapper := field.Schema.Kind == "array" && field.Schema.Type.Kind == types.Named && field.Schema.Type.Nullable
+		if optionalWrapper {
+			fieldType = g.goType(field.Schema.Type)
+		}
 		body.WriteString(values + " := parameterValues[" + strconv.Quote(field.Name) + "]; var " + variable + " " + fieldType + "; ")
 		if field.Schema.Kind == "array" {
 			if field.Schema.Type.Nullable {
-				body.WriteString("if len(" + values + ") > 0 { parsedValues := make(" + fieldType[1:] + ", len(" + values + ")); ")
-			} else {
-				body.WriteString("parsedValues := make(" + fieldType[1:] + ", len(" + values + ")); ")
+				body.WriteString("if len(" + values + ") > 0 { ")
 			}
+			body.WriteString("parsedValues := make([]" + g.goCodecType(field.Schema.Element) + ", len(" + values + ")); ")
 			parser := g.goWebParameterParser(field.Schema.Element)
 			body.WriteString("for valueIndex, rawValue := range " + values + " { parsedValue, valid := " + parser + "(rawValue); if !valid { return " + invalid(field.Name, "rawValue", parameterExpected(field.Schema.Element)) + " }; parsedValues[valueIndex] = parsedValue }; ")
-			body.WriteString(variable + " = " + g.arrayReference("parsedValues"))
+			if optionalWrapper {
+				body.WriteString("wrapped := " + g.arrayReference("parsedValues") + "; " + variable + " = &wrapped")
+			} else {
+				body.WriteString(variable + " = " + g.arrayReference("parsedValues"))
+			}
 			if field.Schema.Type.Nullable {
 				body.WriteString(" }; ")
 			} else {

@@ -7080,6 +7080,56 @@ end
 	}
 }
 
+func TestRunNullableArrayNewtypeQuery(t *testing.T) {
+	source := `import { Body, Headers, HttpMethod } from trb/http
+import { Request } from trb/web
+import trb/std/result
+
+newtype Days = Array<Integer>
+
+record Filter
+	day: Days?
+end
+
+def display(query: String)
+	request := Request.new(method: HttpMethod.get(), path: "/", query_string: query, headers: Headers.new(), body: Body.empty())
+	case request.query<Filter>()
+	when Result::Ok(filter)
+		if filter.day != nil
+			filter.day.value().each { |day| puts(day) }
+		else
+			puts("absent")
+		end
+	when Result::Err(_error)
+		puts("invalid")
+	end
+end
+
+def main()
+	display("")
+	display("day=3&day=1")
+	display("day=2&day=no")
+end
+`
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	if err := os.WriteFile(filename, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			requireWebServerRuntime(t, mode)
+			var stdout, stderr bytes.Buffer
+			command := &CLI{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr}
+			if status := command.Run([]string{"run", "--mode", mode, filename}); status != 0 {
+				t.Fatalf("status=%d stderr=%s", status, stderr.String())
+			}
+			if got, want := stdout.String(), "absent\n3\n1\ninvalid\n"; got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestRunOfficialWebTypedParameterBindingAcrossAvailableBackends(t *testing.T) {
 	for _, mode := range []string{"go", "ruby", "typescript"} {
 		t.Run(mode, func(t *testing.T) {
