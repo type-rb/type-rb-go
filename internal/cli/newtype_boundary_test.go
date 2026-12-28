@@ -63,6 +63,13 @@ puts(inferred())
 			if code := command.Run([]string{"repl", "--mode", mode}); code != 0 || stderr.Len() != 0 || stdout.String() != want {
 				t.Fatalf("REPL code=%d stdout=%q stderr=%s", code, stdout.String(), stderr.String())
 			}
+			// The generated accessor is a call, even when its result is
+			// immediately passed to another function.
+			writeTRBModeFile(t, filename, "newtype Price = Float\ndef main()\nputs(Price.new(2.0).value)\nend\n")
+			status, _, diagnostics := runTRBModeCommand("check", "--mode", mode, filename)
+			if status != 1 || !strings.Contains(diagnostics, "newtype member requires an explicit call") {
+				t.Fatalf("bare value accessor status=%d stderr=%s", status, diagnostics)
+			}
 		})
 	}
 }

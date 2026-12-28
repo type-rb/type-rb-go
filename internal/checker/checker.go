@@ -7181,6 +7181,11 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				c.checkNewtypeConstructionAccess(n.Span(), receiverType)
 				typ = receiverType
 			case !classAccess && n.Name == "value":
+				if c.resourceCallCallee != n {
+					c.error(n.Span(), "newtype member requires an explicit call to value()")
+					typ = invalidType()
+					break
+				}
 				typ = target
 			default:
 				typ = c.checkNewtypeMember(n, receiverType, classAccess)
