@@ -208,6 +208,46 @@ end
 }
 
 func TestDynamicArrayOutput(t *testing.T) {
+	t.Run("go/bytes", func(t *testing.T) {
+		requireWebServerRuntime(t, "go")
+		filename := filepath.Join(t.TempDir(), "main.trb")
+		writeTRBModeFile(t, filename, `def show<T>(value: T)
+	puts(value)
+end
+
+def optional<T>(value: T?)
+	puts(value)
+end
+
+def dynamic(value: Any)
+	puts(value)
+end
+
+def relay(value: Bytes?)
+	dynamic(value)
+	values: Array<Any> := ["ab".to_bytes(), value, [1, 2]]
+	puts(values)
+end
+
+def main()
+	show<Bytes>("ab".to_bytes())
+	show<Bytes?>("xy".to_bytes())
+	show<Bytes?>(nil)
+	optional<Bytes>("xy".to_bytes())
+	optional<Bytes>(nil)
+	dynamic("ab".to_bytes())
+	relay("xy".to_bytes())
+	relay(nil)
+end
+`)
+		status, stdout, stderr := runTRBModeCommand("run", "--mode", "go", filename)
+		want := "[97 98]\n[120 121]\n<nil>\n[120 121]\n<nil>\n[97 98]\n" +
+			"[120 121]\n[[97 98], [120 121], [1, 2]]\n<nil>\n[[97 98], <nil>, [1, 2]]\n"
+		if status != 0 || stderr != "" || stdout != want {
+			t.Fatalf("status=%d stdout=%q want=%q stderr=%s", status, stdout, want, stderr)
+		}
+	})
+
 	filename := filepath.Join(t.TempDir(), "main.trb")
 	writeTRBModeFile(t, filename, `def scalar<T>(value: T)
 	puts(value)

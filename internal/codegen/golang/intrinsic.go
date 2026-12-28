@@ -973,6 +973,10 @@ func (g *generator) dynamicOutputSupport() {
 			return scalar
 		case float64:
 			return ` + g.portableFloatString("scalar") + `
+		case *[]byte:
+			// A nullable Bytes value shares the slice pointer representation of arrays.
+			if scalar == nil { return fmt.Sprint(nil) }
+			return fmt.Sprint(*scalar)
 		}
 		ref := reflect.ValueOf(item)
 		if ref.Kind() != reflect.Pointer || ref.IsNil() || ref.Elem().Kind() != reflect.Slice {
