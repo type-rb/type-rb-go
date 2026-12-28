@@ -51,6 +51,53 @@ def main()
 end
 `,
 	}, "[\"name\"]\n", "")
+	runPortableExecutionFiles(t, map[string]string{
+		"output.trb": `def show<T>(value: T?)
+	if value != nil
+		puts(value)
+	else
+		puts("absent")
+	end
+end
+
+def named<T>(*, label: String, value: T?)
+	puts(label)
+	show<T>(value)
+end
+`,
+		"main.trb": `import { show, named } from output
+alias Names = Array<String>
+
+def optional<T>(value: T, present: Boolean): T?
+	if present
+		return value
+	end
+	return nil
+end
+
+def forward(values: Array<String>?)
+	show<Array<String>>(values)
+end
+
+def concrete<T>(values: Array<T>?)
+	if values != nil
+		puts(values.size())
+	end
+end
+
+def main()
+	show<Integer>(2)
+	show<Array<String>>(["a"])
+	show<Array<String>>(nil)
+	show<Array<String>>(optional<Array<String>>(["chain"], true))
+	show<Array<String>>(optional<Array<String>>(["unused"], false))
+	forward(["b"])
+	forward(nil)
+	named<Names>(value: ["c"], label: "named")
+	concrete<String>(["d"])
+end
+`,
+	}, "2\n[\"a\"]\nabsent\n[\"chain\"]\nabsent\n[\"b\"]\nabsent\nnamed\n[\"c\"]\n1\n", "")
 }
 
 func TestArrayOutputThroughUnions(t *testing.T) {

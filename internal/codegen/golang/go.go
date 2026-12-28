@@ -1891,10 +1891,13 @@ func (g *generator) expr(expression ir.Expression) string {
 		parts := make([]string, len(n.Arguments))
 		for i, argument := range n.Arguments {
 			parts[i] = g.expr(argument.Value)
+			if typ := g.nullableArrayArgument(argument.NullableTypeArgument); typ != "" {
+				parts[i] = "func(v " + typ + ") *" + typ + " { if v == nil { return nil }; return &v }(" + parts[i] + ")"
+			}
 		}
 		args := strings.Join(parts, ", ")
 		if n.NewtypeMethod != nil {
-			return g.newtypeMethodCall(n, parts)
+			return g.genericCallResult(n, g.newtypeMethodCall(n, parts))
 		}
 		if application, ok := n.Callee.(*ir.TypeApply); ok && application.Kind == "method" && g.typeKinds[application.Owner] == "enum" && referenceIntrinsic(n.Callee) == "" {
 			if member, method := application.Receiver.(*ir.Member); method {
@@ -1912,7 +1915,7 @@ func (g *generator) expr(expression ir.Expression) string {
 				}
 				parts = g.sourceCallArguments(n.Arguments, n.CallSignature, parts)
 				values := append([]string{g.expr(member.Receiver)}, g.executionArguments(n, parts)...)
-				return name + "(" + strings.Join(values, ", ") + ")"
+				return g.genericCallResult(n, name+"("+strings.Join(values, ", ")+")")
 			}
 		}
 		if reference := expressionReference(n.Callee); reference != nil && reference.Runtime != nil {
@@ -2031,7 +2034,7 @@ func (g *generator) expr(expression ir.Expression) string {
 		if _, converted := n.Callee.(*ir.Conversion); converted {
 			callee = "(" + callee + ")"
 		}
-		return callee + "(" + args + ")"
+		return g.genericCallResult(n, callee+"("+args+")")
 	case *ir.EnumCall:
 		parts := make([]string, 0, len(n.Arguments)+1)
 		for _, argument := range n.Arguments {
@@ -2116,6 +2119,26 @@ func (g *generator) expr(expression ir.Expression) string {
 	default:
 		return ""
 	}
+}
+
+// A concrete nullable Array uses its slice pointer for absence. A generic
+// T? uses *T even when T itself is a slice pointer. Adapt both boundaries
+// without boxing nil or evaluating an argument or result twice.
+func (g *generator) nullableArrayArgument(argument *types.Type) string {
+	if argument != nil {
+		t := g.identityAliases.expand(*argument)
+		if t.Kind == types.Array || g.identityAliases.arrays[t.Declaration] {
+			return g.goType(t)
+		}
+	}
+	return ""
+}
+
+func (g *generator) genericCallResult(call *ir.Call, value string) string {
+	if typ := g.nullableArrayArgument(call.NullableReturn); typ != "" {
+		return "func(v *" + typ + ") " + typ + " { if v == nil { return nil }; return *v }(" + value + ")"
+	}
+	return value
 }
 
 func (g *generator) sourceCallArguments(arguments []ir.CallArgument, signature []callsignature.Parameter, authored []string) []string {

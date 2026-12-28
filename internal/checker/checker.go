@@ -247,6 +247,21 @@ type GenericApplication struct {
 	Source                 bool
 	Declaration            identity.Declaration
 	Dispatch               identity.Dispatch
+
+	// Preserve direct T? substitutions. After substitution T? and Array<U>?
+	// can have identical checked types but different calling conventions.
+	NullableParameters map[int]*types.Type
+	NullableReturn     *types.Type
+	ArgumentIndexes    []int
+}
+
+func nullableTypeArgument(formal types.Type, substitutions map[string]types.Type) *types.Type {
+	if formal.Kind == types.Named && formal.Nullable && len(formal.Args) == 0 {
+		if t, ok := substitutions[formal.Name]; ok {
+			return &t
+		}
+	}
+	return nil
 }
 
 type CaseBinding struct {
@@ -4091,6 +4106,17 @@ func (c *Checker) resolveGenericApplication(node *ast.GenericExpression, sc *sco
 	if application.Kind == "enum" || application.Kind == "type_alias" || application.Kind == "class" || application.Kind == "record" {
 		application.ReturnType = types.Type{Kind: types.Named, Name: name, Args: append([]types.Type(nil), application.TypeArguments...)}
 	} else {
+		if application.Source {
+			application.NullableReturn = nullableTypeArgument(application.ReturnType, substitutions)
+			for index, parameter := range application.Parameters {
+				if t := nullableTypeArgument(parameter.Type, substitutions); t != nil {
+					if application.NullableParameters == nil {
+						application.NullableParameters = make(map[int]*types.Type)
+					}
+					application.NullableParameters[index] = t
+				}
+			}
+		}
 		for index := range application.Parameters {
 			application.Parameters[index].Type = substituteType(application.Parameters[index].Type, substitutions)
 		}
@@ -7495,7 +7521,11 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				c.error(n.Span(), fmt.Sprintf("generic %s %s is not callable", application.Kind, application.Name))
 				break
 			}
-			c.checkCallSignature(n.Span(), application.Name, application.Parameters, application.Variadic, n.Arguments, argumentTypes, nil, application.ParameterResultBridges)
+			indexes := c.checkCallSignature(n.Span(), application.Name, application.Parameters, application.Variadic, n.Arguments, argumentTypes, nil, application.ParameterResultBridges)
+			if application.NullableParameters != nil {
+				application.ArgumentIndexes = indexes
+				c.result.GenericApplications[generic] = application
+			}
 			if application.Source {
 				c.result.CallSignatures[n] = append([]callsignature.Parameter(nil), application.Parameters...)
 			}
