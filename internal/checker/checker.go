@@ -4372,6 +4372,11 @@ func (c *Checker) parameterValueSchema(typ types.Type, allowArray bool) (CodecSc
 		if !ok {
 			return schema, false
 		}
+		// Keep the outer nullable wrapper distinct from a nullable array.
+		// Elements still use their expanded scalar parsing schema.
+		if declared := c.expandAlias(typ, map[string]bool{}); declared.Kind == types.Named && declared.Nullable {
+			schema.Type = declared
+		}
 		schema.Kind = "array"
 		schema.Element = &element
 	case types.Named:
@@ -6552,7 +6557,13 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				typ = invalidType()
 			}
 			if c.declarationReferences == 0 && !c.declarationTypeVisible(n.Name) {
-				if declared, exists := c.declarations().Type(n.Name); exists && declared.SourceModule != "" {
+				declared, exists := c.declarations().Type(n.Name)
+				// A catalog entry is not a source binding. Patterns on an
+				// inferred standard Result already have their owner from the selector.
+				exported, known := c.resolution.CompilerOwnedType(n.Name)
+				unboundEnum := known && exported.Kind == resolver.EnumExport && typ.Declaration.Empty() && !c.generatedSpan(n.Span())
+				resultPattern := c.enumPattern > 0 && n.Name == "Result" && c.isStandardResult(c.enumPatternType)
+				if (exists && declared.SourceModule != "") || (unboundEnum && !resultPattern) {
 					c.error(n.Span(), fmt.Sprintf("type %s is not declared or imported", n.Name))
 					typ = invalidType()
 				}
@@ -7853,6 +7864,9 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 			typ = invalidType()
 		} else if receiver.Kind == types.Never || indexType.Kind == types.Never {
 			typ = types.Type{Kind: types.Never, Name: "Never"}
+		} else if receiver.Nullable {
+			c.error(n.Receiver.Span(), fmt.Sprintf("nullable type %s cannot be indexed without narrowing", receiver))
+			typ = invalidType()
 		} else if receiver.Kind == types.Array && len(receiver.Args) > 0 {
 			if !c.assignable(n.Index, types.FromName("Integer"), indexType) {
 				c.error(n.Index.Span(), fmt.Sprintf("Array index must be Integer, got %s", indexType))

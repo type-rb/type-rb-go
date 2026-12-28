@@ -2901,6 +2901,22 @@ end
 			want: "argument 1 to open() has type Integer, expected Path",
 		},
 		{
+			name: "bare file import does not bind FileMode",
+			source: `import trb/std/path
+import trb/std/file
+import { FileSystemError } from trb/std/errors
+import { Result } from trb/std/result
+
+def save(path: Path): Result<Integer, FileSystemError>
+	return File.open(path, mode: FileMode::Write) do |file|
+		try file.write_text("ok")
+		2
+	end
+end
+`,
+			want: "FileMode is not declared or imported",
+		},
+		{
 			name: "open mode",
 			source: `import trb/std/path
 import trb/std/file
