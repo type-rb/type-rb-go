@@ -142,7 +142,10 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 		g.requireImport("fmt", "")
 		if len(call.Arguments) == 1 {
 			argumentType := call.Arguments[0].Value.ExprType()
-			if argumentType.Kind == types.Array || types.HasArrayAlternative(argumentType) {
+			if types.HasAlternative(argumentType, types.Array) || types.HasAlternative(argumentType, types.Float) {
+				return "fmt.Println(" + g.portableUnionString(arguments[0], argumentType, false) + ")"
+			}
+			if argumentType.Kind == types.Array {
 				return "fmt.Println(" + g.portableArrayString(arguments[0], argumentType) + ")"
 			}
 			if argumentType.Kind == types.Float && argumentType.Nullable {
@@ -939,32 +942,41 @@ func (g *generator) webContextFetch(call *ir.Call, arguments []string) string {
 	return "func() " + resultType + " { contextValue := " + arguments[0] + "; contextKey := " + arguments[1] + "; if contextState, ok := contextValue.TrbInternalContextState.(map[any]any); ok { if raw, found := contextState[contextKey]; found { value, valid := raw.(" + valueType + "); if !valid { panic(\"ContextKey value has an incompatible runtime type\") }; return " + okResult + "(value) } }; return " + errResult + "(" + errorType + "{Key: contextKey.TrbFieldName}) }()"
 }
 
+func (g *generator) portableUnionString(value string, typ types.Type, element bool) string {
+	if typ.Nullable && typ.Kind == types.Union {
+		base := typ
+		base.Nullable = false
+		return "func(value " + g.goType(typ) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.portableUnionString("*value", base, element) + " }(" + value + ")"
+	}
+	// Dispatch before fmt can expose a backing pointer or discard a Float's
+	// decimal point. Only strings inside arrays need quotes.
+	var cases strings.Builder
+	if element {
+		g.requireImport("strconv", "")
+		cases.WriteString("case string: return strconv.Quote(item); ")
+	}
+	if types.HasAlternative(typ, types.Float) {
+		cases.WriteString("case float64: return " + g.portableFloatString("item") + "; ")
+	}
+	seen := map[string]bool{}
+	for _, alternative := range typ.Args {
+		if alternative.Kind != types.Array {
+			continue
+		}
+		name := g.goType(alternative)
+		if !seen[name] {
+			seen[name] = true
+			cases.WriteString("case " + name + ": return " + g.portableArrayString("item", alternative) + "; ")
+		}
+	}
+	return "func(value any) string { switch item := value.(type) { " + cases.String() + " }; return fmt.Sprint(value) }(" + value + ")"
+}
+
 func (g *generator) portableArrayString(value string, typ types.Type) string {
 	if typ.Nullable {
 		base := typ
 		base.Nullable = false
-		payload := "value"
-		if typ.Kind == types.Union {
-			payload = "*value"
-		}
-		return "func(value " + g.goType(typ) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.portableArrayString(payload, base) + " }(" + value + ")"
-	}
-	if typ.Kind == types.Union {
-		// A union erases to any. Dispatch on the checked array representations
-		// before fmt can expose the backing pointer or lose nested brackets.
-		seen := map[string]bool{}
-		var cases strings.Builder
-		for _, alternative := range typ.Args {
-			if alternative.Kind != types.Array {
-				continue
-			}
-			name := g.goType(alternative)
-			if !seen[name] {
-				seen[name] = true
-				cases.WriteString("case " + name + ": return " + g.portableArrayString("array", alternative) + "; ")
-			}
-		}
-		return "func(value any) string { switch array := value.(type) { " + cases.String() + " }; return fmt.Sprint(value) }(" + value + ")"
+		return "func(value " + g.goType(typ) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.portableArrayString("value", base) + " }(" + value + ")"
 	}
 	g.requireImport("strings", "")
 	elementType := types.Type{Kind: types.Any, Name: "Any"}
@@ -985,7 +997,7 @@ func (g *generator) arrayElementString(value string, typ types.Type) string {
 		}
 	}
 	switch typ.Kind {
-	case types.String:
+	case types.String, types.StringLiteral:
 		g.requireImport("strconv", "")
 		return "strconv.Quote(" + value + ")"
 	case types.Int:
@@ -998,10 +1010,11 @@ func (g *generator) arrayElementString(value string, typ types.Type) string {
 		return "strconv.FormatBool(" + value + ")"
 	case types.Array:
 		return g.portableArrayString(value, typ)
-	case types.Union:
-		if types.HasArrayAlternative(typ) {
-			return g.portableArrayString(value, typ)
-		}
+	case types.Union, types.Any:
+		return g.portableUnionString(value, typ, true)
+	}
+	if typ.TypeParameter {
+		return g.portableUnionString(value, typ, true)
 	}
 	return "fmt.Sprint(" + value + ")"
 }

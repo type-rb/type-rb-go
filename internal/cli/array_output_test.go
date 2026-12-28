@@ -59,13 +59,70 @@ def show(value: Array<Integer> | String)
 	IO.puts(value)
 end
 
+def nested(values: Array<Array<Integer> | String>)
+	puts(values)
+end
+
+def mixed(values: Array<Integer | String>)
+	puts(values)
+end
+
+def generic<T>(values: Array<T>)
+	puts(values)
+end
+
+def scalar(value: String | Float)
+	puts(value)
+end
+
+def number(value: Array<Integer> | Float)
+	puts(value)
+end
+
 def main()
 	show([3])
 	show("text")
 	puts([[1], []])
 	puts([[], ["x", "y"]])
+	nested([[1], "a"])
+	mixed([1, "a\n\"b"])
+	generic<String>(["a"])
+	dynamic: Array<Any> := ["b"]
+	puts(dynamic)
+	scalar("text")
+	scalar(8.0)
+	number([8])
+	number(8.0)
 end
-`, "[3]\ntext\n[[1], []]\n[[], [\"x\", \"y\"]]\n", "")
+`, "[3]\ntext\n[[1], []]\n[[], [\"x\", \"y\"]]\n[[1], \"a\"]\n[1, \"a\\n\\\"b\"]\n[\"a\"]\n[\"b\"]\ntext\n8.0\n[8]\n8.0\n", "")
+
+	// The REPL uses inspection for array elements. Compiled output keeps
+	// whole Floats distinct unless both numeric array types erase to number[].
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	writeTRBModeFile(t, filename, `def show(value: Array<Float> | Array<String>)
+	puts(value)
+end
+
+def numbers(value: Array<Float> | Array<Integer>)
+	puts(value)
+end
+
+def main()
+	show([8.0, 0.5])
+	show(["a\n", "b"])
+	numbers([8.0])
+	numbers([8])
+end
+`)
+	for mode, whole := range map[string]string{"go": "8.0", "ruby": "8.0", "typescript": "8"} {
+		t.Run(mode+"/numeric-arrays", func(t *testing.T) {
+			requireWebServerRuntime(t, mode)
+			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
+			if status != 0 || stderr != "" || stdout != "[8.0, 0.5]\n[\"a\\n\", \"b\"]\n["+whole+"]\n[8]\n" {
+				t.Fatalf("status=%d stdout=%q stderr=%s", status, stdout, stderr)
+			}
+		})
+	}
 }
 
 func TestNullableArrayOutputEvaluatesOnce(t *testing.T) {

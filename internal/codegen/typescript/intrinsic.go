@@ -117,11 +117,17 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 	case "trb.std.path.join":
 		return pathJoinExpression(arguments[0], arguments[1], hostPathWindowsExpression())
 	case "trb.std.io.puts":
-		if len(call.Arguments) == 1 && (call.Arguments[0].Value.ExprType().Kind == types.Array || types.HasArrayAlternative(call.Arguments[0].Value.ExprType())) {
-			return "console.log(" + g.portableArrayString(arguments[0], call.Arguments[0].Value.ExprType()) + ")"
-		}
-		if len(call.Arguments) == 1 && call.Arguments[0].Value.ExprType().Kind == types.Float {
-			return "console.log(" + portableFloatString(arguments[0]) + ")"
+		if len(call.Arguments) == 1 {
+			typ := call.Arguments[0].Value.ExprType()
+			if types.HasAlternative(typ, types.Array) || types.HasAlternative(typ, types.Float) {
+				return "console.log(" + unionOutput(arguments[0], typ.Args, false) + ")"
+			}
+			if typ.Kind == types.Array {
+				return "console.log(" + g.portableArrayString(arguments[0], typ) + ")"
+			}
+			if typ.Kind == types.Float {
+				return "console.log(" + portableFloatString(arguments[0]) + ")"
+			}
 		}
 		return "console.log(" + strings.Join(arguments, ", ") + ")"
 	case "trb.std.url.encode_component":
@@ -578,28 +584,45 @@ func (g *generator) tsWebContextFetch(call *ir.Call, arguments []string) string 
 	return "((): " + resultType + " => { const contextValue = " + arguments[0] + "; const contextKey = " + arguments[1] + "; const contextState = (contextValue as any).__trb__trb_context_state; if (contextState instanceof Map && contextState.has(contextKey)) return " + result + ".Ok<" + valueType + ", " + errorType + ">(contextState.get(contextKey) as " + valueType + "); return " + result + ".Err<" + valueType + ", " + errorType + ">({ key: contextKey.__trb_name }); })()"
 }
 
-func (g *generator) portableArrayString(value string, typ types.Type) string {
-	if typ.Kind == types.Union {
-		var arrays []types.Type
-		for _, alternative := range typ.Args {
-			if alternative.Kind == types.Array {
-				arrays = append(arrays, alternative)
+// TypeScript erases array alternatives to the same representation. Collect
+// the possible element types at each depth, without widening Integer to Float.
+func unionOutput(value string, alternatives []types.Type, element bool) string {
+	var children []types.Type
+	var integer, floating bool
+	var collect func(types.Type)
+	collect = func(t types.Type) {
+		switch t.Kind {
+		case types.Union:
+			for _, alternative := range t.Args {
+				collect(alternative)
 			}
+		case types.Array:
+			children = append(children, t.Args...)
+		case types.Int, types.IntLiteral:
+			integer = true
+		case types.Float:
+			floating = true
 		}
-		if len(arrays) == 1 {
-			array := arrays[0]
-			array.Nullable = false
-			return "((value: " + g.tsType(typ) + ") => Array.isArray(value) ? " + g.portableArrayString("value", array) + " : value)(" + value + ")"
-		}
-		// Distinct array alternatives share one JavaScript representation.
-		return `((value: unknown) => {
-  function format(item: unknown): string {
-    if (Array.isArray(item)) return "[" + item.map(format).join(", ") + "]";
-    return typeof item === "string" ? JSON.stringify(item) : String(item);
-  }
-  return Array.isArray(value) ? format(value) : value;
-})(` + value + ")"
 	}
+	for _, alternative := range alternatives {
+		collect(alternative)
+	}
+	result := "value"
+	if element {
+		result = `typeof value === "string" ? JSON.stringify(value) : String(value)`
+	}
+	// Both numeric kinds become number. Keep the default spelling when
+	// both are possible at this depth.
+	if floating && !integer {
+		result = `typeof value === "number" ? ` + portableFloatString("value") + " : " + result
+	}
+	if len(children) > 0 {
+		result = `Array.isArray(value) ? "[" + value.map((item: unknown) => ` + unionOutput("item", children, true) + `).join(", ") + "]" : ` + result
+	}
+	return "((value: unknown) => " + result + ")(" + value + ")"
+}
+
+func (g *generator) portableArrayString(value string, typ types.Type) string {
 	if typ.Nullable {
 		base := typ
 		base.Nullable = false
@@ -611,15 +634,17 @@ func (g *generator) portableArrayString(value string, typ types.Type) string {
 	}
 	element := "String(item)"
 	switch elementType.Kind {
-	case types.String:
+	case types.String, types.StringLiteral:
 		element = "JSON.stringify(item)"
 	case types.Float:
 		element = portableFloatString("item")
 	case types.Array:
 		element = g.portableArrayString("item", elementType)
-	case types.Union:
-		if types.HasArrayAlternative(elementType) {
-			element = g.portableArrayString("item", elementType)
+	case types.Union, types.Any:
+		element = unionOutput("item", elementType.Args, true)
+	default:
+		if elementType.TypeParameter {
+			element = unionOutput("item", nil, true)
 		}
 	}
 	if elementType.Nullable {

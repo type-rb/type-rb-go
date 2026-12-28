@@ -471,10 +471,10 @@ func Equivalent(left, right Type) bool {
 	return true
 }
 
-// HasArrayAlternative reports whether a union can hold an Array at runtime.
+// HasAlternative reports whether a union includes an alternative of the given kind.
 // UnionOf flattens nested alternatives before backend selection.
-func HasArrayAlternative(t Type) bool {
+func HasAlternative(t Type, kind Kind) bool {
 	return t.Kind == Union && slices.ContainsFunc(t.Args, func(alternative Type) bool {
-		return alternative.Kind == Array
+		return alternative.Kind == kind
 	})
 }
