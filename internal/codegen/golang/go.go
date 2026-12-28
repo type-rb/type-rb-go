@@ -1008,7 +1008,7 @@ func enumMethodName(enumName, methodName string) string {
 }
 
 func (g *generator) typeAlias(alias *ir.TypeAlias) {
-	if _, erased := g.identityAliases[alias.Declaration]; erased {
+	if _, erased := g.identityAliases.parameters[alias.Declaration]; erased {
 		return
 	}
 	name := g.namedDeclaration(alias.Declaration, alias.Name)
@@ -3521,6 +3521,11 @@ func (g *generator) goType(t types.Type) string {
 			arguments[index] = g.goType(argument)
 		}
 		result += "[" + strings.Join(arguments, ", ") + "]"
+	}
+	// An Array alias already names a pointer to a slice. Its nil value
+	// represents absence just as it does for an explicitly spelled Array.
+	if t.Kind == types.Named && g.identityAliases.arrays[t.Declaration] {
+		return result
 	}
 	if t.Nullable && result != "" && (result != "any" || t.Kind == types.Union) && !strings.HasPrefix(result, "*") {
 		return "*" + result

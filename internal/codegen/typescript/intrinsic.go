@@ -117,8 +117,8 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 	case "trb.std.path.join":
 		return pathJoinExpression(arguments[0], arguments[1], hostPathWindowsExpression())
 	case "trb.std.io.puts":
-		if len(call.Arguments) == 1 && call.Arguments[0].Value.ExprType().Kind == types.Array {
-			return "console.log(" + portableArrayString(arguments[0], call.Arguments[0].Value.ExprType()) + ")"
+		if len(call.Arguments) == 1 && (call.Arguments[0].Value.ExprType().Kind == types.Array || types.HasArrayAlternative(call.Arguments[0].Value.ExprType())) {
+			return "console.log(" + g.portableArrayString(arguments[0], call.Arguments[0].Value.ExprType()) + ")"
 		}
 		if len(call.Arguments) == 1 && call.Arguments[0].Value.ExprType().Kind == types.Float {
 			return "console.log(" + portableFloatString(arguments[0]) + ")"
@@ -578,7 +578,33 @@ func (g *generator) tsWebContextFetch(call *ir.Call, arguments []string) string 
 	return "((): " + resultType + " => { const contextValue = " + arguments[0] + "; const contextKey = " + arguments[1] + "; const contextState = (contextValue as any).__trb__trb_context_state; if (contextState instanceof Map && contextState.has(contextKey)) return " + result + ".Ok<" + valueType + ", " + errorType + ">(contextState.get(contextKey) as " + valueType + "); return " + result + ".Err<" + valueType + ", " + errorType + ">({ key: contextKey.__trb_name }); })()"
 }
 
-func portableArrayString(value string, typ types.Type) string {
+func (g *generator) portableArrayString(value string, typ types.Type) string {
+	if typ.Kind == types.Union {
+		var arrays []types.Type
+		for _, alternative := range typ.Args {
+			if alternative.Kind == types.Array {
+				arrays = append(arrays, alternative)
+			}
+		}
+		if len(arrays) == 1 {
+			array := arrays[0]
+			array.Nullable = false
+			return "((value: " + g.tsType(typ) + ") => Array.isArray(value) ? " + g.portableArrayString("value", array) + " : value)(" + value + ")"
+		}
+		// Distinct array alternatives share one JavaScript representation.
+		return `((value: unknown) => {
+  function format(item: unknown): string {
+    if (Array.isArray(item)) return "[" + item.map(format).join(", ") + "]";
+    return typeof item === "string" ? JSON.stringify(item) : String(item);
+  }
+  return Array.isArray(value) ? format(value) : value;
+})(` + value + ")"
+	}
+	if typ.Nullable {
+		base := typ
+		base.Nullable = false
+		return "((values: " + g.tsType(typ) + ") => values == null ? values : " + g.portableArrayString("values", base) + ")(" + value + ")"
+	}
 	elementType := types.Type{Kind: types.Any, Name: "Any"}
 	if len(typ.Args) > 0 {
 		elementType = typ.Args[0]
@@ -590,7 +616,14 @@ func portableArrayString(value string, typ types.Type) string {
 	case types.Float:
 		element = portableFloatString("item")
 	case types.Array:
-		element = portableArrayString("item", elementType)
+		element = g.portableArrayString("item", elementType)
+	case types.Union:
+		if types.HasArrayAlternative(elementType) {
+			element = g.portableArrayString("item", elementType)
+		}
+	}
+	if elementType.Nullable {
+		element = "item == null ? String(item) : " + element
 	}
 	return "(\"[\" + (" + value + ").map((item) => " + element + ").join(\", \") + \"]\")"
 }

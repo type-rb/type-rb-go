@@ -1,0 +1,103 @@
+package cli
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestNullableArrayAliasUsesArrayStorage(t *testing.T) {
+	runPortableExecutionCase(t, `alias Names = Array<String>
+alias List<T> = Array<T>
+alias Counts = List<Integer>
+
+def count(names: Names?): Integer
+	if names == nil
+		return 0
+	end
+	return names.size()
+end
+
+def items(present: Boolean): Counts?
+	if present
+		return [4]
+	end
+	return nil
+end
+
+def main()
+	puts(count(["one"]))
+	puts(count(nil))
+	values: List<Integer>? := items(true)
+	if values != nil
+		puts(values[0])
+	end
+end
+`, "1\n0\n4\n", "")
+	runPortableExecutionFiles(t, map[string]string{
+		"names.trb": `alias Names = Array<String>
+`,
+		"main.trb": `import { Names } from names
+
+def show(values: Names?)
+	if values != nil
+		puts(values)
+	end
+end
+
+def main()
+	show(["name"])
+	show(nil)
+end
+`,
+	}, "[\"name\"]\n", "")
+}
+
+func TestArrayOutputThroughUnions(t *testing.T) {
+	runPortableExecutionCase(t, `import trb/std/io
+
+def show(value: Array<Integer> | String)
+	IO.puts(value)
+end
+
+def main()
+	show([3])
+	show("text")
+	puts([[1], []])
+	puts([[], ["x", "y"]])
+end
+`, "[3]\ntext\n[[1], []]\n[[], [\"x\", \"y\"]]\n", "")
+}
+
+func TestNullableArrayOutputEvaluatesOnce(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	writeTRBModeFile(t, filename, `def read(mut calls: Array<Integer>): Array<Integer>?
+	calls[0] += 1
+	if calls[0] == 1
+		return [1, -2]
+	end
+	return nil
+end
+
+def nested(value: Array<Integer?> | String)
+	puts(value)
+end
+
+def main()
+	mut calls := [0]
+	puts(read(calls))
+	puts(read(calls))
+	puts(calls[0])
+	items: Array<Integer?> := [1, nil]
+	nested(items)
+end
+`)
+	for mode, absent := range map[string]string{"go": "<nil>", "typescript": "null"} {
+		t.Run(mode, func(t *testing.T) {
+			requireWebServerRuntime(t, mode)
+			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
+			if status != 0 || stderr != "" || stdout != "[1, -2]\n"+absent+"\n2\n[1, "+absent+"]\n" {
+				t.Fatalf("status=%d stdout=%q stderr=%s", status, stdout, stderr)
+			}
+		})
+	}
+}

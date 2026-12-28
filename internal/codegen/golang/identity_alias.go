@@ -10,10 +10,16 @@ import (
 // the checked declaration identity, but emit its selected argument at each use.
 // The semantic target also covers aliases that reach a parameter through other
 // transparent aliases; nullable and container targets remain Go declarations.
-type goIdentityAliases map[identity.Declaration]int
+type goIdentityAliases struct {
+	parameters map[identity.Declaration]int
+	arrays     map[identity.Declaration]bool
+}
 
 func analyzeGoIdentityAliases(programs []*ir.Program) goIdentityAliases {
-	result := goIdentityAliases{}
+	result := goIdentityAliases{
+		parameters: make(map[identity.Declaration]int),
+		arrays:     make(map[identity.Declaration]bool),
+	}
 	var collect func([]ir.Statement)
 	collect = func(statements []ir.Statement) {
 		for _, statement := range statements {
@@ -22,12 +28,19 @@ func analyzeGoIdentityAliases(programs []*ir.Program) goIdentityAliases {
 				collect(node.Body)
 			case *ir.TypeAlias:
 				target := node.Target
-				if node.Declaration.Empty() || target.Kind != types.Named || !target.Declaration.Empty() || target.Nullable || len(target.Args) != 0 {
+				if node.Declaration.Empty() {
+					continue
+				}
+				// The fully expanded target covers imported and chained aliases.
+				if target.Kind == types.Array {
+					result.arrays[node.Declaration] = true
+				}
+				if target.Kind != types.Named || !target.Declaration.Empty() || target.Nullable || len(target.Args) != 0 {
 					continue
 				}
 				for index, parameter := range node.TypeParameters {
 					if target.Name == parameter {
-						result[node.Declaration] = index
+						result.parameters[node.Declaration] = index
 						break
 					}
 				}
@@ -42,7 +55,7 @@ func analyzeGoIdentityAliases(programs []*ir.Program) goIdentityAliases {
 
 func (aliases goIdentityAliases) expand(value types.Type) types.Type {
 	for value.Kind == types.Named {
-		index, ok := aliases[value.Declaration]
+		index, ok := aliases.parameters[value.Declaration]
 		if !ok || index >= len(value.Args) {
 			break
 		}
