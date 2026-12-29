@@ -1096,6 +1096,8 @@ receivers, failure order and examples.
 
 ### 3.8 Program Entry
 
+- A function or method with no parameters must include the empty parameter
+  list `()`, including when it declares a result type.
 - A runnable project defines exactly one top-level `def main()`. The runnable
   declaration takes no parameters or type parameters and has no return
   annotation. A class, enum, interface, or module member named `main` is an
@@ -1199,6 +1201,9 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   TypeRB does not define a separate `nil?()` method. Equality for
   payload-bearing enums is reserved until one structural rule can be
   implemented identically by every backend.
+- A binary operator at the end of a line continues the expression on
+  the next line, even outside parentheses. An operator at the beginning
+  of a new line does not continue the preceding statement.
 - `&&` and `||` accept two non-nullable `Boolean` values and
   return `Boolean`. Compound assignments apply the corresponding binary rule
   before checking that the result remains assignable to the mutable target.
@@ -1240,6 +1245,10 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   every binary operator.
 - The condition is evaluated once. Exactly one branch is then evaluated, so
   side effects and failing operations in the unselected branch do not run.
+- An expected result type (for example a return, an annotated binding, or
+  a parameter) applies to the final value of each branch of a conditional,
+  `if`, or `case`. This gives `nil` a nullable context and `[]` its element
+  type. Without that context, incompatible branches remain an error.
 - Its branch types use the same safe common-type rule as a value-producing
   `if`. The compiler does not choose `Any` or synthesize a union merely to
   combine incompatible alternatives.

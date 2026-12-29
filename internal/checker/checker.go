@@ -524,6 +524,8 @@ type typeDeclaration struct {
 }
 
 type Checker struct {
+	contextualBranches          map[ast.Expression]*branchContext
+	pendingBranches             []*branchContext
 	mode                        string
 	result                      Result
 	diags                       []diagnostic.Diagnostic
@@ -1023,6 +1025,11 @@ func (c *Checker) checkProgram(program *ast.Program, checkUnusedImports bool) {
 		c.validateTypeReferences(program.Statements, nil)
 	}
 	c.checkStatements(program.Statements, &scope{values: map[string]symbol{}, constantsAllowed: true, enumsAllowed: true})
+	for _, pending := range c.pendingBranches {
+		if pending.message != "" {
+			c.error(pending.span, pending.message)
+		}
+	}
 	if checkUnusedImports && !c.allowUnusedImports {
 		c.checkUnusedImports(program.Statements)
 	}
@@ -3045,7 +3052,7 @@ func (c *Checker) checkIf(node *ast.IfStatement, sc *scope, expression bool) typ
 	if !expression {
 		return types.FromName("Void")
 	}
-	return c.controlFlowResultType("if", node.Span(), results)
+	return c.controlFlowResultType("if", node, results)
 }
 
 func (c *Checker) nullableConditionScopes(expression ast.Expression, sc *scope) (*scope, *scope) {
@@ -3338,7 +3345,7 @@ func (c *Checker) checkCase(node *ast.CaseStatement, sc *scope, expression bool)
 	if !expression {
 		return types.FromName("Void")
 	}
-	return c.controlFlowResultType("case", node.Span(), results)
+	return c.controlFlowResultType("case", node, results)
 }
 
 func literalCaseSelector(selector types.Type) bool {
@@ -3465,7 +3472,7 @@ func (c *Checker) checkLiteralCase(node *ast.CaseStatement, sc *scope, selectorT
 	if !expression {
 		return types.FromName("Void")
 	}
-	return c.controlFlowResultType("case", node.Span(), results)
+	return c.controlFlowResultType("case", node, results)
 }
 
 type discriminantNarrowing struct {
@@ -3599,7 +3606,7 @@ func (c *Checker) checkUnionCase(node *ast.CaseStatement, sc *scope, selectorTyp
 	if !expression {
 		return types.FromName("Void")
 	}
-	return c.controlFlowResultType("case", node.Span(), results)
+	return c.controlFlowResultType("case", node, results)
 }
 
 func (c *Checker) checkControlFlowBranch(body []ast.Statement, sc *scope, span token.Span, construct string, expression bool) *controlFlowBranchResult {
@@ -3655,7 +3662,17 @@ func controlFlowBranchExpression(body []ast.Statement) (int, ast.Expression) {
 	return -1, nil
 }
 
-func (c *Checker) controlFlowResultType(construct string, span token.Span, results []controlFlowBranchResult) types.Type {
+// Calls resolve parameter types after their argument expressions. Retain
+// branch results until the enclosing assignment, return or call supplies
+// its context. An uncontextualized mismatch remains a diagnostic.
+type branchContext struct {
+	results []controlFlowBranchResult
+	span    token.Span
+	message string
+}
+
+func (c *Checker) controlFlowResultType(construct string, node ast.Expression, results []controlFlowBranchResult) types.Type {
+	span := node.Span()
 	if len(results) == 0 {
 		c.error(span, fmt.Sprintf("%s expression has no value-producing branches", construct))
 		return invalidType()
@@ -3670,6 +3687,17 @@ func (c *Checker) controlFlowResultType(construct string, span token.Span, resul
 		return types.Type{Kind: types.Never, Name: "Never"}
 	}
 	results = valueResults
+	var context *branchContext
+	for _, result := range results {
+		if result.typ.Kind == types.Nil || freshEmptyCollectionKind(result.expression) == types.Array || c.contextualBranches[result.expression] != nil {
+			context = &branchContext{results: results}
+			if c.contextualBranches == nil {
+				c.contextualBranches = make(map[ast.Expression]*branchContext)
+			}
+			c.contextualBranches[node] = context
+			break
+		}
+	}
 	common := results[0].typ
 	compatible := common.Kind != types.Invalid
 	for index := 1; index < len(results); index++ {
@@ -3692,7 +3720,14 @@ func (c *Checker) controlFlowResultType(construct string, span token.Span, resul
 			common = current.typ
 			continue
 		}
-		c.error(current.expression.Span(), fmt.Sprintf("%s expression branches have incompatible types %s and %s", construct, common, current.typ))
+		message := fmt.Sprintf("%s expression branches have incompatible types %s and %s", construct, common, current.typ)
+		if context != nil {
+			context.span = current.expression.Span()
+			context.message = message
+			c.pendingBranches = append(c.pendingBranches, context)
+			return invalidType()
+		}
+		c.error(current.expression.Span(), message)
 		compatible = false
 	}
 	if !compatible {
@@ -9400,6 +9435,18 @@ func portableHashKey(typ types.Type) bool {
 func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expected, actual types.Type) types.Type {
 	if expression == nil {
 		return actual
+	}
+	if context := c.contextualBranches[expression]; context != nil && expected.Kind != types.Invalid && expected.Kind != "" && expected.Kind != types.Any && !expected.TypeParameter {
+		for _, branch := range context.results {
+			typ := c.contextualizeCollectionLiteral(branch.expression, expected, branch.typ)
+			if typ.Kind == types.Invalid || !c.assignable(branch.expression, expected, typ) {
+				return actual
+			}
+		}
+		context.message = ""
+		delete(c.contextualBranches, expression)
+		c.result.Expressions[expression] = expected
+		return expected
 	}
 	// A literal constructs a present container. Keep outer optionality in the
 	// assignment conversion rather than changing the container construction.

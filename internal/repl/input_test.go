@@ -387,6 +387,13 @@ func TestCompleteTracksResultCatch(t *testing.T) {
 }
 
 func TestCompleteConditionalTransfers(t *testing.T) {
+	if Complete("pick<Integer>() >") || !Complete("alias Matrix = Array<Array<Integer>>") {
+		t.Fatal("incorrect type argument boundary")
+	}
+	if Complete("ready := true &&\n") || Complete("total := 1 +") || !Complete("total := 1 +\n2") {
+		t.Fatal("incorrect binary continuation")
+	}
+
 	for _, source := range []string{
 		"def probe()\nreturn if true\nend",
 		"def probe(): Integer\nreturn 7 if true\nreturn 0\nend",

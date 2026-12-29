@@ -3770,6 +3770,36 @@ end
 }
 
 func TestDivergingControlFlowExpressionsAcrossAvailableBackendsAndREPL(t *testing.T) {
+	runPortableExecutionCase(t, `def pick(flag: Boolean): Integer?
+  x: Integer? := if flag
+    nil
+  else
+    2
+  end
+  return x
+end
+def values(flag: Boolean): Array<Integer>
+  return case flag ? 1 : 0
+  when 1
+    []
+  else
+    [1]
+  end
+end
+def length(items: Array<Integer>): Integer
+  return items.size()
+end
+def main()
+  puts(length(true ? [] : [1]))
+  puts(pick(true) == nil)
+  puts(pick(false))
+  puts(1 +
+    2)
+  puts(values(true).size())
+  puts(values(false).size())
+end
+`, "0\ntrue\n2\n3\n0\n1\n", "")
+
 	definitions := `enum Outcome
 	Found(value: String)
 	Missing

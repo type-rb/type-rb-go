@@ -666,6 +666,14 @@ func TestFormatIfExpressionUsesCanonicalIndentationAndPreservesComments(t *testi
 }
 
 func TestFormatConditionalExpressionAndTransfers(t *testing.T) {
+	if _, diagnostics := Format([]byte("def main\nend\n")); len(diagnostics) == 0 {
+		t.Fatal("formatted an omitted parameter list")
+	}
+	multiline := []byte("def main()\n\tvalue := 1 +\n\t\t2 +\n\t\t3\n\tready := value > 0 &&\n\t\tvalue != 1\n\tputs(ready)\nend\n")
+	if actual, diagnostics := Format(multiline); len(diagnostics) != 0 || !bytes.Equal(actual, multiline) {
+		t.Fatalf("continuation: %q %v", actual, diagnostics)
+	}
+
 	source := []byte("def choose(ready:Boolean):String\nlabel:=ready?()?\"ready\":\"waiting\"\nreturn label if ready\nwhile ready\nnext if false\nbreak if true\nend\nreturn \"waiting\"\nend\n")
 	want := "def choose(ready: Boolean): String\n\tlabel := ready?() ? \"ready\" : \"waiting\"\n\treturn label if ready\n\twhile ready\n\t\tnext if false\n\t\tbreak if true\n\tend\n\treturn \"waiting\"\nend\n"
 	formatted, diagnostics := Format(source)
