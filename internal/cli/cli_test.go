@@ -6685,6 +6685,28 @@ func TestRunCompilerOwnedJSONAcrossAvailableBackends(t *testing.T) {
 
 func TestRunTypedJSONRecordCodecsAcrossAvailableBackends(t *testing.T) {
 	runPortableExecutionCase(t, `import trb/std/json
+record Reading
+  z: Integer
+  a: Float @json("amount")
+end
+record Envelope
+  z: Boolean
+  data: Reading @json("first")
+end
+def report()
+  item := Reading.new(z: 1, a: 8.0)
+  text := JSON.encode(Envelope.new(z: true, data: item)) catch |_error|
+    return
+  end
+  puts(text)
+end
+def main()
+  report()
+end
+`, `{"first":{"amount":8,"z":1},"z":true}
+`, "")
+
+	runPortableExecutionCase(t, `import trb/std/json
 record Sample
   z: Float
   data: Hash<String, Float> @json("a")
