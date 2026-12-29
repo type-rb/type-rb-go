@@ -476,10 +476,10 @@ end
   body; `value == nil` narrows the unmatched `elsif` and `else` paths. The
   operands may be written in either order.
 - Short-circuit Boolean evaluation carries the same fact into the right-hand
-  side: `value != nil and use(value)` and `value == nil or use(value)` may use
+  side. Both `value != nil && use(value)` and `value == nil || use(value)` can use
   `value` as non-nullable in `use(value)`.
 - In a true `&&` condition or a false `||` condition, both operands hold
-  on the corresponding path. Their narrowing facts combine, including for
+  the corresponding truth value. Their narrowing facts combine, including for
   stable fields. Negation swaps the true and false paths. A path that may
   skip an operand cannot assume its facts. Writes and calls on the right
   invalidate earlier facts under the same rules as sequential statements.
@@ -1649,9 +1649,11 @@ renamed := Token::Renamed(7, after: "new", before: "old")
   transfer do not change the branch. Earlier statements execute within the
   branch scope first. The ordinary function and loop placement rules for each
   transfer still apply.
-- Branch result types must be equivalent or admit one safe common type. The
-  checker applies the same explicit Integer-to-Float widening used by ordinary
-  assignment. It does not choose `Any` or synthesize a new union merely to
+- When a result type is supplied, check the final expression of each
+  value-producing branch against that type. Otherwise the branch types must
+  be equivalent or admit one safe common type. The checker applies the same
+  explicit Integer-to-Float widening used by ordinary assignment. It does
+  not choose `Any` or synthesize a new union merely to
   combine incompatible branch results. Diverging branches are excluded from
   this common-type calculation.
 - The checker represents divergence with the internal bottom type `Never`.
