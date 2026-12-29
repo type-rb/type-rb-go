@@ -128,6 +128,12 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 			if typ.Kind == types.Array {
 				return "console.log(" + g.portableArrayString(arguments[0], typ) + ")"
 			}
+			if typ.Kind == types.Float && typ.Nullable {
+				return "console.log(((n: number | null) => n == null ? \"nil\" : " + portableFloatString("n") + ")(" + arguments[0] + "))"
+			}
+			if typ.Nullable || typ.Kind == types.Nil {
+				return "console.log(((value: unknown) => value ?? \"nil\")(" + arguments[0] + "))"
+			}
 			if typ.Kind == types.Float {
 				return "console.log(" + portableFloatString(arguments[0]) + ")"
 			}
@@ -591,9 +597,11 @@ func (g *generator) tsWebContextFetch(call *ir.Call, arguments []string) string 
 // spelling and only inspect arrays, including arrays nested through Any.
 func dynamicOutput(value string) string {
 	return `((value: unknown) => {
+  if (value == null) return "nil";
   if (!Array.isArray(value)) return value;
   const active = new Set<unknown>();
   function format(item: unknown): string {
+    if (item == null) return "nil";
     if (!Array.isArray(item)) return typeof item === "string" ? JSON.stringify(item) : String(item);
     if (active.has(item)) return "[...]";
     active.add(item);
@@ -640,14 +648,14 @@ func unionOutput(value string, alternatives []types.Type, element bool) string {
 	if len(children) > 0 {
 		result = `Array.isArray(value) ? "[" + value.map((item: unknown) => ` + unionOutput("item", children, true) + `).join(", ") + "]" : ` + result
 	}
-	return "((value: unknown) => " + result + ")(" + value + ")"
+	return "((value: unknown) => value == null ? \"nil\" : " + result + ")(" + value + ")"
 }
 
 func (g *generator) portableArrayString(value string, typ types.Type) string {
 	if typ.Nullable {
 		base := typ
 		base.Nullable = false
-		return "((values: " + g.tsType(typ) + ") => values == null ? values : " + g.portableArrayString("values", base) + ")(" + value + ")"
+		return "((values: " + g.tsType(typ) + ") => values == null ? \"nil\" : " + g.portableArrayString("values", base) + ")(" + value + ")"
 	}
 	elementType := types.Type{Kind: types.Any, Name: "Any"}
 	if len(typ.Args) > 0 {
@@ -671,7 +679,7 @@ func (g *generator) portableArrayString(value string, typ types.Type) string {
 		}
 	}
 	if elementType.Nullable {
-		element = "item == null ? String(item) : " + element
+		element = "item == null ? \"nil\" : " + element
 	}
 	return "(\"[\" + (" + value + ").map((item) => " + element + ").join(\", \") + \"]\")"
 }

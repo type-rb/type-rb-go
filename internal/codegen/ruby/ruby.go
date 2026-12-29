@@ -1760,9 +1760,52 @@ func rubyJSONStringify(argument string) string {
 		return "JSON::Error.new(kind: JSON::ErrorKind::Encode, message: " + message + ", path: " + path + ", line: nil, column: nil)"
 	}
 	conversionError := errorValue("message", "path")
-	convert := "convert = nil; convert = ->(value, path) { if value.equal?(JSON::Value::Null); nil; elsif value.is_a?(JSON::Value::Boolean); value.value; elsif value.is_a?(JSON::Value::Integer); if value.value < -9007199254740991 || value.value > 9007199254740991; message = \"JSON integer is outside the portable range\"; throw :__trb_json_error, [:error, " + conversionError + "]; end; value.value; elsif value.is_a?(JSON::Value::Float); unless value.value.finite?; message = \"JSON Float must be finite\"; throw :__trb_json_error, [:error, " + conversionError + "]; end; value.value; elsif value.is_a?(JSON::Value::String); value.value; elsif value.is_a?(JSON::Value::Array); value.value.each_with_index.map { |item, index| convert.call(item, path + \"/\" + index.to_s) }; elsif value.is_a?(JSON::Value::Object); fields = {}; value.value.each { |key, item| escaped = key.gsub(\"~\", \"~0\").gsub(\"/\", \"~1\"); fields[key] = convert.call(item, path + \"/\" + escaped) }; fields; else; message = \"unsupported JSON value\"; throw :__trb_json_error, [:error, " + conversionError + "]; end }"
+	// Use the shortest round-tripping digits, with the same fixed notation
+	// interval as the other outputs. Encode leaves before ordering objects
+	// so that errors are still reported in traversal order.
+	convert := `number_text = ->(number) {
+  if number.zero?
+    "0"
+  elsif number.abs >= 1e-6 && number.abs < 1e21
+    (` + portableFloatString("number") + `).delete_suffix(".0")
+  else
+    mantissa, exponent = number.to_s.split("e")
+    mantissa.delete_suffix(".0") + "e" + (exponent.to_i >= 0 ? "+" : "") + exponent.to_i.to_s
+  end
+}
+convert = nil
+convert = ->(value, path) {
+  if value.equal?(JSON::Value::Null)
+    "null"
+  elsif value.is_a?(JSON::Value::Boolean) || value.is_a?(JSON::Value::String)
+    JSON.generate(value.value)
+  elsif value.is_a?(JSON::Value::Integer)
+    if value.value < -9007199254740991 || value.value > 9007199254740991
+      message = "JSON integer is outside the portable range"
+      throw :__trb_json_error, [:error, ` + conversionError + `]
+    end
+    value.value.to_s
+  elsif value.is_a?(JSON::Value::Float)
+    unless value.value.finite?
+      message = "JSON Float must be finite"
+      throw :__trb_json_error, [:error, ` + conversionError + `]
+    end
+    number_text.call(value.value)
+  elsif value.is_a?(JSON::Value::Array)
+    "[" + value.value.each_with_index.map { |item, index| convert.call(item, path + "/" + index.to_s) }.join(",") + "]"
+  elsif value.is_a?(JSON::Value::Object)
+    fields = value.value.map { |key, item|
+      escaped = key.gsub("~", "~0").gsub("/", "~1")
+      [key, JSON.generate(key) + ":" + convert.call(item, path + "/" + escaped)]
+    }
+    "{" + fields.sort_by(&:first).map(&:last).join(",") + "}"
+  else
+    message = "unsupported JSON value"
+    throw :__trb_json_error, [:error, ` + conversionError + `]
+  end
+}`
 	encodeError := errorValue("error.message", `""`)
-	return "->(value) { begin; require \"json\"; " + convert + "; outcome = catch(:__trb_json_error) { [:ok, convert.call(value, \"\")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(JSON.generate(outcome[1])); end; rescue StandardError => error; Result::Err.new(" + encodeError + "); end }.call(" + argument + ")"
+	return "->(value) { begin; require \"json\"; " + convert + "; outcome = catch(:__trb_json_error) { [:ok, convert.call(value, \"\")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(outcome[1]); end; rescue StandardError => error; Result::Err.new(" + encodeError + "); end }.call(" + argument + ")"
 }
 
 func (g *generator) rubyJSONDecode(call *ir.Call, argument string) string {

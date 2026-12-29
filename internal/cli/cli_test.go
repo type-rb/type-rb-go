@@ -6684,6 +6684,20 @@ func TestRunCompilerOwnedJSONAcrossAvailableBackends(t *testing.T) {
 }
 
 func TestRunTypedJSONRecordCodecsAcrossAvailableBackends(t *testing.T) {
+	runPortableExecutionCase(t, `import trb/std/json
+record Sample
+  z: Float
+  data: Hash<String, Float> @json("a")
+end
+def main()
+  data := {"2" => 8.0, "10" => 0.0000001, "😀" => 1.5, "" => 0.000001, "b" => 1000000000000000000000.0, "a" => 100000000000000000000.0}
+  text := JSON.encode(Sample.new(z: -0.0, data: data)) catch |_error|
+    return
+  end
+  puts(text)
+end
+`, "{\"a\":{\"10\":1e-7,\"2\":8,\"a\":100000000000000000000,\"b\":1e+21,\"\":0.000001,\"😀\":1.5},\"z\":0}\n", "")
+
 	for _, mode := range []string{"go", "ruby", "typescript"} {
 		if mode == "ruby" {
 			if _, err := exec.LookPath("ruby"); err != nil {

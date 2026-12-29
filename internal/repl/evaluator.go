@@ -3366,6 +3366,9 @@ func jsonRaw(value Value, path string) (any, *jsonConversionError) {
 		if math.IsInf(floating, 0) || math.IsNaN(floating) {
 			return nil, &jsonConversionError{path: path, message: "JSON Float must be finite"}
 		}
+		if floating == 0 {
+			return float64(0), nil
+		}
 		return floating, nil
 	case "String":
 		return payload.Data.(string), nil

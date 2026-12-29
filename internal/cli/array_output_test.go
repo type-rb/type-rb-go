@@ -174,6 +174,20 @@ end
 }
 
 func TestNullableArrayOutputEvaluatesOnce(t *testing.T) {
+	runPortableExecutionCase(t, `import trb/std/io
+def show(value: Float?, name: String?)
+    puts(value)
+    IO.puts(name)
+end
+def main()
+    show(nil, nil)
+    show(8.0, "ok")
+    puts(nil)
+    mixed: Array<Any> := [1, nil, "nil"]
+    puts(mixed)
+end
+`, "nil\nnil\n8.0\nok\nnil\n[1, nil, \"nil\"]\n", "")
+
 	filename := filepath.Join(t.TempDir(), "main.trb")
 	writeTRBModeFile(t, filename, `def read(mut calls: Array<Integer>): Array<Integer>?
 	calls[0] += 1
@@ -196,11 +210,11 @@ def main()
 	nested(items)
 end
 `)
-	for mode, absent := range map[string]string{"go": "<nil>", "typescript": "null"} {
+	for _, mode := range []string{"go", "typescript", "ruby"} {
 		t.Run(mode, func(t *testing.T) {
 			requireWebServerRuntime(t, mode)
 			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
-			if status != 0 || stderr != "" || stdout != "[1, -2]\n"+absent+"\n2\n[1, "+absent+"]\n" {
+			if status != 0 || stderr != "" || stdout != "[1, -2]\nnil\n2\n[1, nil]\n" {
 				t.Fatalf("status=%d stdout=%q stderr=%s", status, stdout, stderr)
 			}
 		})
@@ -241,8 +255,8 @@ def main()
 end
 `)
 		status, stdout, stderr := runTRBModeCommand("run", "--mode", "go", filename)
-		want := "[97 98]\n[120 121]\n<nil>\n[120 121]\n<nil>\n[97 98]\n" +
-			"[120 121]\n[[97 98], [120 121], [1, 2]]\n<nil>\n[[97 98], <nil>, [1, 2]]\n"
+		want := "[97 98]\n[120 121]\nnil\n[120 121]\nnil\n[97 98]\n" +
+			"[120 121]\n[[97 98], [120 121], [1, 2]]\nnil\n[[97 98], nil, [1, 2]]\n"
 		if status != 0 || stderr != "" || stdout != want {
 			t.Fatalf("status=%d stdout=%q want=%q stderr=%s", status, stdout, want, stderr)
 		}

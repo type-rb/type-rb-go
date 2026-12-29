@@ -83,8 +83,11 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 	case "trb.std.io.puts":
 		if len(call.Arguments) == 1 {
 			typ := call.Arguments[0].Value.ExprType()
-			if typ.Kind == types.Any || typ.TypeParameter || types.HasAlternative(typ, types.Array) {
-				return "$stdout.puts(->(value) { value.is_a?(::Array) ? value.inspect : value }.call(" + arguments[0] + "))"
+			if typ.Nullable && typ.Kind == types.Float {
+				return "$stdout.puts(->(number) { number.nil? ? \"nil\" : " + portableFloatString("number") + " }.call(" + arguments[0] + "))"
+			}
+			if typ.Nullable || typ.Kind == types.Nil || typ.Kind == types.Any || typ.TypeParameter || types.HasAlternative(typ, types.Array) {
+				return "$stdout.puts(->(value) { value.nil? || value.is_a?(::Array) ? value.inspect : value }.call(" + arguments[0] + "))"
 			}
 		}
 		if len(call.Arguments) == 1 && call.Arguments[0].Value.ExprType().Kind == types.Array {
