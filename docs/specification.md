@@ -478,6 +478,11 @@ end
 - Short-circuit Boolean evaluation carries the same fact into the right-hand
   side: `value != nil and use(value)` and `value == nil or use(value)` may use
   `value` as non-nullable in `use(value)`.
+- In a true `&&` condition or a false `||` condition, both operands hold
+  on the corresponding path. Their narrowing facts combine, including for
+  stable fields. Negation swaps the true and false paths. A path that may
+  skip an operand cannot assume its facts. Writes and calls on the right
+  invalidate earlier facts under the same rules as sequential statements.
 - A guard without `else` narrows the following statements when every matching
   branch returns. For example, after `if value == nil; return fallback; end`,
   `value` has its non-nullable type.
@@ -512,7 +517,7 @@ end
   stable, and class fields must be declared `readonly`. Reassigning the
   receiver invalidates every field fact derived from it. Imported record and
   class fields retain the same stability metadata.
-- Mutable class fields, indexes, calls, and chained member paths are not
+- Mutable class fields, indexes, calls, and paths through mutable fields are not
   assumed to produce the same value when evaluated again. Typed IR records
   each nullable unwrap explicitly so Go, Ruby, TypeScript, and the REPL use the
   same checked flow facts.

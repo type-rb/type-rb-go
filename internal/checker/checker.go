@@ -3050,51 +3050,53 @@ func (c *Checker) checkIf(node *ast.IfStatement, sc *scope, expression bool) typ
 
 func (c *Checker) nullableConditionScopes(expression ast.Expression, sc *scope) (*scope, *scope) {
 	matched := &scope{parent: sc, values: map[string]symbol{}}
-	unmatched := sc
+	unmatched := &scope{parent: sc, values: map[string]symbol{}}
+	c.narrowCondition(expression, true, matched)
+	c.narrowCondition(expression, false, unmatched)
+	return matched, unmatched
+}
+
+// Reconstruct only facts guaranteed on this edge. Never re-check an operand:
+// the RHS may replace a binding (directly or through a captured writer).
+func (c *Checker) narrowCondition(expression ast.Expression, truth bool, sc *scope) {
+	if unary, ok := expression.(*ast.UnaryExpression); ok && unary.Operator == "!" {
+		c.narrowCondition(unary.Operand, !truth, sc)
+		return
+	}
 	binary, ok := expression.(*ast.BinaryExpression)
-	if !ok || binary.Operator != "==" && binary.Operator != "!=" {
-		return matched, unmatched
+	if !ok {
+		return
+	}
+	if binary.Operator == "&&" && truth || binary.Operator == "||" && !truth {
+		c.narrowCondition(binary.Left, truth, sc)
+		invalidateConditionalNullableFacts(sc, binary.Right)
+		c.narrowCondition(binary.Right, truth, sc)
+		return
+	}
+	if binary.Operator != "==" && binary.Operator != "!=" || (binary.Operator == "!=") != truth {
+		return
 	}
 	valueExpression, nilComparison := nullableComparisonValue(binary.Left, binary.Right)
 	if !nilComparison {
 		valueExpression, nilComparison = nullableComparisonValue(binary.Right, binary.Left)
 	}
 	if !nilComparison {
-		return matched, unmatched
+		return
 	}
 	if identifier, ok := valueExpression.(*ast.Identifier); ok {
 		value, found := sc.lookup(identifier.Name)
-		if !found || !value.typ.Nullable || value.mutableField(identifier.Name) {
-			return matched, unmatched
+		if found && value.typ.Nullable && !value.mutableField(identifier.Name) {
+			nonnull := value.typ
+			nonnull.Nullable = false
+			sc.setAssignmentType(identifier.Name, value.typ, nonnull)
 		}
-		if value.declared.Kind == "" {
-			value.declared = value.typ
+		return
+	}
+	if member, ok := valueExpression.(*ast.MemberExpression); ok {
+		if key, source, stable := c.nullableMemberNarrowing(member, sc); stable && source.Nullable {
+			sc.setNullableMember(key, source)
 		}
-		nonnull := value.typ
-		nonnull.Nullable = false
-		value.typ = nonnull
-		if binary.Operator == "!=" {
-			matched.values[identifier.Name] = value
-		} else {
-			unmatched = &scope{parent: sc, values: map[string]symbol{identifier.Name: value}}
-		}
-		return matched, unmatched
 	}
-	member, ok := valueExpression.(*ast.MemberExpression)
-	if !ok {
-		return matched, unmatched
-	}
-	key, source, stable := c.nullableMemberNarrowing(member, sc)
-	if !stable || !source.Nullable {
-		return matched, unmatched
-	}
-	if binary.Operator == "!=" {
-		matched.setNullableMember(key, source)
-	} else {
-		unmatched = &scope{parent: sc, values: map[string]symbol{}}
-		unmatched.setNullableMember(key, source)
-	}
-	return matched, unmatched
 }
 
 func (c *Checker) nullableFieldHint(expression ast.Expression) string {
@@ -3213,13 +3215,13 @@ func (c *Checker) readonlyDataMember(receiver types.Type, name string) bool {
 
 func (c *Checker) promoteNullableNarrowings(target, narrowed *scope) {
 	for current := narrowed; current != nil && current != target; current = current.parent {
-		for name, value := range current.values {
-			if value.declared.Nullable && !value.typ.Nullable {
+		for name := range current.values {
+			if value, ok := narrowed.lookup(name); ok && value.declared.Nullable && !value.typ.Nullable {
 				target.values[name] = value
 			}
 		}
-		for key, fact := range current.nullableMembers {
-			if fact.valid && fact.source.Nullable {
+		for key := range current.nullableMembers {
+			if fact, ok := narrowed.nullableMember(key); ok && fact.source.Nullable {
 				target.setNullableMember(key, fact.source)
 			}
 		}
