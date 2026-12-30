@@ -6744,6 +6744,7 @@
       "TestNestedRawEnumAliasChainAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestNewtypeAliasAndRepresentationAcrossTargetsAndREPL (internal/cli/newtype_boundary_test.go)",
       "TestNewtypeDeclarationConflictIsDiagnostic (internal/cli/newtype_boundary_test.go)",
+      "TestNewtypeOutput (internal/cli/array_output_test.go)",
       "TestNilAssertionsDistinguishNullableAndPresentValuesAcrossBackends (internal/cli/nil_assertion_test.go)",
       "TestNominalInterfacesRejectOtherContractsAndGenericArguments (internal/cli/nominal_interface_identity_test.go)",
       "TestNonInteractiveNoArgumentCommandPrintsUsage (internal/cli/cli_test.go)",

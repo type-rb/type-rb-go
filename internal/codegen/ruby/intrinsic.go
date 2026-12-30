@@ -82,7 +82,7 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 		return pathJoinExpression(arguments[0], arguments[1], `!::File::ALT_SEPARATOR.nil?`)
 	case "trb.std.io.puts":
 		if len(call.Arguments) == 1 {
-			typ := call.Arguments[0].Value.ExprType()
+			typ := call.OutputType()
 			if typ.Nullable && typ.Kind == types.Float {
 				return "$stdout.puts(->(number) { number.nil? ? \"nil\" : " + portableFloatString("number") + " }.call(" + arguments[0] + "))"
 			}
@@ -92,7 +92,7 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 			if typ.Kind == types.Array && !mayContainFloat(typ) {
 				return "$stdout.puts((" + arguments[0] + ").inspect)"
 			}
-			if typ.Kind == types.Array || typ.Kind == types.Any || typ.TypeParameter || types.HasAlternative(typ, types.Array) {
+			if typ.Kind == types.Array || typ.Kind == types.Any || typ.TypeParameter || types.HasAlternative(typ, types.Array) || types.HasAlternative(typ, types.Float) {
 				g.outputRuntime = true
 				return "$stdout.puts(__trb_output_text(" + arguments[0] + "))"
 			}

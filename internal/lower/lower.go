@@ -1283,6 +1283,9 @@ func (l *lowerer) expressionWithoutConversion(node ast.Expression) ir.Expression
 		if application, ok := result.Callee.(*ir.TypeApply); ok && application.Dispatch.Owner.Kind == identity.Newtype {
 			result.NewtypeMethod = &ir.NewtypeMethodCall{Dispatch: application.Dispatch, Reference: l.reference(n.Callee)}
 		}
+		if representation, ok := l.checked.OutputRepresentations[n]; ok {
+			result.OutputRepresentation = &representation
+		}
 		if codec, ok := l.checked.CodecApplications[n]; ok {
 			result.Codec = l.lowerCodecSchema(codec.Schema)
 		}

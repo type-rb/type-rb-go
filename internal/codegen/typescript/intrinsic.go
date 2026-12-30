@@ -118,7 +118,7 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 		return pathJoinExpression(arguments[0], arguments[1], hostPathWindowsExpression())
 	case "trb.std.io.puts":
 		if len(call.Arguments) == 1 {
-			typ := call.Arguments[0].Value.ExprType()
+			typ := call.OutputType()
 			if typ.Kind == types.Any || typ.TypeParameter {
 				return "console.log(" + dynamicOutput(arguments[0]) + ")"
 			}
@@ -593,15 +593,18 @@ func (g *generator) tsWebContextFetch(call *ir.Call, arguments []string) string 
 	return "((): " + resultType + " => { const contextValue = " + arguments[0] + "; const contextKey = " + arguments[1] + "; const contextState = (contextValue as any).__trb__trb_context_state; if (contextState instanceof Map && contextState.has(contextKey)) return " + result + ".Ok<" + valueType + ", " + errorType + ">(contextState.get(contextKey) as " + valueType + "); return " + result + ".Err<" + valueType + ", " + errorType + ">({ key: contextKey.__trb_name }); })()"
 }
 
-// T and Any have no numeric tag at runtime. Keep the original scalar
-// spelling and only inspect arrays, including arrays nested through Any.
+// T and Any have no numeric tag at runtime. A fractional number must
+// be a Float, but an integral number may also be an Integer.
 func dynamicOutput(value string) string {
 	return `((value: unknown) => {
   if (value == null) return "nil";
+  const numberText = (n: number) => Number.isInteger(n) ? String(n) : ` + portableFloatString("n") + `;
+  if (typeof value === "number") return numberText(value);
   if (!Array.isArray(value)) return value;
   const active = new Set<unknown>();
   function format(item: unknown): string {
     if (item == null) return "nil";
+    if (typeof item === "number") return numberText(item);
     if (!Array.isArray(item)) return typeof item === "string" ? JSON.stringify(item) : String(item);
     if (active.has(item)) return "[...]";
     active.add(item);

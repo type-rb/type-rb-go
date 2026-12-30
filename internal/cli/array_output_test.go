@@ -433,3 +433,45 @@ true
 true
 `, "")
 }
+
+func TestNewtypeOutput(t *testing.T) {
+	runPortableExecutionFiles(t, map[string]string{
+		"labels.trb": `newtype Name = String
+newtype Tags = Array<Name>
+`,
+		"main.trb": `import { Name, Tags } from labels
+import trb/std/io
+newtype Id = Integer
+newtype Ratio = Float
+newtype Score = Ratio
+
+def main()
+	ids: Array<Id?> := [Id.new(2), nil]
+	puts(ids)
+	puts(Name.new("hi"))
+	puts([Name.new("hi")])
+	IO.puts(Ratio.new(0.00001))
+	puts([[Score.new(Ratio.new(8.0))]])
+	tags := Tags.new([Name.new("a")])
+	puts(tags)
+	puts([tags])
+	maybe: Array<Tags?> := [tags, nil]
+	puts(maybe)
+	mixed: Array<Name | Ratio | Tags> := [Name.new("x"), Ratio.new(8.0), tags]
+	puts(mixed)
+	dynamic: Array<Any> := [Name.new("x"), Id.new(3), Ratio.new(0.00000001), tags]
+	puts(dynamic)
+end
+`,
+	}, `[2, nil]
+hi
+["hi"]
+0.00001
+[[8.0]]
+["a"]
+[["a"]]
+[["a"], nil]
+["x", 8.0, ["a"]]
+["x", 3, 0.00000001, ["a"]]
+`, "")
+}

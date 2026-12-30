@@ -740,12 +740,13 @@ type CallArgument struct {
 }
 type Call struct {
 	ExprBase
-	Callee          Expression
-	Arguments       []CallArgument
-	CallSignature   []callsignature.Parameter
-	Block           *Block
-	Codec           *CodecSchema
-	DeclarationOnly bool
+	Callee               Expression
+	Arguments            []CallArgument
+	CallSignature        []callsignature.Parameter
+	Block                *Block
+	Codec                *CodecSchema
+	OutputRepresentation *types.Type
+	DeclarationOnly      bool
 	// Indirect selects a checked function value before evaluating arguments.
 	Indirect bool
 	// NewtypeMethod selects a statically dispatched authored nominal member.
@@ -783,6 +784,14 @@ func (c *Call) NewtypeReceiver() Expression {
 }
 
 func (*Call) irExpression() {}
+
+// OutputType selects the display format without changing argument storage.
+func (c *Call) OutputType() types.Type {
+	if c.OutputRepresentation != nil {
+		return *c.OutputRepresentation
+	}
+	return c.Arguments[0].Value.ExprType()
+}
 
 // RecordConstruct preserves checked record construction independently from an
 // ordinary callable invocation. Declaration owns semantic identity, while

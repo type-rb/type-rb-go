@@ -66,6 +66,7 @@ type Result struct {
 	InterfaceImplementations   map[*ast.ClassStatement][]InterfaceImplementation
 	Newtypes                   map[*ast.NewtypeStatement]Newtype
 	NewtypeCalls               map[*ast.CallExpression]NewtypeCall
+	OutputRepresentations      map[*ast.CallExpression]types.Type
 	NewtypeMethodCalls         map[*ast.CallExpression]NewtypeMethodCall
 	ResultTries                map[*ast.TryExpression]ResultTry
 	ResultCatches              map[*ast.CatchExpression]ResultCatch
@@ -990,6 +991,7 @@ func newChecker(program *ast.Program, resolution resolver.Result, options Option
 			InterfaceImplementations:   map[*ast.ClassStatement][]InterfaceImplementation{},
 			Newtypes:                   map[*ast.NewtypeStatement]Newtype{},
 			NewtypeCalls:               map[*ast.CallExpression]NewtypeCall{},
+			OutputRepresentations:      map[*ast.CallExpression]types.Type{},
 			NewtypeMethodCalls:         map[*ast.CallExpression]NewtypeMethodCall{},
 			ResultTries:                map[*ast.TryExpression]ResultTry{},
 			ResultCatches:              map[*ast.CatchExpression]ResultCatch{},
@@ -7738,6 +7740,14 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					}
 				}
 				typ = inferLibraryReturn(*library, receiverType, argumentTypes)
+				if library.Intrinsic == "trb.std.io.puts" && len(argumentTypes) == 1 {
+					// Preserve nominal types on the expression. Only the writer
+					// needs the representations of nested newtypes.
+					representation := c.expandRepresentation(argumentTypes[0], map[string]bool{})
+					if !types.Equivalent(representation, argumentTypes[0]) {
+						c.result.OutputRepresentations[n] = representation
+					}
+				}
 				if (library.Intrinsic == "trb.internal.json.encode" || library.Intrinsic == "trb.web.json" || library.Intrinsic == "trb.platform.typescript.browser.json_body") && len(argumentTypes) >= 1 {
 					c.checkCodecApplication(n, library.Intrinsic, argumentTypes[0])
 				}
