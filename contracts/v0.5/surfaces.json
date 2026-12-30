@@ -8096,6 +8096,15 @@
     ]
   },
   {
+    "id": "tests:internal/jsonwire",
+    "kind": "existing test owner",
+    "source": "internal/jsonwire",
+    "members": [
+      "TestNumberAndStringSpelling (internal/jsonwire/writer_test.go)",
+      "TestObjectOrderUsesUnescapedUTF16Names (internal/jsonwire/writer_test.go)"
+    ]
+  },
+  {
     "id": "tests:internal/languageservice",
     "kind": "existing test owner",
     "source": "internal/languageservice",

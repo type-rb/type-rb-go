@@ -6684,6 +6684,42 @@ func TestRunCompilerOwnedJSONAcrossAvailableBackends(t *testing.T) {
 }
 
 func TestRunTypedJSONRecordCodecsAcrossAvailableBackends(t *testing.T) {
+	const quoted = "\"<>&\u2028\u2029" + `\b\f\n\r\t\u0000\u001f\"\\"`
+	const object = "{\"10\":true,\"2\":false,\"<>&\u2028\u2029\":1,\"p😀\":" + quoted + ",\"p～\":null}"
+	runPortableExecutionCase(t, `import trb/std/json
+record Labels
+  last: String @json("～")
+  first: String @json("😀")
+end
+def main()
+  text := "<>&\u2028\u2029\b\f\n\r\t\u0000\u001f\"\\"
+  encoded := JSON.encode([Labels.new(last: text, first: "a")]) catch |_error|
+    return
+  end
+  puts(encoded)
+  obj := JSON::Value::Object({"2" => JSON::Value::Boolean(false), "10" => JSON::Value::Boolean(true), "p～" => JSON::Value::Null, "p😀" => JSON::Value::String(text), "<>&\u2028\u2029" => JSON::Value::Integer(1)})
+  raw := JSON.stringify(JSON::Value::Object({"～" => obj, "😀" => JSON::Value::Array([obj])})) catch |_error|
+    return
+  end
+  puts(raw)
+  numbers := JSON.encode([333333333.33333329, 1000000000000000000000000000000.0, 4.50, 0.002, 0.000000000000000000000000001]) catch |_error|
+    return
+  end
+  puts(numbers)
+  repaired := JSON.stringify(JSON::Value::String("\xed\xa0\x80\xe2\x82")) catch |_error|
+    return
+  end
+  puts(repaired)
+  bad := JSON::Value::Array([JSON::Value::Float(1.0 / 0.0)])
+  invalid := JSON.stringify(JSON::Value::Object({"a~/b" => bad})) catch |error|
+    puts(error.path)
+    return
+  end
+  puts(invalid)
+end
+`, "[{\"😀\":\"a\",\"～\":"+quoted+"}]\n{\"😀\":["+object+"],\"～\":"+object+"}\n"+
+		"[333333333.3333333,1e+30,4.5,0.002,1e-27]\n\"�����\"\n/a~0~1b/0\n", "")
+
 	runPortableExecutionCase(t, `import trb/std/json
 record Reading
   z: Integer
@@ -6718,7 +6754,7 @@ def main()
   end
   puts(text)
 end
-`, "{\"a\":{\"10\":1e-7,\"2\":8,\"a\":100000000000000000000,\"b\":1e+21,\"\":0.000001,\"😀\":1.5},\"z\":0}\n", "")
+`, "{\"a\":{\"10\":1e-7,\"2\":8,\"a\":100000000000000000000,\"b\":1e+21,\"😀\":1.5,\"\":0.000001},\"z\":0}\n", "")
 
 	for _, mode := range []string{"go", "ruby", "typescript"} {
 		if mode == "ruby" {

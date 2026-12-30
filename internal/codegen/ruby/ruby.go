@@ -1794,11 +1794,18 @@ convert = ->(value, path) {
   elsif value.is_a?(JSON::Value::Array)
     "[" + value.value.each_with_index.map { |item, index| convert.call(item, path + "/" + index.to_s) }.join(",") + "]"
   elsif value.is_a?(JSON::Value::Object)
+    ascii = true
     fields = value.value.map { |key, item|
-      escaped = key.gsub("~", "~0").gsub("/", "~1")
+      ascii &&= key.ascii_only?
+      escaped = key.match?(%r{[~/]}) ? key.gsub("~", "~0").gsub("/", "~1") : key
       [key, JSON.generate(key) + ":" + convert.call(item, path + "/" + escaped)]
     }
-    "{" + fields.sort_by(&:first).map(&:last).join(",") + "}"
+    if ascii
+      fields.sort_by!(&:first)
+    else
+      fields.sort_by! { |key, _| key.encode(Encoding::UTF_16BE) }
+    end
+    "{" + fields.map(&:last).join(",") + "}"
   else
     message = "unsupported JSON value"
     throw :__trb_json_error, [:error, ` + conversionError + `]
