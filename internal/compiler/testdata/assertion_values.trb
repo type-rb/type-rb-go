@@ -3,6 +3,7 @@ import trb/std/result
 import trb/std/json
 import { Labelled as LeftLabel } from left/model
 import { Labelled as RightLabel } from right/model
+newtype Flag = Boolean
 record Point
 	x: Integer @json("horizontal")
 	y: Integer
@@ -189,6 +190,40 @@ describe("Values") do
 		node.link(node)
 		values := [node, node, node, node, node, node, node, node, node, node, node, node, node, node, node, node]
 		expect([values, values, values, values, values, values, values, values, values, values, values, values, values, values, values, values]).to_be_nil()
+	end
+	test("optional flags") do
+		enabled: Boolean? := true
+		disabled: Boolean? := false
+		flag: Flag? := Flag.new(false)
+		choice: Boolean? | String := true
+		dynamic: Any := enabled
+		dynamic_flag: Any := flag
+		dynamic_choice: Any := choice
+		expect(enabled).to_be_true()
+		expect(disabled).to_be_false()
+		expect(flag).to_be_false()
+		expect(choice).to_be_true()
+		expect(dynamic).to_be_true()
+		expect(dynamic_flag).to_be_false()
+		expect(dynamic_choice).to_be_true()
+		missing: Boolean? := nil
+		expect(missing).to_be_nil()
+	end
+	test("absent flag") do
+		value: Flag? := nil
+		expect(value).to_be_false()
+	end
+	test("absent union") do
+		value: Boolean? | String := nil
+		expect(value).to_be_true()
+	end
+	test("opposite flag") do
+		value: Boolean? := false
+		expect(value).to_be_true()
+	end
+	test("present flag") do
+		value: Boolean? := true
+		expect(value).to_be_nil()
 	end
 	test("continued") do
 		expect(1).to_equal(1)
