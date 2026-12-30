@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/type-rb/type-rb-go/internal/metadata"
 	"github.com/type-rb/type-rb-go/internal/target"
 	"golang.org/x/mod/semver"
 )
@@ -81,9 +82,9 @@ type LintConfig struct {
 // import alias in the current dependency graph; Source selects an explicit Git
 // origin and Path selects an explicitly local development package.
 type PackageRequirement struct {
-	Source  string `json:"source,omitempty"`
-	Version string `json:"version,omitempty"`
-	Path    string `json:"path,omitempty"`
+	Source  string `json:"source,omitempty" metadata:"nonempty"`
+	Version string `json:"version,omitempty" metadata:"nonempty"`
+	Path    string `json:"path,omitempty" metadata:"nonempty"`
 }
 
 func (r *PackageRequirement) UnmarshalJSON(data []byte) error {
@@ -95,9 +96,7 @@ func (r *PackageRequirement) UnmarshalJSON(data []byte) error {
 		return json.Unmarshal(trimmed, &r.Version)
 	}
 	type encoded PackageRequirement
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode((*encoded)(r))
+	return metadata.Decode(trimmed, (*encoded)(r), false)
 }
 
 func (r PackageRequirement) MarshalJSON() ([]byte, error) {
@@ -119,8 +118,8 @@ type DatabaseConfig struct {
 }
 
 type DatabaseSource struct {
-	Value       string
-	Environment string
+	Value       string `json:"-"`
+	Environment string `json:"environment"`
 }
 
 func (s *DatabaseSource) UnmarshalJSON(data []byte) error {
@@ -134,9 +133,7 @@ func (s *DatabaseSource) UnmarshalJSON(data []byte) error {
 	var encoded struct {
 		Environment string `json:"environment"`
 	}
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&encoded); err != nil {
+	if err := metadata.Decode(trimmed, &encoded, false); err != nil {
 		return errors.New("must be a string or an environment source")
 	}
 	s.Environment = encoded.Environment
@@ -232,10 +229,8 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(stripJSONC(data)))
-	decoder.DisallowUnknownFields()
 	var config Config
-	if err := decoder.Decode(&config); err != nil {
+	if err := metadata.Decode(data, &config, true); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	absolute, err := filepath.Abs(path)
@@ -301,13 +296,12 @@ func (c *Config) Validate() error {
 		if !validPackageName(name) {
 			return fmt.Errorf("invalid TypeRB package name %q", name)
 		}
+		if requirement.Path != "" && (requirement.Source != "" || requirement.Version != "") {
+			return fmt.Errorf("TypeRB package %s path cannot be combined with source or version", name)
+		}
 		hasPath := strings.TrimSpace(requirement.Path) != ""
-		hasSource := strings.TrimSpace(requirement.Source) != ""
 		hasVersion := strings.TrimSpace(requirement.Version) != ""
 		if hasPath {
-			if hasSource || hasVersion {
-				return fmt.Errorf("TypeRB package %s path cannot be combined with source or version", name)
-			}
 			continue
 		}
 		if !hasVersion {
@@ -556,55 +550,4 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(temporaryName, path)
-}
-
-func stripJSONC(source []byte) []byte {
-	result := append([]byte(nil), source...)
-	inString := false
-	escaped := false
-	for i := 0; i < len(result); i++ {
-		if inString {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if result[i] == '\\' {
-				escaped = true
-			} else if result[i] == '"' {
-				inString = false
-			}
-			continue
-		}
-		if result[i] == '"' {
-			inString = true
-			continue
-		}
-		if result[i] != '/' || i+1 >= len(result) {
-			continue
-		}
-		if result[i+1] == '/' {
-			result[i], result[i+1] = ' ', ' '
-			i += 2
-			for i < len(result) && result[i] != '\n' {
-				result[i] = ' '
-				i++
-			}
-			i--
-		} else if result[i+1] == '*' {
-			result[i], result[i+1] = ' ', ' '
-			i += 2
-			for i < len(result) {
-				if i+1 < len(result) && result[i] == '*' && result[i+1] == '/' {
-					result[i], result[i+1] = ' ', ' '
-					i++
-					break
-				}
-				if result[i] != '\n' && result[i] != '\r' {
-					result[i] = ' '
-				}
-				i++
-			}
-		}
-	}
-	return result
 }

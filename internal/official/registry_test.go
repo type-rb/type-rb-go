@@ -8,7 +8,8 @@ import (
 
 func TestManifestDeclaresPlatformTargets(t *testing.T) {
 	packages, err := loadFromFS(fstest.MapFS{
-		"packages/browser/trbpackage.json": &fstest.MapFile{Data: []byte(`{
+		"packages/browser/trbpackage.jsonc": &fstest.MapFile{Data: []byte(`{
+  // Browser-only package
   "name": "example/browser",
   "version": "0.1.0",
   "module": "example/browser/index",
@@ -38,7 +39,7 @@ func TestManifestRejectsInvalidPackageBoundary(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := loadFromFS(fstest.MapFS{
-				"packages/example/trbpackage.json": &fstest.MapFile{Data: []byte(`{
+				"packages/example/trbpackage.jsonc": &fstest.MapFile{Data: []byte(`{
   "name": "example/package",
   "version": "0.1.0",
   "module": "example/package/index",

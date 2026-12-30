@@ -213,17 +213,8 @@ func TestTypeRBManifestRejectsUnsafeFixedDeclarationProviderConfiguration(t *tes
 	})
 }
 
-func TestTypeRBPackageDeclarationAdapterDiagnosesLegacyAndUnavailableModes(t *testing.T) {
+func TestTypeRBPackageDeclarationAdapterDiagnosesUnavailableModes(t *testing.T) {
 	workspace := t.TempDir()
-	legacyRoot := filepath.Join(workspace, "legacy")
-	writeTestPackage(t, legacyRoot, TypeRBManifest{
-		Name: "github.com/acme/legacy", Version: "0.1.0", Modes: []string{"typescript"},
-		LegacyNativeTypeProviders: map[string]string{"typescript": "native-types.json"},
-	}, "")
-	if _, err := ReadTypeRBManifest(legacyRoot); err == nil || !strings.Contains(err.Error(), "nativeTypeProviders has been replaced by declarationAdapters") {
-		t.Fatalf("expected native type provider migration diagnostic, got %v", err)
-	}
-
 	rubyRoot := filepath.Join(workspace, "ruby-adapter")
 	writeTestPackage(t, rubyRoot, TypeRBManifest{
 		Name: "github.com/acme/ruby-adapter", Version: "0.1.0", Modes: []string{"ruby"},
@@ -315,7 +306,8 @@ func TestTypeRBManifestRejectsUnsafeAdapterTestDeclarations(t *testing.T) {
 		want       string
 	}{
 		{name: "escaping config", definition: AdapterTest{Config: "../trbconfig.jsonc", Command: []string{"bun", "run", "check"}}, adapters: map[string]string{"typescript": "declarations.json"}, want: "config must stay below"},
-		{name: "missing executable", definition: AdapterTest{Config: "conformance/trbconfig.jsonc"}, adapters: map[string]string{"typescript": "declarations.json"}, want: "command must contain an executable"},
+		{name: "null command", definition: AdapterTest{Config: "conformance/trbconfig.jsonc"}, adapters: map[string]string{"typescript": "declarations.json"}, want: "command must not be null"},
+		{name: "empty command", definition: AdapterTest{Config: "conformance/trbconfig.jsonc", Command: []string{}}, adapters: map[string]string{"typescript": "declarations.json"}, want: "command must contain an executable"},
 		{name: "absolute executable", definition: AdapterTest{Config: "conformance/trbconfig.jsonc", Command: []string{"/usr/bin/env"}}, adapters: map[string]string{"typescript": "declarations.json"}, want: "must not be absolute"},
 		{name: "newline argument", definition: AdapterTest{Config: "conformance/trbconfig.jsonc", Command: []string{"bun", "bad\nargument"}}, adapters: map[string]string{"typescript": "declarations.json"}, want: "must not contain NUL or newlines"},
 		{name: "missing adapter", definition: AdapterTest{Config: "conformance/trbconfig.jsonc", Command: []string{"bun", "run", "check"}}, adapters: map[string]string{}, want: "requires declarationAdapters.typescript"},

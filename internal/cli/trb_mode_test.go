@@ -30,7 +30,7 @@ func runTRBModeCommand(args ...string) (int, string, string) {
 func writeTRBModeProject(t *testing.T, packageModes string) string {
 	t.Helper()
 	root := t.TempDir()
-	writeTRBModeFile(t, filepath.Join(root, "widgets", "trbpackage.json"), `{
+	writeTRBModeFile(t, filepath.Join(root, "widgets", "trbpackage.jsonc"), `{
   "formatVersion": 1,
   "name": "example.com/local/widgets",
   "version": "0.1.0",
