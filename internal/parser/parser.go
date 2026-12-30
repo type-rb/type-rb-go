@@ -2140,6 +2140,19 @@ func (p *Parser) consumeTerminator(name string) (string, token.Span) {
 	return headerWithoutComment(text), span
 }
 
+// NullableQuestionToken reports whether the following delimiter permits a
+// nullable type suffix instead of the first operand of a conditional.
+func NullableQuestionToken(tokens []token.Token, index int) bool {
+	if index+1 >= len(tokens) {
+		return true
+	}
+	switch tokens[index+1].Lexeme {
+	case ",", ")", "]", "}", "=", ":=", "|", ">", ">>":
+		return true
+	}
+	return false
+}
+
 // ContinuesExpression reports whether the physical line ends in a binary
 // operator. A closing type argument list and a block parameter delimiter
 // both finish their own syntax rather than requesting another operand.
@@ -2187,16 +2200,32 @@ func ContinuesExpression(line []token.Token) bool {
 			case "<":
 				depth--
 				if depth == 0 {
-					return line[i-1].Kind != token.Identifier || line[i-1].Span.End.Offset != line[i].Span.Start.Offset
+					return line[i-1].Kind != token.Identifier
+				}
+			case "?":
+				if !NullableQuestionToken(line, i) {
+					return true
 				}
 			case "=", ":=", "&&", "||", ";":
 				return true
 			}
 		}
 	case "|", "||":
-		for i, t := range line[:len(line)-1] {
-			if (t.Lexeme == "do" || t.Lexeme == "{" || t.Lexeme == "catch") &&
-				(line[i+1].Lexeme == "|" || line[i+1].Lexeme == "||") {
+		// Only a parameter list at the end of the line closes a block
+		// header. A completed inline block can itself precede a binary pipe.
+		open := len(line) - 1
+		if last.Lexeme == "|" {
+			for open > 0 && (line[open-1].Kind == token.Identifier || line[open-1].Lexeme == ",") {
+				open--
+			}
+			if open == 0 || line[open-1].Lexeme != "|" {
+				return true
+			}
+			open--
+		}
+		if open > 0 {
+			switch line[open-1].Lexeme {
+			case "do", "{", "catch":
 				return false
 			}
 		}

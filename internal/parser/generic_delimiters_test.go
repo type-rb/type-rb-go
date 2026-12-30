@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/type-rb/type-rb-go/internal/ast"
+	"github.com/type-rb/type-rb-go/internal/lexer"
 )
 
 func TestNestedGenericClosersPreserveParameterAndExpressionDelimiters(t *testing.T) {
@@ -35,5 +36,24 @@ end
 	shift, ok := call.Arguments[0].Value.(*ast.BinaryExpression)
 	if !ok || shift.Operator != ">>" {
 		t.Fatalf("shift operator was not preserved: %#v", call.Arguments[0].Value)
+	}
+}
+
+func TestBinaryOperatorLineEndings(t *testing.T) {
+	check := func(source string, want bool) {
+		t.Helper()
+		tokens, diagnostics := lexer.Lex([]byte(source))
+		if len(diagnostics) != 0 || ContinuesExpression(tokens) != want {
+			t.Errorf("continuation for %q: want %t, diagnostics %v", source, want, diagnostics)
+		}
+	}
+	for op := range precedences {
+		check("value "+op+" # trailing\n", true)
+	}
+	for _, line := range []string{"items.each do |x|", "items.map { |x|", "call() catch |err|", "return <p />", "re := /expr/"} {
+		check(line, false)
+	}
+	for _, line := range []string{"items.map { |x| x }.size() |", "items.any? { |x| x } ||"} {
+		check(line, true)
 	}
 }
