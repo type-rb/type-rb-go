@@ -2498,7 +2498,7 @@ func (c *Checker) checkStatementSequence(statements []ast.Statement, sc *scope) 
 				}
 			}
 			accepted := types.Assignable(leftType, assignedType)
-			if n.Operator == "=" && leftType.Kind != types.Any {
+			if n.Operator == "=" {
 				accepted = c.assignable(n.Value, leftType, rightType)
 			}
 			if leftType.Kind != types.Any && !accepted {
@@ -5188,6 +5188,10 @@ func (c *Checker) typesEquivalent(left, right types.Type) bool {
 }
 
 func (c *Checker) recordAssignableConversion(expression ast.Expression, target, actual types.Type) {
+	if expression != nil && target.Kind == types.Any && actual.Nullable && actual.Kind != types.Any {
+		c.result.Conversions[expression] = target
+		return
+	}
 	if expression != nil && target.Nullable && actual.Nullable && target.Kind == types.Union && actual.Kind != types.Union {
 		c.result.Conversions[expression] = target
 		return
@@ -8992,7 +8996,7 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 		bridgeChecked := resultBridge.Kind != ""
 		if bridgeChecked {
 			assignable = c.checkNativeResultBridge(arguments[i].Value, expected, actualType, resultBridge)
-		} else {
+		} else if library == nil || expected.Kind != types.Any {
 			assignable = c.assignable(arguments[i].Value, expected, actualType)
 		}
 		if library != nil {
@@ -9010,7 +9014,11 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 		if !assignable && !bridgeChecked {
 			c.argumentTypeError(arguments[i].Value, i+1, name, actualType, expected)
 		} else if library != nil {
-			c.recordAssignableConversion(arguments[i].Value, expected, actualType)
+			// Array mutators store an element of the specialized type. Unlike
+			// the Any parameter of puts, this is a real conversion boundary.
+			if expected.Kind != types.Any || library.Intrinsic == "trb.std.arrays.push" || library.Intrinsic == "trb.std.arrays.unshift" {
+				c.recordAssignableConversion(arguments[i].Value, expected, actualType)
+			}
 		}
 		if library != nil && parameterIndex < len(library.Parameters) && library.Parameters[parameterIndex].Mutable {
 			c.requireUnaliasedMutable(arguments[i].Value, sc, name+"()")
@@ -10398,6 +10406,7 @@ func (c *Checker) checkCallSignature(span token.Span, name string, parameters []
 		if expected.Kind == types.Any || expected.Kind == types.Invalid {
 			if expected.Kind == types.Any {
 				actual[argumentIndex] = c.contextualizeCollectionLiteral(arguments[argumentIndex].Value, expected, argumentType)
+				c.recordAssignableConversion(arguments[argumentIndex].Value, expected, actual[argumentIndex])
 			}
 			if c.inferenceOnly {
 				if pending := c.pendingEmptyCollection(arguments[argumentIndex].Value); pending != nil {

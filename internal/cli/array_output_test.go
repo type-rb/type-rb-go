@@ -354,3 +354,82 @@ plain
 [0.00001, [0.00001], nil]
 `, "")
 }
+
+func TestNullableValuesInAny(t *testing.T) {
+	runPortableExecutionCase(t, `def check(value: Any?)
+	puts(value == nil)
+	if value != nil
+		puts(value)
+	end
+end
+
+def erase(value: Float?): Any
+	return value
+end
+
+def display(i: Integer?, f: Float?, b: Boolean?, s: String?, a: Array<Integer>?)
+	number: Any := f
+	puts(number)
+	puts([number])
+	values: Array<Any> := [i, f, b, s, a]
+	puts(values)
+	check(i)
+	check(erase(f))
+	check(b)
+	check(s)
+	check(a)
+	check(number)
+	mut items: Array<Any> := []
+	items.push(i)
+	check(items[0])
+	items.unshift(f)
+	items[1] = b
+	mut row: Hash<String, Any> := {}
+	row["item"] = s
+	check(items[0])
+	check(items[1])
+	check(row.fetch("item"))
+end
+
+def main()
+	display(0, 0.25, false, "text", [3])
+	display(nil, nil, nil, nil, nil)
+end
+`, `0.25
+[0.25]
+[0, 0.25, false, "text", [3]]
+false
+0
+false
+0.25
+false
+false
+false
+text
+false
+[3]
+false
+0.25
+false
+0
+false
+0.25
+false
+false
+false
+text
+nil
+[nil]
+[nil, nil, nil, nil, nil]
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+`, "")
+}

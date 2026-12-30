@@ -1663,6 +1663,8 @@ func assignableConversion(span token.Span, value ir.Expression, target types.Typ
 	}
 	kind := ir.ConversionKind("")
 	switch {
+	case target.Kind == types.Any && source.Nullable && source.Kind != types.Any:
+		kind = ir.NullableToAnyConversion
 	case target.Kind == types.Iterable && (source.Kind == types.Array || source.Kind == types.Range || source.Kind == types.Iterable):
 		kind = ir.ToIterableConversion
 	case target.Nullable && !source.Nullable && source.Kind != types.Nil:

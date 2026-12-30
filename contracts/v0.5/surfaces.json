@@ -6756,6 +6756,7 @@
       "TestNullableLiteralUnionsAcrossTargetsAndREPL (internal/cli/nullable_literal_boundary_test.go)",
       "TestNullablePayloadsEnterUnionStorageAcrossTargets (internal/cli/union_runtime_test.go)",
       "TestNullableUnionInjectionAndWideningAcrossTargets (internal/cli/union_runtime_test.go)",
+      "TestNullableValuesInAny (internal/cli/array_output_test.go)",
       "TestORMEnumColumnsAcrossBackendsAndDatabases (internal/cli/orm_enum_conformance_test.go)",
       "TestORMPortableTimeAcrossBackendsAndDatabases (internal/cli/orm_time_conformance_test.go)",
       "TestOfficialPackageImportsContributeNativeDependencies (internal/cli/cli_test.go)",

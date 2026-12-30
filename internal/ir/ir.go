@@ -689,6 +689,7 @@ type ConversionKind string
 
 const IntegerToFloatConversion ConversionKind = "integer_to_float"
 const UnionIntegerToFloatConversion ConversionKind = "union_integer_to_float"
+const NullableToAnyConversion ConversionKind = "nullable_to_any"
 const NullableToUnionConversion ConversionKind = "nullable_to_union"
 const NonNullableToNullableConversion ConversionKind = "non_nullable_to_nullable"
 const NullableToNonNullableConversion ConversionKind = "nullable_to_non_nullable"

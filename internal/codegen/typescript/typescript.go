@@ -2215,7 +2215,7 @@ func (g *generator) exprRaw(expression ir.Expression) string {
 			return g.expr(n.Value)
 		case ir.NullableToNonNullableConversion:
 			return g.expr(n.Value)
-		case ir.NullableToUnionConversion:
+		case ir.NullableToAnyConversion, ir.NullableToUnionConversion:
 			return g.expr(n.Value)
 		default:
 			return g.expr(n.Value)
