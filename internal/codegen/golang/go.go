@@ -15,6 +15,7 @@ import (
 	"github.com/type-rb/type-rb-go/internal/callsignature"
 	cliapp "github.com/type-rb/type-rb-go/internal/cliapp"
 	"github.com/type-rb/type-rb-go/internal/codegen/effectplan"
+	"github.com/type-rb/type-rb-go/internal/codegen/jsonplan"
 	"github.com/type-rb/type-rb-go/internal/codegen/naming"
 	"github.com/type-rb/type-rb-go/internal/codegen/testinspection"
 	"github.com/type-rb/type-rb-go/internal/identity"
@@ -30,6 +31,8 @@ import (
 )
 
 type generator struct {
+	jsonShapes             []string
+	jsonParser             string
 	testInspection         *testinspection.Plan
 	initializers           []string
 	initializerNames       []string
@@ -202,6 +205,12 @@ func generatePass(program *ir.Program, projectNames *goProjectNames, ormRuntime 
 	}
 	if g.modulePath == "trb/std/test/index" {
 		g.testRuntimeSupport()
+	}
+	if g.jsonParser != "" {
+		g.line(g.jsonParser)
+	}
+	for _, shape := range g.jsonShapes {
+		g.line(shape)
 	}
 	g.integrations(program.Extensions)
 	if g.explicitInitialization {
@@ -2932,9 +2941,62 @@ func (g *generator) jsonParse(call *ir.Call, argument string, comments bool) str
 		strip = `stripComments := func(input string) string { result := []byte(input); inString := false; escaped := false; for index := 0; index < len(result); index++ { if inString { if escaped { escaped = false; continue }; if result[index] == '\\' { escaped = true } else if result[index] == '"' { inString = false }; continue }; if result[index] == '"' { inString = true; continue }; if result[index] != '/' || index+1 >= len(result) { continue }; if result[index+1] == '/' { result[index], result[index+1] = ' ', ' '; index += 2; for index < len(result) && result[index] != '\n' { if result[index] != '\r' { result[index] = ' ' }; index++ }; index-- } else if result[index+1] == '*' { result[index], result[index+1] = ' ', ' '; index += 2; for index < len(result) { if index+1 < len(result) && result[index] == '*' && result[index+1] == '/' { result[index], result[index+1] = ' ', ' '; index++; break }; if result[index] != '\n' && result[index] != '\r' { result[index] = ' ' }; index++ } } }; return string(result) }; source = stripComments(source); `
 	}
 	conversionError := "func(path, message string) *" + errorType + " { value := " + errorType + "{Kind: " + prefix + "JSONErrorKindDecode, Message: message, Path: path}; return &value }"
-	convert := "var convert func(any, string) (" + valueType + ", *" + errorType + "); convert = func(input any, path string) (" + valueType + ", *" + errorType + ") { switch value := input.(type) { case nil: return " + prefix + "JSONValueNull, nil; case bool: return " + prefix + "NewJSONValueBoolean(value), nil; case stdjson.Number: number, parseErr := strconv.ParseFloat(string(value), 64); if parseErr != nil || math.IsInf(number, 0) || math.IsNaN(number) { return " + valueType + "{}, conversionError(path, \"JSON number is not finite\") }; if math.Trunc(number) == number { if number < -9007199254740991 || number > 9007199254740991 { return " + valueType + "{}, conversionError(path, \"JSON integer is outside the portable range\") }; return " + prefix + "NewJSONValueInteger(int(number)), nil }; return " + prefix + "NewJSONValueFloat(number), nil; case string: return " + prefix + "NewJSONValueString(value), nil; case []any: items := make([]" + valueType + ", len(value)); for index, item := range value { converted, conversionErr := convert(item, path+\"/\"+strconv.Itoa(index)); if conversionErr != nil { return " + valueType + "{}, conversionErr }; items[index] = converted }; return " + prefix + "NewJSONValueArray(" + g.arrayReference("items") + "), nil; case map[string]any: fields := make(map[string]" + valueType + ", len(value)); for key, item := range value { escaped := strings.ReplaceAll(strings.ReplaceAll(key, \"~\", \"~0\"), \"/\", \"~1\"); converted, conversionErr := convert(item, path+\"/\"+escaped); if conversionErr != nil { return " + valueType + "{}, conversionErr }; fields[key] = converted }; return " + prefix + "NewJSONValueObject(fields), nil; default: return " + valueType + "{}, conversionError(path, \"unsupported JSON value\") } }"
+	const conversion = `var convert func(any, string, *TrbFloatShape) ($value, *$error)
+	convert = func(input any, path string, shape *TrbFloatShape) ($value, *$error) {
+		switch value := input.(type) {
+		case nil: return $prefixJSONValueNull, nil
+		case bool: return $prefixNewJSONValueBoolean(value), nil
+		case stdjson.Number:
+			number, err := strconv.ParseFloat(string(value), 64)
+			if err != nil || math.IsInf(number, 0) || math.IsNaN(number) {
+				return $value{}, conversionError(path, "JSON number is not finite")
+			}
+			if math.Trunc(number) == number {
+				if number >= -9007199254740991 && number <= 9007199254740991 {
+					return $prefixNewJSONValueInteger(int(number)), nil
+				}
+				if shape == nil || !shape.Float {
+					return $value{}, conversionError(path, "JSON integer is outside the portable range")
+				}
+			}
+			return $prefixNewJSONValueFloat(number), nil
+		case string: return $prefixNewJSONValueString(value), nil
+		case []any:
+			var element *TrbFloatShape
+			if shape != nil { element = shape.Array }
+			items := make([]$value, len(value))
+			for index, item := range value {
+				converted, err := convert(item, path+"/"+strconv.Itoa(index), element)
+				if err != nil { return $value{}, err }
+				items[index] = converted
+			}
+			return $prefixNewJSONValueArray($items), nil
+		case map[string]any:
+			fields := make(map[string]$value, len(value))
+			for key, item := range value {
+				var child *TrbFloatShape
+				if shape != nil {
+					child = shape.Hash
+					if child == nil { child = shape.Fields[key] }
+				}
+				escaped := strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
+				converted, err := convert(item, path+"/"+escaped, child)
+				if err != nil { return $value{}, err }
+				fields[key] = converted
+			}
+			return $prefixNewJSONValueObject(fields), nil
+		default: return $value{}, conversionError(path, "unsupported JSON value")
+		}
+	}`
+	convert := strings.NewReplacer("$value", valueType, "$error", errorType, "$prefix", prefix, "$items", g.arrayReference("items")).Replace(conversion)
 	location := "func(source string, parseErr error) (*int, *int) { syntax, ok := parseErr.(*stdjson.SyntaxError); if !ok { return nil, nil }; offset := int(syntax.Offset) - 1; if offset < 0 { offset = 0 }; if offset > len(source) { offset = len(source) }; line, column := 1, 1; for _, value := range source[:offset] { if value == '\\n' { line++; column = 1 } else { column++ } }; return &line, &column }"
-	return "func() " + resultType + " { source := " + argument + "; " + strip + "sourceLocation := " + location + "; decoder := stdjson.NewDecoder(strings.NewReader(source)); decoder.UseNumber(); var raw any; if err := decoder.Decode(&raw); err != nil { lineValue, columnValue := sourceLocation(source, err); return " + errResult("Syntax", "err.Error()", `""`, "lineValue", "columnValue") + " }; if err := decoder.Decode(&struct{}{}); err != io.EOF { if err == nil { err = errors.New(\"JSON source contains multiple values\") }; lineValue, columnValue := sourceLocation(source, err); return " + errResult("Syntax", "err.Error()", `""`, "lineValue", "columnValue") + " }; conversionError := " + conversionError + "; " + convert + "; value, conversionErr := convert(raw, \"\"); if conversionErr != nil { return " + resultAlias + ".NewResultErr[" + valueType + ", " + errorType + "](*conversionErr) }; return " + ok("value") + " }()"
+	const shapeType = "type TrbFloatShape struct { Float bool; Array, Hash *TrbFloatShape; Fields map[string]*TrbFloatShape }"
+	body := strip + "sourceLocation := " + location + "; decoder := stdjson.NewDecoder(strings.NewReader(source)); decoder.UseNumber(); var raw any; if err := decoder.Decode(&raw); err != nil { lineValue, columnValue := sourceLocation(source, err); return " + errResult("Syntax", "err.Error()", `""`, "lineValue", "columnValue") + " }; if err := decoder.Decode(&struct{}{}); err != io.EOF { if err == nil { err = errors.New(\"JSON source contains multiple values\") }; lineValue, columnValue := sourceLocation(source, err); return " + errResult("Syntax", "err.Error()", `""`, "lineValue", "columnValue") + " }; conversionError := " + conversionError + "; " + convert + "; value, conversionErr := convert(raw, \"\", shape); if conversionErr != nil { return " + resultAlias + ".NewResultErr[" + valueType + ", " + errorType + "](*conversionErr) }; return " + ok("value")
+	if g.modulePath == "trb/std/json/index" && !comments {
+		g.jsonParser = shapeType + "\nfunc TrbParseTyped(source string, shape *TrbFloatShape) " + resultType + " { " + body + " }"
+		return "TrbParseTyped(" + argument + ", nil)"
+	}
+	return "func(source string) " + resultType + " { " + shapeType + "; var shape *TrbFloatShape; " + body + " }(" + argument + ")"
 }
 
 func (g *generator) jsonStringify(call *ir.Call, argument string) string {
@@ -2993,6 +3055,29 @@ func (g *generator) jsonDecode(call *ir.Call, argument string) string {
 	decoder := builder.decoder(call.Codec)
 	decodeError := "func(path, message string) *" + errorType + " { value := " + errorType + "{Kind: " + jsonAlias + ".JSONErrorKindDecode, Message: message, Path: path}; return &value }"
 	parse := jsonAlias + ".Parse(" + argument + ")"
+	shapeType := jsonAlias + ".TrbFloatShape"
+	shape := jsonplan.FloatShape(call.Codec, func(kind, element string, fields []jsonplan.Field) string {
+		switch kind {
+		case "float":
+			return "&" + shapeType + "{Float: true}"
+		case "array":
+			return "&" + shapeType + "{Array: " + element + "}"
+		case "hash":
+			return "&" + shapeType + "{Hash: " + element + "}"
+		default:
+			var entries []string
+			for _, field := range fields {
+				entries = append(entries, strconv.Quote(field.Name)+": "+field.Shape)
+			}
+			return "&" + shapeType + "{Fields: map[string]*" + shapeType + "{" + strings.Join(entries, ", ") + "}}"
+		}
+	})
+	if shape != "" {
+		// Hoist the immutable plan so a loop never rebuilds record maps.
+		name := "__trbFloatShape_" + moduleInitializer(g.modulePath) + "_" + strconv.Itoa(len(g.jsonShapes))
+		g.jsonShapes = append(g.jsonShapes, "var "+name+" = "+shape)
+		parse = jsonAlias + ".TrbParseTyped(" + argument + ", " + name + ")"
+	}
 	errResult := resultAlias + ".NewResultErr[" + valueType + ", " + errorType + "]"
 	okResult := resultAlias + ".NewResultOk[" + valueType + ", " + errorType + "]"
 	return "func() " + resultType + " { decodeError := " + decodeError + "; " + builder.source.String() + " parsed := " + parse + "; if parsed.Kind == " + resultAlias + ".ResultErrTag { return " + errResult + "(parsed.ErrError) }; decoded, codecErr := " + decoder + "(parsed.OkValue, \"\"); if codecErr != nil { return " + errResult + "(*codecErr) }; return " + okResult + "(decoded) }()"

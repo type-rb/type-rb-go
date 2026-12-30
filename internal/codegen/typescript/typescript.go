@@ -12,6 +12,7 @@ import (
 
 	"github.com/type-rb/type-rb-go/internal/callsignature"
 	"github.com/type-rb/type-rb-go/internal/codegen/effectplan"
+	"github.com/type-rb/type-rb-go/internal/codegen/jsonplan"
 	"github.com/type-rb/type-rb-go/internal/codegen/naming"
 	"github.com/type-rb/type-rb-go/internal/codegen/testinspection"
 	"github.com/type-rb/type-rb-go/internal/identity"
@@ -26,6 +27,7 @@ import (
 )
 
 type generator struct {
+	jsonParser              string
 	testInspection          *testinspection.Plan
 	testViews               *testViewRegistry
 	deferredStartupImports  []string
@@ -238,6 +240,9 @@ func generate(program *ir.Program, suspension *SuspensionPlan, execution *effect
 	}
 	for _, function := range g.initializationFunctions {
 		g.line(function)
+	}
+	if g.jsonParser != "" {
+		g.line(g.jsonParser)
 	}
 	g.integrations(program.Extensions)
 	g.testViewSupport()
@@ -3640,13 +3645,55 @@ func portableFloatString(value string) string {
 	return "((value: number): string => { if (Number.isNaN(value)) return \"NaN\"; if (value === Infinity) return \"Infinity\"; if (value === -Infinity) return \"-Infinity\"; if (value === 0) return \"0.0\"; const raw = String(value); if (!/[eE]/.test(raw)) return raw.includes(\".\") ? raw : raw + \".0\"; const [mantissa, exponentText] = raw.toLowerCase().split(\"e\"); const negative = mantissa!.startsWith(\"-\"); const unsigned = negative ? mantissa!.slice(1) : mantissa!; const [whole, fraction = \"\"] = unsigned.split(\".\"); const digits = whole! + fraction; const decimal = whole!.length + Number(exponentText); let text: string; if (decimal <= 0) text = \"0.\" + \"0\".repeat(-decimal) + digits; else if (decimal >= digits.length) text = digits + \"0\".repeat(decimal - digits.length) + \".0\"; else text = digits.slice(0, decimal) + \".\" + digits.slice(decimal); text = text.replace(/(\\.\\d*?)0+$/, \"$1\").replace(/\\.$/, \".0\"); return negative ? \"-\" + text : text; })(" + value + ")"
 }
 
+const tsFloatShapeType = "type TrbFloatShape = { float?: boolean; array?: TrbFloatShape; hash?: TrbFloatShape; fields?: Record<string, TrbFloatShape> };"
+
+func tsJSONReader(jsonValue string) string {
+	const convert = `const convert = (value: unknown, path: string, target?: TrbFloatShape): JSON.Value => {
+		if (value === null) return JSON.Value.Null;
+		if (typeof value === "boolean") return JSON.Value.Boolean(value);
+		if (typeof value === "number") {
+			if (!Number.isFinite(value)) return fail(path, "JSON number is not finite");
+			if (Number.isInteger(value)) {
+				if (Number.isSafeInteger(value)) return JSON.Value.Integer(value);
+				if (!target?.float) return fail(path, "JSON integer is outside the portable range");
+			}
+			return JSON.Value.Float(value);
+		}
+		if (typeof value === "string") return JSON.Value.String(value);
+		if (Array.isArray(value)) {
+			const element = target?.array;
+			return JSON.Value.Array(value.map((item, index) => convert(item, path + "/" + String(index), element)));
+		}
+		if (typeof value === "object") {
+			// Every wire name, including "__proto__", is an ordinary data key.
+			const fields: Record<string, JSON.Value> = Object.create(null);
+			const members = target?.fields;
+			const element = target?.hash;
+			const object = value as Record<string, unknown>;
+			for (const key of Object.keys(object)) {
+				const escaped = key.includes("~") || key.includes("/") ? key.replaceAll("~", "~0").replaceAll("/", "~1") : key;
+				const child = element ?? (members && Object.hasOwn(members, key) ? members[key] : undefined);
+				fields[key] = convert(object[key], path + "/" + escaped, child);
+			}
+			return JSON.Value.Object(fields);
+		}
+		return fail(path, "unsupported JSON value");
+	};`
+	return strings.ReplaceAll(convert, "JSON.Value", jsonValue)
+}
+
 func (g *generator) tsJSONParse(call *ir.Call, argument string, comments bool) string {
 	resultType := g.tsType(call.ExprType())
 	strip := ""
 	if comments {
 		strip = `const stripComments = (input: string): string => { const result = input.split(""); let inString = false; let escaped = false; for (let index = 0; index < result.length; index += 1) { const character = result[index]!; if (inString) { if (escaped) { escaped = false; continue; } if (character === "\\") { escaped = true; } else if (character === "\"") { inString = false; } continue; } if (character === "\"") { inString = true; continue; } if (character !== "/" || index + 1 >= result.length) { continue; } if (result[index + 1] === "/") { result[index] = " "; result[index + 1] = " "; index += 2; while (index < result.length && result[index] !== "\n") { if (result[index] !== "\r") { result[index] = " "; } index += 1; } index -= 1; } else if (result[index + 1] === "*") { result[index] = " "; result[index + 1] = " "; index += 2; while (index < result.length) { if (index + 1 < result.length && result[index] === "*" && result[index + 1] === "/") { result[index] = " "; result[index + 1] = " "; index += 1; break; } if (result[index] !== "\n" && result[index] !== "\r") { result[index] = " "; } index += 1; } } } return result.join(""); }; __trbSource = stripComments(__trbSource); `
 	}
-	return g.qualifyOwnedJSON("((): " + resultType + " => { let __trbSource = " + argument + "; " + strip + "const syntaxError = (error: unknown): JSON.Error => { const message = error instanceof Error ? error.message : String(error); const lineMatch = message.match(/line (\\d+)/i); const columnMatch = message.match(/column (\\d+)/i); let line: number | null = lineMatch === null ? null : Number.parseInt(lineMatch[1]!, 10); let column: number | null = columnMatch === null ? null : Number.parseInt(columnMatch[1]!, 10); if (line === null || column === null) { const positionMatch = message.match(/position (\\d+)/i); if (positionMatch !== null) { const position = Number.parseInt(positionMatch[1]!, 10); const prefix = __trbSource.slice(0, position); const lines = prefix.split(\"\\n\"); line = lines.length; column = Array.from(lines[lines.length - 1]!).length + 1; } } return { kind: JSON.ErrorKind.Syntax, message, path: \"\", line, column }; }; let raw: unknown; try { raw = globalThis.JSON.parse(__trbSource); } catch (error) { return Result.Err<JSON.Value, JSON.Error>(syntaxError(error)); } const decodeError = (path: string, message: string): JSON.Error => ({ kind: JSON.ErrorKind.Decode, message, path, line: null, column: null }); const failure = (error: JSON.Error): never => { throw { __trbJSONError: true, error }; }; const convert = (value: unknown, path: string): JSON.Value => { if (value === null) { return JSON.Value.Null; } if (typeof value === \"boolean\") { return JSON.Value.Boolean(value); } if (typeof value === \"number\") { if (!Number.isFinite(value)) { return failure(decodeError(path, \"JSON number is not finite\")); } if (Number.isInteger(value)) { if (!Number.isSafeInteger(value)) { return failure(decodeError(path, \"JSON integer is outside the portable range\")); } return JSON.Value.Integer(value); } return JSON.Value.Float(value); } if (typeof value === \"string\") { return JSON.Value.String(value); } if (Array.isArray(value)) { return JSON.Value.Array(value.map((item, index) => convert(item, path + \"/\" + String(index)))); } if (typeof value === \"object\") { const fields: Record<string, JSON.Value> = {}; for (const [key, item] of Object.entries(value)) { const escaped = key.replaceAll(\"~\", \"~0\").replaceAll(\"/\", \"~1\"); fields[key] = convert(item, path + \"/\" + escaped); } return JSON.Value.Object(fields); } return failure(decodeError(path, \"unsupported JSON value\")); }; try { return Result.Ok<JSON.Value, JSON.Error>(convert(raw, \"\")); } catch (error) { if (typeof error === \"object\" && error !== null && (error as any).__trbJSONError === true) { return Result.Err<JSON.Value, JSON.Error>((error as any).error as JSON.Error); } return Result.Err<JSON.Value, JSON.Error>(syntaxError(error)); } })()")
+	body := g.qualifyOwnedJSON(strip + "const syntaxError = (error: unknown): JSON.Error => { const message = error instanceof Error ? error.message : String(error); const lineMatch = message.match(/line (\\d+)/i); const columnMatch = message.match(/column (\\d+)/i); let line: number | null = lineMatch === null ? null : Number.parseInt(lineMatch[1]!, 10); let column: number | null = columnMatch === null ? null : Number.parseInt(columnMatch[1]!, 10); if (line === null || column === null) { const positionMatch = message.match(/position (\\d+)/i); if (positionMatch !== null) { const position = Number.parseInt(positionMatch[1]!, 10); const prefix = __trbSource.slice(0, position); const lines = prefix.split(\"\\n\"); line = lines.length; column = Array.from(lines[lines.length - 1]!).length + 1; } } return { kind: JSON.ErrorKind.Syntax, message, path: \"\", line, column }; }; let raw: unknown; try { raw = globalThis.JSON.parse(__trbSource); } catch (error) { return Result.Err<JSON.Value, JSON.Error>(syntaxError(error)); } const decodeError = (path: string, message: string): JSON.Error => ({ kind: JSON.ErrorKind.Decode, message, path, line: null, column: null }); const fail = (path: string, message: string): never => { throw { __trbJSONError: true, error: decodeError(path, message) }; }; " + tsJSONReader("JSON.Value") + " try { return Result.Ok<JSON.Value, JSON.Error>(convert(raw, \"\", shape)); } catch (error) { if (typeof error === \"object\" && error !== null && (error as any).__trbJSONError === true) { return Result.Err<JSON.Value, JSON.Error>((error as any).error as JSON.Error); } return Result.Err<JSON.Value, JSON.Error>(syntaxError(error)); }")
+	if g.modulePath == "trb/std/json/index" && !comments {
+		g.jsonParser = tsFloatShapeType + "\nexport function __trbParseTyped(__trbSource: string, shape?: TrbFloatShape): " + resultType + " { " + body + " }"
+		return "__trbParseTyped(" + argument + ")"
+	}
+	return "((__trbSource: string): " + resultType + " => { " + tsFloatShapeType + " let shape: TrbFloatShape | undefined; " + body + " })(" + argument + ")"
 }
 
 // Emit objects directly: property enumeration would reorder array-index
@@ -3701,6 +3748,34 @@ func (g *generator) qualifyOwnedJSON(value string) string {
 	return replacer.Replace(value)
 }
 
+func tsFloatShape(schema *ir.CodecSchema) string {
+	return jsonplan.FloatShape(schema, func(kind, element string, fields []jsonplan.Field) string {
+		switch kind {
+		case "float":
+			return "{float: true}"
+		case "array", "hash":
+			return "{" + kind + ": " + element + "}"
+		default:
+			var entries []string
+			for _, field := range fields {
+				entries = append(entries, "["+quoteStringValue(field.Name)+"]: "+field.Shape)
+			}
+			return "{fields: {" + strings.Join(entries, ", ") + "}}"
+		}
+	})
+}
+
+func tsParseForCodec(alias, argument string, schema *ir.CodecSchema) string {
+	shape := tsFloatShape(schema)
+	if shape == "" {
+		return tsJSONQualified(alias, "parse") + "(" + argument + ")"
+	}
+	if alias == "" {
+		alias = "__trb_json"
+	}
+	return alias + ".__trbParseTyped(" + argument + ", " + shape + ")"
+}
+
 func (g *generator) tsJSONDecode(call *ir.Call, argument string) string {
 	if call.Codec == nil {
 		return "undefined"
@@ -3712,9 +3787,9 @@ func (g *generator) tsJSONDecode(call *ir.Call, argument string) string {
 	valueType := builder.codecType(call.Codec)
 	errorType := tsJSONQualified(jsonAlias, "JSON.Error")
 	jsonErrorKind := tsJSONQualified(jsonAlias, "JSON.ErrorKind.Decode")
-	parse := tsJSONQualified(jsonAlias, "parse")
+	parse := tsParseForCodec(jsonAlias, argument, call.Codec)
 	result := g.runtimeName("Result")
-	return "((): " + resultType + " => { const codecError = (path: string, message: string): " + errorType + " => ({ kind: " + jsonErrorKind + ", message, path, line: null, column: null }); const fail = (path: string, message: string): never => { throw { __trbJSONCodecError: true, error: codecError(path, message) }; }; " + builder.source.String() + " const parsed = " + parse + "(" + argument + "); if (parsed.kind === \"Err\") { return " + result + ".Err<" + valueType + ", " + errorType + ">(parsed.error); } try { return " + result + ".Ok<" + valueType + ", " + errorType + ">(" + decoder + "(parsed.value, \"\")); } catch (error) { if (typeof error === \"object\" && error !== null && (error as any).__trbJSONCodecError === true) { return " + result + ".Err<" + valueType + ", " + errorType + ">((error as any).error as " + errorType + "); } throw error; } })()"
+	return "((): " + resultType + " => { const codecError = (path: string, message: string): " + errorType + " => ({ kind: " + jsonErrorKind + ", message, path, line: null, column: null }); const fail = (path: string, message: string): never => { throw { __trbJSONCodecError: true, error: codecError(path, message) }; }; " + builder.source.String() + " const parsed = " + parse + "; if (parsed.kind === \"Err\") { return " + result + ".Err<" + valueType + ", " + errorType + ">(parsed.error); } try { return " + result + ".Ok<" + valueType + ", " + errorType + ">(" + decoder + "(parsed.value, \"\")); } catch (error) { if (typeof error === \"object\" && error !== null && (error as any).__trbJSONCodecError === true) { return " + result + ".Err<" + valueType + ", " + errorType + ">((error as any).error as " + errorType + "); } throw error; } })()"
 }
 
 func (g *generator) tsJSONEncode(call *ir.Call, argument string) string {
@@ -3863,7 +3938,7 @@ func (b *tsJSONCodecBuilder) decoder(schema *ir.CodecSchema) string {
 		body = "if (value.kind !== \"Array\") { " + expected("Array") + "; } return value.value.map((item, index) => " + child + "(item, path + \"/\" + String(index)));"
 	case "hash":
 		child := b.decoder(schema.Element)
-		body = "if (value.kind !== \"Object\") { " + expected("Object") + "; } const decoded: Record<string, " + b.codecType(schema.Element) + "> = {}; for (const [key, item] of Object.entries(value.value)) { const escaped = key.replaceAll(\"~\", \"~0\").replaceAll(\"/\", \"~1\"); decoded[key] = " + child + "(item, path + \"/\" + escaped); } return decoded;"
+		body = "if (value.kind !== \"Object\") { " + expected("Object") + "; } const decoded: Record<string, " + b.codecType(schema.Element) + "> = Object.create(null); for (const [key, item] of Object.entries(value.value)) { const escaped = key.replaceAll(\"~\", \"~0\").replaceAll(\"/\", \"~1\"); decoded[key] = " + child + "(item, path + \"/\" + escaped); } return decoded;"
 	case "record":
 		var fields strings.Builder
 		fields.WriteString("if (value.kind !== \"Object\") { " + expected(schema.Type.Name) + "; } ")

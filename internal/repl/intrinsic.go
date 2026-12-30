@@ -334,7 +334,7 @@ func (e *Evaluator) intrinsicCall(name string, arguments []evaluatedArgument, ty
 		if name == "trb.internal.json.parse_jsonc" {
 			source = stripJSONC(source)
 		}
-		return e.parseJSON(typ, source)
+		return e.parseJSON(typ, source, nil)
 	case "trb.internal.json.stringify":
 		if err := require(1); err != nil {
 			return Value{}, err

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/type-rb/type-rb-go/internal/codegen/effectplan"
+	"github.com/type-rb/type-rb-go/internal/codegen/jsonplan"
 	"github.com/type-rb/type-rb-go/internal/codegen/naming"
 	"github.com/type-rb/type-rb-go/internal/codegen/testinspection"
 	"github.com/type-rb/type-rb-go/internal/identity"
@@ -1741,6 +1742,10 @@ func portableFloatString(value string) string {
 }
 
 func rubyJSONParse(argument string, comments bool) string {
+	return rubyParseWithShape(argument, comments, "nil")
+}
+
+func rubyParseWithShape(argument string, comments bool, shape string) string {
 	strip := ""
 	if comments {
 		strip = `strip_comments = ->(input) { result = input.dup; in_string = false; escaped = false; index = 0; while index < result.bytesize; byte = result.getbyte(index); if in_string; if escaped; escaped = false; elsif byte == 92; escaped = true; elsif byte == 34; in_string = false; end; index += 1; next; end; if byte == 34; in_string = true; index += 1; next; end; if byte == 47 && index + 1 < result.bytesize; following = result.getbyte(index + 1); if following == 47; result.setbyte(index, 32); result.setbyte(index + 1, 32); index += 2; while index < result.bytesize && result.getbyte(index) != 10; result.setbyte(index, 32) unless result.getbyte(index) == 13; index += 1; end; next; elsif following == 42; result.setbyte(index, 32); result.setbyte(index + 1, 32); index += 2; while index < result.bytesize; if index + 1 < result.bytesize && result.getbyte(index) == 42 && result.getbyte(index + 1) == 47; result.setbyte(index, 32); result.setbyte(index + 1, 32); index += 2; break; end; byte = result.getbyte(index); result.setbyte(index, 32) unless byte == 10 || byte == 13; index += 1; end; next; end; end; index += 1; end; result }; source = strip_comments.call(source); `
@@ -1749,10 +1754,50 @@ func rubyJSONParse(argument string, comments bool) string {
 		return "JSON::Error.new(kind: JSON::ErrorKind::" + kind + ", message: " + message + ", path: " + path + ", line: " + line + ", column: " + column + ")"
 	}
 	conversionError := errorValue("Decode", "message", "path", "nil", "nil")
-	convert := "convert = nil; convert = ->(value, path) { if value.nil?; JSON::Value::Null; elsif value == true || value == false; JSON::Value::Boolean.new(value); elsif value.is_a?(Integer) || value.is_a?(Float); number = value.to_f; unless number.finite?; message = \"JSON number is not finite\"; throw :__trb_json_error, [:error, " + conversionError + "]; end; if number == number.to_i; if number < -9007199254740991 || number > 9007199254740991; message = \"JSON integer is outside the portable range\"; throw :__trb_json_error, [:error, " + conversionError + "]; end; JSON::Value::Integer.new(number.to_i); else; JSON::Value::Float.new(number); end; elsif value.is_a?(String); JSON::Value::String.new(value); elsif value.is_a?(Array); JSON::Value::Array.new(value.each_with_index.map { |item, index| convert.call(item, path + \"/\" + index.to_s) }); elsif value.is_a?(Hash); fields = {}; value.each { |key, item| escaped = key.gsub(\"~\", \"~0\").gsub(\"/\", \"~1\"); fields[key] = convert.call(item, path + \"/\" + escaped) }; JSON::Value::Object.new(fields); else; message = \"unsupported JSON value\"; throw :__trb_json_error, [:error, " + conversionError + "]; end }"
+	convert := `convert = nil
+	convert = ->(value, path, target) {
+	  case value
+	  when nil
+	    JSON::Value::Null
+	  when true, false
+	    JSON::Value::Boolean.new(value)
+	  when Integer, Float
+	    number = value.to_f
+	    unless number.finite?
+	      message = "JSON number is not finite"
+	      throw :__trb_json_error, [:error, ` + conversionError + `]
+	    end
+	    if target == :float && !number.zero? || number != number.to_i
+	      JSON::Value::Float.new(number)
+	    elsif number >= -9007199254740991 && number <= 9007199254740991
+	      JSON::Value::Integer.new(number.to_i)
+	    else
+	      message = "JSON integer is outside the portable range"
+	      throw :__trb_json_error, [:error, ` + conversionError + `]
+	    end
+	  when String
+	    JSON::Value::String.new(value)
+	  when Array
+	    element = target.is_a?(Hash) ? target[:array] : nil
+	    JSON::Value::Array.new(value.each_with_index.map { |item, index| convert.call(item, path + "/" + index.to_s, element) })
+	  when Hash
+	    fields = {}
+	    members = target.is_a?(Hash) ? target : nil
+	    element = members&.[](:hash)
+	    value.each do |key, item|
+	      escaped = key.match?(%r{[~/]}) ? key.gsub("~", "~0").gsub("/", "~1") : key
+	      child = element || members&.[](key)
+	      fields[key] = convert.call(item, path + "/" + escaped, child)
+	    end
+	    JSON::Value::Object.new(fields)
+	  else
+	    message = "unsupported JSON value"
+	    throw :__trb_json_error, [:error, ` + conversionError + `]
+	  end
+	}`
 	syntaxError := errorValue("Syntax", "error.message", `""`, "line", "column")
 	genericError := errorValue("Syntax", "error.message", `""`, "nil", "nil")
-	return "->(source) { begin; require \"json\"; " + strip + convert + "; raw = JSON.parse(source); outcome = catch(:__trb_json_error) { [:ok, convert.call(raw, \"\")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(outcome[1]); end; rescue JSON::ParserError => error; line_match = error.message.match(/line (\\d+)/); column_match = error.message.match(/column (\\d+)/); line = line_match && line_match[1].to_i; column = column_match && column_match[1].to_i; Result::Err.new(" + syntaxError + "); rescue StandardError => error; Result::Err.new(" + genericError + "); end }.call(" + argument + ")"
+	return "->(source) { begin; require \"json\"; " + strip + convert + "; raw = JSON.parse(source); outcome = catch(:__trb_json_error) { [:ok, convert.call(raw, \"\", " + shape + ")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(outcome[1]); end; rescue JSON::ParserError => error; line_match = error.message.match(/line (\\d+)/); column_match = error.message.match(/column (\\d+)/); line = line_match && line_match[1].to_i; column = column_match && column_match[1].to_i; Result::Err.new(" + syntaxError + "); rescue StandardError => error; Result::Err.new(" + genericError + "); end }.call(" + argument + ")"
 }
 
 func rubyJSONStringify(argument string) string {
@@ -1821,7 +1866,24 @@ func (g *generator) rubyJSONDecode(call *ir.Call, argument string) string {
 	}
 	builder := &rubyJSONCodecBuilder{generator: g}
 	decoder := builder.decoder(call.Codec)
-	parsed := rubyJSONParse(argument, false)
+	shape := jsonplan.FloatShape(call.Codec, func(kind, element string, fields []jsonplan.Field) string {
+		switch kind {
+		case "float":
+			return ":float"
+		case "array", "hash":
+			return "{" + kind + ": " + element + "}"
+		default:
+			var entries []string
+			for _, field := range fields {
+				entries = append(entries, quoteStringValue(field.Name)+" => "+field.Shape)
+			}
+			return "{" + strings.Join(entries, ", ") + "}"
+		}
+	})
+	if shape == "" {
+		shape = "nil"
+	}
+	parsed := rubyParseWithShape(argument, false, shape)
 	errorValue := "JSON::Error.new(kind: JSON::ErrorKind::Decode, message: message, path: path, line: nil, column: nil)"
 	return "-> { fail = ->(path, message) { throw :__trb_json_codec_error, [:error, " + errorValue + "] }; " + builder.source.String() + " parsed = " + parsed + "; if parsed.is_a?(Result::Err); parsed; else; outcome = catch(:__trb_json_codec_error) { [:ok, " + decoder + ".call(parsed.value, \"\")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(outcome[1]); end; end }.call"
 }
