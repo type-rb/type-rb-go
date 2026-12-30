@@ -980,7 +980,7 @@ func ternaryTokenIndices(tokens []token.Token) (map[int]bool, map[int]bool) {
 				depth--
 			}
 		case "?":
-			if nullableQuestionToken(tokens, index) {
+			if parser.NullableQuestionToken(tokens, index) {
 				continue
 			}
 			questions = append(questions, question{index: index, depth: depth})
@@ -1000,17 +1000,6 @@ func ternaryTokenIndices(tokens []token.Token) (map[int]bool, map[int]bool) {
 		}
 	}
 	return questionIndices, colonIndices
-}
-
-func nullableQuestionToken(tokens []token.Token, index int) bool {
-	if index+1 >= len(tokens) {
-		return true
-	}
-	switch tokens[index+1].Lexeme {
-	case ",", ")", "]", "}", "=", ":=", "|", ">", ">>":
-		return true
-	}
-	return false
 }
 
 func ternaryPrefixColon(tokens []token.Token, index int) bool {
