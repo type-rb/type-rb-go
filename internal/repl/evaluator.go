@@ -2936,7 +2936,7 @@ func (e *Evaluator) processErr(resultType types.Type, operation, command string,
 	return Value{Type: resultType, Data: &enumValue{Definition: resultDefinition, Name: "Err", Payload: map[string]Value{"error": errorValue}}}, nil
 }
 
-func (e *Evaluator) parseJSON(resultType types.Type, source string) (Value, error) {
+func (e *Evaluator) parseJSON(resultType types.Type, source string, schema *ir.CodecSchema) (Value, error) {
 	decoder := stdjson.NewDecoder(strings.NewReader(source))
 	decoder.UseNumber()
 	var raw any
@@ -2951,7 +2951,7 @@ func (e *Evaluator) parseJSON(resultType types.Type, source string) (Value, erro
 		line, column := jsonSourceLocation(source, err)
 		return e.jsonError(resultType, "Syntax", err.Error(), "", line, column)
 	}
-	value, conversionErr := e.jsonValue(raw, "")
+	value, conversionErr := e.jsonValue(raw, "", schema)
 	if conversionErr != nil {
 		return e.jsonError(resultType, "Decode", conversionErr.message, conversionErr.path, nil, nil)
 	}
@@ -2968,7 +2968,7 @@ func (e *Evaluator) stringifyJSON(resultType types.Type, value Value) (Value, er
 
 func (e *Evaluator) decodeJSONCodec(resultType types.Type, source string, schema *ir.CodecSchema) (Value, error) {
 	parseType := types.Type{Kind: types.Named, Name: "Result", Args: []types.Type{types.FromName("JSON::Value"), types.FromName("JSON::Error")}}
-	parsed, err := e.parseJSON(parseType, source)
+	parsed, err := e.parseJSON(parseType, source, schema)
 	if err != nil {
 		return Value{}, err
 	}
@@ -2991,7 +2991,7 @@ func (e *Evaluator) encodeJSONCodec(resultType types.Type, value Value, schema *
 	if conversionErr != nil {
 		return e.jsonError(resultType, "Encode", conversionErr.message, conversionErr.path, nil, nil)
 	}
-	jsonValue, conversionErr := e.jsonValue(raw, "")
+	jsonValue, conversionErr := e.jsonValue(raw, "", nil)
 	if conversionErr != nil {
 		return e.jsonError(resultType, "Encode", conversionErr.message, conversionErr.path, nil, nil)
 	}
@@ -3270,7 +3270,23 @@ type jsonConversionError struct {
 	message string
 }
 
-func (e *Evaluator) jsonValue(raw any, path string) (Value, *jsonConversionError) {
+func jsonMemberSchema(schema *ir.CodecSchema, key string) *ir.CodecSchema {
+	if schema != nil {
+		switch schema.Kind {
+		case "hash":
+			return schema.Element
+		case "record":
+			for _, field := range schema.Fields {
+				if field.WireName == key {
+					return field.Schema
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (e *Evaluator) jsonValue(raw any, path string, schema *ir.CodecSchema) (Value, *jsonConversionError) {
 	definition, ok := e.definitions[symbolKey("trb/std/json/index", "JSON::Value")].(*enumDefinition)
 	if !ok {
 		return Value{}, &jsonConversionError{path: path, message: "JSON runtime is not loaded"}
@@ -3290,10 +3306,12 @@ func (e *Evaluator) jsonValue(raw any, path string) (Value, *jsonConversionError
 			return Value{}, &jsonConversionError{path: path, message: "JSON number is not finite"}
 		}
 		if math.Trunc(number) == number {
-			if number < -9007199254740991 || number > 9007199254740991 {
+			if number >= -9007199254740991 && number <= 9007199254740991 {
+				return construct("Integer", map[string]Value{"value": {Type: types.FromName("Integer"), Data: int64(number)}}), nil
+			}
+			if schema == nil || schema.Kind != "float" {
 				return Value{}, &jsonConversionError{path: path, message: "JSON integer is outside the portable range"}
 			}
-			return construct("Integer", map[string]Value{"value": {Type: types.FromName("Integer"), Data: int64(number)}}), nil
 		}
 		return construct("Float", map[string]Value{"value": {Type: types.FromName("Float"), Data: number}}), nil
 	case int64:
@@ -3309,9 +3327,13 @@ func (e *Evaluator) jsonValue(raw any, path string) (Value, *jsonConversionError
 	case string:
 		return construct("String", map[string]Value{"value": {Type: types.FromName("String"), Data: value}}), nil
 	case []any:
+		var element *ir.CodecSchema
+		if schema != nil && schema.Kind == "array" {
+			element = schema.Element
+		}
 		items := make([]Value, len(value))
 		for index, item := range value {
-			converted, err := e.jsonValue(item, path+"/"+strconv.Itoa(index))
+			converted, err := e.jsonValue(item, path+"/"+strconv.Itoa(index), element)
 			if err != nil {
 				return Value{}, err
 			}
@@ -3328,7 +3350,7 @@ func (e *Evaluator) jsonValue(raw any, path string) (Value, *jsonConversionError
 		hash := &hashValue{}
 		for _, key := range keys {
 			escaped := strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
-			converted, err := e.jsonValue(value[key], path+"/"+escaped)
+			converted, err := e.jsonValue(value[key], path+"/"+escaped, jsonMemberSchema(schema, key))
 			if err != nil {
 				return Value{}, err
 			}

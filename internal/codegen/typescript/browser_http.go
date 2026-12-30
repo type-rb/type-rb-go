@@ -143,12 +143,16 @@ func (g *generator) browserResponseJSON(call *ir.Call, argument string) string {
 	jsonAlias := g.ensureJSONRuntime()
 	builder := g.jsonCodecBuilder(jsonAlias)
 	decoder := builder.decoder(call.Codec)
+	shape := tsFloatShape(call.Codec)
+	if shape == "" {
+		shape = "undefined"
+	}
 	jsonValue := tsJSONQualified(jsonAlias, "JSON.Value")
 	contractError := g.browserError(call, "Contract", "message", "response")
 	return "((response): " + resultType + " => { const source = new TextDecoder(\"utf-8\", { fatal: true }); " +
 		"const fail = (path: string, detail: string): never => { throw new Error((path.length === 0 ? \"/\" : path) + \": \" + detail); }; " + builder.source.String() +
-		"const convert = (value: unknown, path: string): " + jsonValue + " => { if (value === null) return " + jsonValue + ".Null; if (typeof value === \"boolean\") return " + jsonValue + ".Boolean(value); if (typeof value === \"string\") return " + jsonValue + ".String(value); if (typeof value === \"number\") { if (!Number.isFinite(value)) return fail(path, \"JSON number is not finite\"); if (Number.isInteger(value)) { if (!Number.isSafeInteger(value)) return fail(path, \"JSON integer is outside the portable range\"); return " + jsonValue + ".Integer(value); } return " + jsonValue + ".Float(value); } if (Array.isArray(value)) return " + jsonValue + ".Array(value.map((item, index) => convert(item, path + \"/\" + String(index)))); if (typeof value === \"object\") { const fields: Record<string, " + jsonValue + "> = {}; for (const [key, item] of Object.entries(value)) fields[key] = convert(item, path + \"/\" + key.replaceAll(\"~\", \"~0\").replaceAll(\"/\", \"~1\")); return " + jsonValue + ".Object(fields); } return fail(path, \"unsupported JSON value\"); }; " +
-		"try { const parsed: unknown = globalThis.JSON.parse(source.decode(response.__trb_body.bytes())); const value = " + decoder + "(convert(parsed, \"\"), \"\"); return " + g.browserOK(call, g.browserResponseValue("response", "value", successType)) + "; } catch (error) { const message = error instanceof Error ? error.message : String(error); return " + contractError + "; } })(" + argument + ")"
+		tsFloatShapeType + tsJSONReader(jsonValue) +
+		"try { const parsed: unknown = globalThis.JSON.parse(source.decode(response.__trb_body.bytes())); const value = " + decoder + "(convert(parsed, \"\", " + shape + "), \"\"); return " + g.browserOK(call, g.browserResponseValue("response", "value", successType)) + "; } catch (error) { const message = error instanceof Error ? error.message : String(error); return " + contractError + "; } })(" + argument + ")"
 }
 
 func (g *generator) browserJSONBody(call *ir.Call, argument string) string {

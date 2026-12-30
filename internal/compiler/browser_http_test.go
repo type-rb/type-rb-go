@@ -137,6 +137,7 @@ import { Result } from trb/std/result
 module Services
 	record Todo
 		title: String
+		score: Float?
 	end
 end
 

@@ -6593,6 +6593,8 @@
       "TestDatabaseOfflineLockMatchesSQLiteConstraintMetadata (internal/cli/database_test.go)",
       "TestDatabasePlanApplyAndExportUsePinnedExternalCommand (internal/cli/database_test.go)",
       "TestDatabasePlanReportsMissingAndMismatchedSqldef (internal/cli/database_test.go)",
+      "TestDecodeFloatRepresentationsAcrossBackends (internal/cli/json_float_decode_test.go)",
+      "TestDecodeLargeJSONFloatsAcrossBackends (internal/cli/json_float_decode_test.go)",
       "TestDiscoveredJobsInitializeAfterEntryValues (internal/cli/module_initialization_test.go)",
       "TestDiscoveredRoutesInitializeAfterEntryDependencies (internal/cli/module_initialization_test.go)",
       "TestDiscriminatedUnionNarrowingAcrossAvailableBackendsAndREPL (internal/cli/cli_test.go)",
