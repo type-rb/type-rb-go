@@ -354,3 +354,164 @@ plain
 [0.00001, [0.00001], nil]
 `, "")
 }
+
+func TestNullableValuesInAny(t *testing.T) {
+	runPortableExecutionCase(t, `def check(value: Any?)
+	puts(value == nil)
+	if value != nil
+		puts(value)
+	end
+end
+
+def erase(value: Float?): Any
+	return value
+end
+
+def display(i: Integer?, f: Float?, b: Boolean?, s: String?, a: Array<Integer>?)
+	number: Any := f
+	puts(number)
+	puts([number])
+	values: Array<Any> := [i, f, b, s, a]
+	puts(values)
+	check(i)
+	check(erase(f))
+	check(b)
+	check(s)
+	check(a)
+	check(number)
+	mut items: Array<Any> := []
+	items.push(i)
+	check(items[0])
+	items.unshift(f)
+	items[1] = b
+	mut row: Hash<String, Any> := {}
+	row["item"] = s
+	check(items[0])
+	check(items[1])
+	check(row.fetch("item"))
+end
+
+def main()
+	display(0, 0.25, false, "text", [3])
+	display(nil, nil, nil, nil, nil)
+end
+`, `0.25
+[0.25]
+[0, 0.25, false, "text", [3]]
+false
+0
+false
+0.25
+false
+false
+false
+text
+false
+[3]
+false
+0.25
+false
+0
+false
+0.25
+false
+false
+false
+text
+nil
+[nil]
+[nil, nil, nil, nil, nil]
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+`, "")
+}
+
+func TestNewtypeOutput(t *testing.T) {
+	runPortableExecutionFiles(t, map[string]string{
+		"labels.trb": `newtype Name = String
+newtype Tags = Array<Name>
+`,
+		"main.trb": `import { Name, Tags } from labels
+import trb/std/io
+newtype Id = Integer
+newtype Ratio = Float
+newtype Score = Ratio
+
+def main()
+	ids: Array<Id?> := [Id.new(2), nil]
+	puts(ids)
+	puts(Name.new("hi"))
+	puts([Name.new("hi")])
+	IO.puts(Ratio.new(0.00001))
+	puts([[Score.new(Ratio.new(8.0))]])
+	tags := Tags.new([Name.new("a")])
+	puts(tags)
+	puts([tags])
+	maybe: Array<Tags?> := [tags, nil]
+	puts(maybe)
+	mixed: Array<Name | Ratio | Tags> := [Name.new("x"), Ratio.new(8.0), tags]
+	puts(mixed)
+	dynamic: Array<Any> := [Name.new("x"), Id.new(3), Ratio.new(0.00000001), tags]
+	puts(dynamic)
+end
+`,
+	}, `[2, nil]
+hi
+["hi"]
+0.00001
+[[8.0]]
+["a"]
+[["a"]]
+[["a"], nil]
+["x", 8.0, ["a"]]
+["x", 3, 0.00000001, ["a"]]
+`, "")
+}
+
+func TestExactDynamicCollectionLiterals(t *testing.T) {
+	runPortableExecutionCase(t, `def show(values: Array<Any>, row: Hash<String, Any>)
+	puts(values)
+	puts([row.fetch("n")])
+end
+
+def values(): Array<Any>
+	return [3, 0.5]
+end
+
+def row(): Hash<String, Any>
+	return {"f" => 0.5, "n" => 3}
+end
+
+def main()
+	a: Array<Any> := [0.5, 3]
+	h: Hash<String, Any> := {"n" => 3, "f" => 0.5}
+	show(a, h)
+	show([0.5, 3], {"f" => 0.5, "n" => 3})
+	show(values(), row())
+	rows: Array<Hash<String, Any>> := [{"n" => 3, "f" => 0.5}]
+	groups: Hash<String, Array<Any>> := {"items" => [0.5, 3]}
+	show(groups.fetch("items"), rows[0])
+	floats: Array<Float> := [0.5, 3]
+	puts(floats)
+	puts([0.5, 3])
+end
+`, `[0.5, 3]
+[3]
+[0.5, 3]
+[3]
+[3, 0.5]
+[3]
+[0.5, 3]
+[3]
+[0.5, 3.0]
+[0.5, 3.0]
+`, "")
+}

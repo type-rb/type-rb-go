@@ -1770,7 +1770,7 @@ func (g *generator) expr(expression ir.Expression) string {
 				return "func(value *any) *any { if value == nil { return nil }; converted := *value; if integer, ok := converted.(int); ok { converted = float64(integer) }; return &converted }(" + g.expr(n.Value) + ")"
 			}
 			return "func(value any) any { if integer, ok := value.(int); ok { return float64(integer) }; return value }(" + g.expr(n.Value) + ")"
-		case ir.NullableToUnionConversion:
+		case ir.NullableToAnyConversion, ir.NullableToUnionConversion:
 			base := n.Value.ExprType()
 			base.Nullable = false
 			targetBase := n.ExprType()
@@ -1778,6 +1778,11 @@ func (g *generator) expr(expression ir.Expression) string {
 			payload := "value"
 			if g.goType(base) != g.goType(n.Value.ExprType()) {
 				payload = "*value"
+			}
+			// A typed nil pointer in an interface is not nil. Erase optional
+			// storage here, retaining the identity of reference-backed arrays.
+			if n.Kind == ir.NullableToAnyConversion {
+				return "func(value " + g.goType(n.Value.ExprType()) + ") any { if value == nil { return nil }; return " + payload + " }(" + g.expr(n.Value) + ")"
 			}
 			return "func(value " + g.goType(n.Value.ExprType()) + ") " + g.goType(n.ExprType()) + " { if value == nil { return nil }; var converted " + g.goType(targetBase) + " = " + payload + "; return &converted }(" + g.expr(n.Value) + ")"
 		case ir.NonNullableToNullableConversion:

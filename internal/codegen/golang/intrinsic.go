@@ -141,14 +141,14 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 	case "trb.std.io.puts":
 		g.requireImport("fmt", "")
 		if len(call.Arguments) == 1 {
-			argumentType := call.Arguments[0].Value.ExprType()
+			argumentType := call.OutputType()
 			if argumentType.Kind == types.Nil {
 				return "fmt.Println(func(_ any) string { return \"nil\" }(" + arguments[0] + "))"
 			}
 			if argumentType.TypeParameter && argumentType.Nullable {
 				return "fmt.Println(func(value " + g.goType(argumentType) + ") string { if value == nil { return \"nil\" }; return " + g.dynamicOutputCall("*value") + " }(" + arguments[0] + "))"
 			}
-			if argumentType.Kind == types.Any || argumentType.TypeParameter {
+			if argumentType.Kind == types.Any || argumentType.TypeParameter || call.OutputRepresentation != nil && hasOptionalArray(argumentType) {
 				return "fmt.Println(" + g.dynamicOutputCall(arguments[0]) + ")"
 			}
 			if types.HasAlternative(argumentType, types.Array) || types.HasAlternative(argumentType, types.Float) {
@@ -952,6 +952,20 @@ func (g *generator) webContextFetch(call *ir.Call, arguments []string) string {
 	return "func() " + resultType + " { contextValue := " + arguments[0] + "; contextKey := " + arguments[1] + "; if contextState, ok := contextValue.TrbInternalContextState.(map[any]any); ok { if raw, found := contextState[contextKey]; found { value, valid := raw.(" + valueType + "); if !valid { panic(\"ContextKey value has an incompatible runtime type\") }; return " + okResult + "(value) } }; return " + errResult + "(" + errorType + "{Key: contextKey.TrbFieldName}) }()"
 }
 
+// An optional newtype over an array can have an extra pointer at any
+// depth. Use the dynamic writer rather than casting its containing slice.
+func hasOptionalArray(t types.Type) bool {
+	if t.Kind == types.Array && t.Nullable {
+		return true
+	}
+	for _, arg := range t.Args {
+		if hasOptionalArray(arg) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g *generator) dynamicOutputName() string {
 	return "trbDynamicOutput_" + naming.PrivateSuffix("dynamic-output:"+g.modulePath)
 }
@@ -961,8 +975,7 @@ func (g *generator) dynamicOutputCall(value string) string {
 	return g.dynamicOutputName() + "(" + value + ")"
 }
 
-// Only Any and generic output need to discover the slice element type at
-// runtime. Track the active path so shared arrays can be printed repeatedly.
+// Track the active path so shared arrays can be printed repeatedly.
 func (g *generator) dynamicOutputSupport() {
 	g.requireImport("reflect", "")
 	g.requireImport("strconv", "")
@@ -984,6 +997,12 @@ func (g *generator) dynamicOutputSupport() {
 		}
 		ref := reflect.ValueOf(item)
 		if !ref.IsValid() || (ref.Kind() == reflect.Pointer || ref.Kind() == reflect.Map || ref.Kind() == reflect.Slice || ref.Kind() == reflect.Func) && ref.IsNil() { return "nil" }
+		if ref.Kind() == reflect.Pointer {
+			switch ref.Elem().Kind() {
+			case reflect.Bool, reflect.Int, reflect.Float64, reflect.String, reflect.Interface, reflect.Pointer:
+				return format(ref.Elem().Interface(), nested)
+			}
+		}
 		if ref.Kind() != reflect.Pointer || ref.Elem().Kind() != reflect.Slice {
 			return fmt.Sprint(item)
 		}

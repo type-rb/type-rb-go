@@ -66,6 +66,7 @@ type Result struct {
 	InterfaceImplementations   map[*ast.ClassStatement][]InterfaceImplementation
 	Newtypes                   map[*ast.NewtypeStatement]Newtype
 	NewtypeCalls               map[*ast.CallExpression]NewtypeCall
+	OutputRepresentations      map[*ast.CallExpression]types.Type
 	NewtypeMethodCalls         map[*ast.CallExpression]NewtypeMethodCall
 	ResultTries                map[*ast.TryExpression]ResultTry
 	ResultCatches              map[*ast.CatchExpression]ResultCatch
@@ -990,6 +991,7 @@ func newChecker(program *ast.Program, resolution resolver.Result, options Option
 			InterfaceImplementations:   map[*ast.ClassStatement][]InterfaceImplementation{},
 			Newtypes:                   map[*ast.NewtypeStatement]Newtype{},
 			NewtypeCalls:               map[*ast.CallExpression]NewtypeCall{},
+			OutputRepresentations:      map[*ast.CallExpression]types.Type{},
 			NewtypeMethodCalls:         map[*ast.CallExpression]NewtypeMethodCall{},
 			ResultTries:                map[*ast.TryExpression]ResultTry{},
 			ResultCatches:              map[*ast.CatchExpression]ResultCatch{},
@@ -2498,7 +2500,7 @@ func (c *Checker) checkStatementSequence(statements []ast.Statement, sc *scope) 
 				}
 			}
 			accepted := types.Assignable(leftType, assignedType)
-			if n.Operator == "=" && leftType.Kind != types.Any {
+			if n.Operator == "=" {
 				accepted = c.assignable(n.Value, leftType, rightType)
 			}
 			if leftType.Kind != types.Any && !accepted {
@@ -5188,6 +5190,10 @@ func (c *Checker) typesEquivalent(left, right types.Type) bool {
 }
 
 func (c *Checker) recordAssignableConversion(expression ast.Expression, target, actual types.Type) {
+	if expression != nil && target.Kind == types.Any && actual.Nullable && actual.Kind != types.Any {
+		c.result.Conversions[expression] = target
+		return
+	}
 	if expression != nil && target.Nullable && actual.Nullable && target.Kind == types.Union && actual.Kind != types.Union {
 		c.result.Conversions[expression] = target
 		return
@@ -7734,6 +7740,14 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					}
 				}
 				typ = inferLibraryReturn(*library, receiverType, argumentTypes)
+				if library.Intrinsic == "trb.std.io.puts" && len(argumentTypes) == 1 {
+					// Preserve nominal types on the expression. Only the writer
+					// needs the representations of nested newtypes.
+					representation := c.expandRepresentation(argumentTypes[0], map[string]bool{})
+					if !types.Equivalent(representation, argumentTypes[0]) {
+						c.result.OutputRepresentations[n] = representation
+					}
+				}
 				if (library.Intrinsic == "trb.internal.json.encode" || library.Intrinsic == "trb.web.json" || library.Intrinsic == "trb.platform.typescript.browser.json_body") && len(argumentTypes) >= 1 {
 					c.checkCodecApplication(n, library.Intrinsic, argumentTypes[0])
 				}
@@ -8992,7 +9006,7 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 		bridgeChecked := resultBridge.Kind != ""
 		if bridgeChecked {
 			assignable = c.checkNativeResultBridge(arguments[i].Value, expected, actualType, resultBridge)
-		} else {
+		} else if library == nil || expected.Kind != types.Any {
 			assignable = c.assignable(arguments[i].Value, expected, actualType)
 		}
 		if library != nil {
@@ -9010,7 +9024,11 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 		if !assignable && !bridgeChecked {
 			c.argumentTypeError(arguments[i].Value, i+1, name, actualType, expected)
 		} else if library != nil {
-			c.recordAssignableConversion(arguments[i].Value, expected, actualType)
+			// Array mutators store an element of the specialized type. Unlike
+			// the Any parameter of puts, this is a real conversion boundary.
+			if expected.Kind != types.Any || library.Intrinsic == "trb.std.arrays.push" || library.Intrinsic == "trb.std.arrays.unshift" {
+				c.recordAssignableConversion(arguments[i].Value, expected, actualType)
+			}
 		}
 		if library != nil && parameterIndex < len(library.Parameters) && library.Parameters[parameterIndex].Mutable {
 			c.requireUnaliasedMutable(arguments[i].Value, sc, name+"()")
@@ -9474,6 +9492,17 @@ func portableHashKey(typ types.Type) bool {
 	return typ.Kind == types.Never || !typ.Nullable && (typ.Kind == types.String || typ.Kind == types.Int)
 }
 
+// Literal inference may already have widened an Integer to the common
+// Float type. An explicit Any element instead receives the original value.
+// Recheck assignability so nullable storage still gets erased at this boundary.
+func (c *Checker) contextualizeCollectionValue(expression ast.Expression, target types.Type) bool {
+	actual := c.contextualizeCollectionLiteral(expression, target, c.result.Expressions[expression])
+	if target.Kind == types.Any {
+		delete(c.result.Conversions, expression)
+	}
+	return c.assignable(expression, target, actual)
+}
+
 func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expected, actual types.Type) types.Type {
 	if expression == nil {
 		return actual
@@ -9503,9 +9532,7 @@ func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expe
 			return actual
 		}
 		for _, element := range literal.Elements {
-			elementType := c.result.Expressions[element]
-			elementType = c.contextualizeCollectionLiteral(element, expected.Args[0], elementType)
-			if !c.assignable(element, expected.Args[0], elementType) {
+			if !c.contextualizeCollectionValue(element, expected.Args[0]) {
 				return actual
 			}
 		}
@@ -9524,9 +9551,7 @@ func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expe
 			return actual
 		}
 		for _, entry := range literal.Entries {
-			valueType := c.result.Expressions[entry.Value]
-			valueType = c.contextualizeCollectionLiteral(entry.Value, expected.Args[1], valueType)
-			if !c.assignable(entry.Value, expected.Args[1], valueType) {
+			if !c.contextualizeCollectionValue(entry.Value, expected.Args[1]) {
 				return actual
 			}
 		}
@@ -10398,6 +10423,7 @@ func (c *Checker) checkCallSignature(span token.Span, name string, parameters []
 		if expected.Kind == types.Any || expected.Kind == types.Invalid {
 			if expected.Kind == types.Any {
 				actual[argumentIndex] = c.contextualizeCollectionLiteral(arguments[argumentIndex].Value, expected, argumentType)
+				c.recordAssignableConversion(arguments[argumentIndex].Value, expected, actual[argumentIndex])
 			}
 			if c.inferenceOnly {
 				if pending := c.pendingEmptyCollection(arguments[argumentIndex].Value); pending != nil {
