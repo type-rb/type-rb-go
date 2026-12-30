@@ -142,8 +142,11 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 		g.requireImport("fmt", "")
 		if len(call.Arguments) == 1 {
 			argumentType := call.Arguments[0].Value.ExprType()
+			if argumentType.Kind == types.Nil {
+				return "fmt.Println(func(_ any) string { return \"nil\" }(" + arguments[0] + "))"
+			}
 			if argumentType.TypeParameter && argumentType.Nullable {
-				return "fmt.Println(func(value " + g.goType(argumentType) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.dynamicOutputCall("*value") + " }(" + arguments[0] + "))"
+				return "fmt.Println(func(value " + g.goType(argumentType) + ") string { if value == nil { return \"nil\" }; return " + g.dynamicOutputCall("*value") + " }(" + arguments[0] + "))"
 			}
 			if argumentType.Kind == types.Any || argumentType.TypeParameter {
 				return "fmt.Println(" + g.dynamicOutputCall(arguments[0]) + ")"
@@ -155,7 +158,7 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 				return "fmt.Println(" + g.portableArrayString(arguments[0], argumentType) + ")"
 			}
 			if argumentType.Kind == types.Float && argumentType.Nullable {
-				return "fmt.Println(func(value *float64) any { if value == nil { return nil }; return " + g.portableFloatString("*value") + " }(" + arguments[0] + "))"
+				return "fmt.Println(func(value *float64) any { if value == nil { return \"nil\" }; return " + g.portableFloatString("*value") + " }(" + arguments[0] + "))"
 			}
 			if argumentType.Kind == types.Float {
 				return "fmt.Println(" + g.portableFloatString(arguments[0]) + ")"
@@ -165,8 +168,9 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 				baseType.Nullable = false
 				goType := g.goType(baseType)
 				if goType != "any" && !strings.HasPrefix(goType, "*") {
-					return "fmt.Println(func(value *" + goType + ") any { if value == nil { return nil }; return *value }(" + arguments[0] + "))"
+					return "fmt.Println(func(value *" + goType + ") any { if value == nil { return \"nil\" }; return *value }(" + arguments[0] + "))"
 				}
+				return "fmt.Println(" + g.dynamicOutputCall(arguments[0]) + ")"
 			}
 		}
 		return "fmt.Println(" + strings.Join(arguments, ", ") + ")"
@@ -973,9 +977,14 @@ func (g *generator) dynamicOutputSupport() {
 			return scalar
 		case float64:
 			return ` + g.portableFloatString("scalar") + `
+		case *[]byte:
+			// A nullable Bytes value shares the slice pointer representation of arrays.
+			if scalar == nil { return "nil" }
+			return fmt.Sprint(*scalar)
 		}
 		ref := reflect.ValueOf(item)
-		if ref.Kind() != reflect.Pointer || ref.IsNil() || ref.Elem().Kind() != reflect.Slice {
+		if !ref.IsValid() || (ref.Kind() == reflect.Pointer || ref.Kind() == reflect.Map || ref.Kind() == reflect.Slice || ref.Kind() == reflect.Func) && ref.IsNil() { return "nil" }
+		if ref.Kind() != reflect.Pointer || ref.Elem().Kind() != reflect.Slice {
 			return fmt.Sprint(item)
 		}
 		if active[item] { return "[...]" }
@@ -995,7 +1004,7 @@ func (g *generator) portableUnionString(value string, typ types.Type, element bo
 	if typ.Nullable && typ.Kind == types.Union {
 		base := typ
 		base.Nullable = false
-		return "func(value " + g.goType(typ) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.portableUnionString("*value", base, element) + " }(" + value + ")"
+		return "func(value " + g.goType(typ) + ") string { if value == nil { return \"nil\" }; return " + g.portableUnionString("*value", base, element) + " }(" + value + ")"
 	}
 	// Dispatch before fmt can expose a backing pointer or discard a Float's
 	// decimal point. Only strings inside arrays need quotes.
@@ -1025,7 +1034,7 @@ func (g *generator) portableArrayString(value string, typ types.Type) string {
 	if typ.Nullable {
 		base := typ
 		base.Nullable = false
-		return "func(value " + g.goType(typ) + ") string { if value == nil { return fmt.Sprint(nil) }; return " + g.portableArrayString("value", base) + " }(" + value + ")"
+		return "func(value " + g.goType(typ) + ") string { if value == nil { return \"nil\" }; return " + g.portableArrayString("value", base) + " }(" + value + ")"
 	}
 	g.requireImport("strings", "")
 	elementType := types.Type{Kind: types.Any, Name: "Any"}
@@ -1045,7 +1054,7 @@ func (g *generator) arrayElementString(value string, typ types.Type) string {
 		case types.String, types.Int, types.Float, types.Bool:
 			base := typ
 			base.Nullable = false
-			return "func(item " + g.goType(typ) + ") string { if item == nil { return fmt.Sprint(nil) }; return " + g.arrayElementString("*item", base) + " }(" + value + ")"
+			return "func(item " + g.goType(typ) + ") string { if item == nil { return \"nil\" }; return " + g.arrayElementString("*item", base) + " }(" + value + ")"
 		}
 	}
 	switch typ.Kind {

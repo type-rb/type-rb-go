@@ -280,6 +280,7 @@ func formatTokensWithSymbols(tokens []token.Token, symbols map[int]bool) []byte 
 	var out strings.Builder
 	indent := 0
 	continuation := 0
+	continued := false
 	blank := false
 	for lineIndex := 0; lineIndex < len(lines); lineIndex++ {
 		line := lines[lineIndex]
@@ -321,7 +322,10 @@ func formatTokensWithSymbols(tokens []token.Token, symbols map[int]bool) []byte 
 		}
 		blank = false
 		for _, statement := range statements {
-			writeStatement(&out, statement, &indent, &continuation, symbols)
+			writeStatement(&out, statement, &indent, &continuation, symbols, continued)
+			if statement[0].Kind != token.Comment {
+				continued = continuation == 0 && parser.ContinuesExpression(statement)
+			}
 		}
 		if coveredLine > lineIndex {
 			lineIndex = coveredLine
@@ -382,6 +386,7 @@ func partialIndentation(tokens []token.Token, symbols map[int]bool) ([]int, int)
 	}
 	indent := 0
 	continuation := 0
+	continued := false
 	for lineIndex := 0; lineIndex < len(lines); lineIndex++ {
 		code := withoutNewline(lines[lineIndex])
 		coveredLine := lineIndex
@@ -412,6 +417,12 @@ func partialIndentation(tokens []token.Token, symbols map[int]bool) ([]int, int)
 		statements := splitStatements(code, continuation)
 		for statementIndex, statement := range statements {
 			level := advanceIndentation(statement, &indent, &continuation, symbols)
+			if continued {
+				level++
+			}
+			if statement[0].Kind != token.Comment {
+				continued = continuation == 0 && parser.ContinuesExpression(statement)
+			}
 			if statementIndex == 0 {
 				levels[lineIndex] = level
 			}
@@ -421,6 +432,9 @@ func partialIndentation(tokens []token.Token, symbols map[int]bool) ([]int, int)
 		}
 	}
 	level := indent + continuation
+	if continued {
+		level++
+	}
 	if level < 0 {
 		level = 0
 	}
@@ -526,8 +540,11 @@ func splitStatements(tokens []token.Token, initialDepth int) [][]token.Token {
 	return statements
 }
 
-func writeStatement(out *strings.Builder, code []token.Token, indent, continuation *int, symbols map[int]bool) {
+func writeStatement(out *strings.Builder, code []token.Token, indent, continuation *int, symbols map[int]bool, continued bool) {
 	lineIndent := advanceIndentation(code, indent, continuation, symbols)
+	if continued {
+		lineIndent++
+	}
 	out.WriteString(strings.Repeat(indentation, lineIndent))
 	out.WriteString(formatTokensAt(code, lineIndent, false))
 	out.WriteByte('\n')

@@ -28,7 +28,7 @@ end
 
 record ReportQuery
 	page: Integer?
-	tag: Array<String>
+	tag: Array<ReportID>
 	published: Boolean
 	created_on: Date?
 	visibility: Visibility?
@@ -97,7 +97,7 @@ end
 	if parameter := operation.Parameters[1]; parameter.Name != "page" || parameter.Required || len(parameter.Schema.AnyOf) != 2 {
 		t.Fatalf("unexpected nullable query parameter: %#v", parameter)
 	}
-	if parameter := operation.Parameters[2]; parameter.Name != "tag" || parameter.Required || parameter.Schema.Type != "array" {
+	if parameter := operation.Parameters[2]; parameter.Name != "tag" || parameter.Required || parameter.Schema.Type != "array" || parameter.Schema.Items == nil || parameter.Schema.Items.Ref != "#/components/schemas/ReportID" {
 		t.Fatalf("unexpected repeated query parameter: %#v", parameter)
 	}
 	if parameter := operation.Parameters[3]; parameter.Name != "published" || !parameter.Required || parameter.Schema.Type != "boolean" {

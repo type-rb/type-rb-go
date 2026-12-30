@@ -7,6 +7,7 @@ import (
 
 func TestNullableConditionalRejectsStaleFacts(t *testing.T) {
 	for name, body := range map[string]string{
+		"compound":        "if flag && true\ntext = nil\nend",
 		"if":              "if flag\ntext = nil\nend",
 		"elsif":           "if flag\nputs(1)\nelsif true\ntext = nil\nend",
 		"else":            "if flag\nputs(1)\nelse\ntext = nil\nend",
@@ -30,6 +31,16 @@ func TestNullableConditionalRejectsStaleFacts(t *testing.T) {
 }
 
 func TestNullableConditionalRejectsReplacedFieldReceiver(t *testing.T) {
+	writer := "mut shared: String? := nil\ndef clear(): Boolean\nshared = nil\nreturn true\nend\ndef run()\nif shared != nil && clear()\nputs(shared.size())\nend\nend\n"
+	if _, err := Compile("writer.trb", []byte(writer), "go"); err == nil || !strings.Contains(err.Error(), "type String? has no member size") {
+		t.Fatalf("expected a global write to invalidate the guard: %v", err)
+	}
+	for _, guard := range []string{"cell.value != nil || true", "!(cell.value == nil && true)"} {
+		input := "record Cell\nvalue: String?\nend\ndef probe(cell: Cell)\nif " + guard + "\nputs(cell.value.size())\nend\nend\n"
+		if _, err := Compile("alternative.trb", []byte(input), "go"); err == nil || !strings.Contains(err.Error(), "type String? has no member size") {
+			t.Fatalf("unsound guard %q: %v", guard, err)
+		}
+	}
 	source := []byte("record Cell\nvalue: String?\nend\ndef main()\nmut cell := Cell.new(value: \"kept\")\nif cell.value != nil\nif true\ncell = Cell.new(value: nil)\nend\nputs(cell.value.size())\nend\nend\n")
 	for _, mode := range []string{"go", "ruby", "typescript"} {
 		if _, err := Compile("conditional_field.trb", source, mode); err == nil || !strings.Contains(err.Error(), "type String? has no member size") {
@@ -41,6 +52,21 @@ func TestNullableConditionalRejectsReplacedFieldReceiver(t *testing.T) {
 func TestNullableConditionalKeepsBranchEntriesAndFreshGuards(t *testing.T) {
 	source := []byte(`record Cell
 value: String?
+end
+def both(items: Array<String>?, cell: Cell): Integer
+  if items == nil || cell.value == nil
+    return 0
+  end
+  return items[0].size() + cell.value.size()
+end
+def compound(text: String?, cell: Cell): Integer
+  if !(text == nil || cell.value == nil) && text.size() > 0
+    return text.size() + cell.value.size()
+  end
+  while cell.value != nil && cell.value.size() > 0
+    return cell.value.size()
+  end
+  return 0
 end
 def size(mut text: String?): Integer
   if text == nil
@@ -66,6 +92,10 @@ def choose(flag: Boolean)
   puts(text.size())
 end
 def main()
+  puts(both(["abc"], Cell.new(value: "xy")))
+  puts(both(nil, Cell.new(value: nil)))
+  puts(compound("k", Cell.new(value: "abc")))
+  puts(compound(nil, Cell.new(value: "ab")))
   choose(true)
   choose(false)
   mut text: String? := nil
@@ -96,7 +126,7 @@ end
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, want := runEffectProject(t, mode, artifacts, "example.com/nullable-conditional"), "4\ntrue\n5\n4\nfalse\n4\n5\n7\ntrue\n4\ntrue\n4\n"; got != want {
+			if got, want := runEffectProject(t, mode, artifacts, "example.com/nullable-conditional"), "5\n0\n4\n2\n4\ntrue\n5\n4\nfalse\n4\n5\n7\ntrue\n4\ntrue\n4\n"; got != want {
 				t.Fatalf("output=%q, want %q", got, want)
 			}
 		})

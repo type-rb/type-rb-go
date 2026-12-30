@@ -3400,6 +3400,17 @@ end
 }
 
 func TestConditionalExpressionAndTransfersAcrossModes(t *testing.T) {
+	for name, program := range map[string]string{
+		"line":  "def main()\nx := 1 +\n 2\nputs(x == 3 &&\n x != 4)\nend",
+		"nil":   "def pick(x: Integer): Integer?\nreturn x > 0 ? nil : x\nend",
+		"array": "def pick(flag: Boolean): Array<Integer>\nreturn flag ? [1] : []\nend",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Compile("value.trb", []byte(program), "go"); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 	source := []byte(`def choose(enabled: Boolean): String
 	return enabled ? "enabled" : "disabled"
 end
@@ -3446,6 +3457,13 @@ func TestConditionalSyntaxDiagnosticsAreModeIndependent(t *testing.T) {
 		source string
 		want   string
 	}{
+		{name: "missing parentheses", source: "def main\nend\n", want: "expected ("},
+		{name: "missing typed parentheses", source: "def value: Integer\nreturn 1\nend\n", want: "expected ("},
+		{name: "untyped mixed", source: "def main()\nx := true ? 1 : \"x\"\nputs(x)\nend", want: "incompatible types"},
+		{name: "output alone", source: "def main()\nputs(true ? 1 : nil)\nend", want: "incompatible types"},
+		{name: "missing element type", source: "def main()\na: Any := true ? [] : [1]\nputs(a)\nend", want: "incompatible types"},
+		{name: "untyped nil", source: "def main()\nx := true ? nil : 1\nputs(x)\nend", want: "incompatible types"},
+		{name: "untyped array", source: "def main()\nx := true ? [] : [1]\nputs(x)\nend", want: "incompatible types"},
 		{name: "conditional expression condition", source: "def value(): String\n\treturn 1 ? \"yes\" : \"no\"\nend\n", want: "if condition must be Boolean, got Integer"},
 		{name: "conditional expression branches", source: "def value(flag: Boolean): String\n\treturn flag ? \"yes\" : 1\nend\n", want: "if expression branches have incompatible types String and Integer"},
 		{name: "conditional return condition", source: "def value(): String\n\treturn \"yes\" if 1\n\treturn \"no\"\nend\n", want: "if condition must be Boolean, got Integer"},
@@ -4612,6 +4630,51 @@ end
 	for _, expected := range []string{"APP_NAME =", "MAX_ITEMS = 10", "DEFAULT_NAME = \"TypeRB\""} {
 		if !strings.Contains(string(rubyArtifact.Output), expected) {
 			t.Fatalf("generated Ruby is missing %q:\n%s", expected, rubyArtifact.Output)
+		}
+	}
+}
+
+func TestGenericClosersEndDeclarations(t *testing.T) {
+	source := `record Handler
+  run: Array<(Integer) -> String>
+  name: String
+end
+interface Service
+  handlers(): Hash<String, Array<() -> Void>>
+  next(): Integer
+end
+def actions(): Array<() -> Void>
+  return []
+end
+def labels(): Hash<String, (Integer) -> String>
+  return {"a" => fn(n: Integer): String; return n.to_s(); end}
+end
+def main()
+  puts(labels().size())
+  puts(actions().size())
+end
+`
+	if _, err := Compile("handlers.trb", []byte(source), "go"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBranchDiagnosticsKeepSourceOrder(t *testing.T) {
+	source := `def main()
+  first := false ? 1 : nil
+  second: Integer := "other"
+  puts(first)
+  puts(second)
+end
+`
+	_, err := Compile("order.trb", []byte(source), "go")
+	failure, ok := err.(*CompileError)
+	if !ok || len(failure.Diagnostics) != 2 {
+		t.Fatalf("expected two errors, got %v", err)
+	}
+	for i, item := range failure.Diagnostics {
+		if item.Span.Start.Line != i+2 {
+			t.Fatalf("expected errors on lines 2 and 3 in source order, got %v", failure.Diagnostics)
 		}
 	}
 }

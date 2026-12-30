@@ -97,6 +97,7 @@ end
 		`new __trb_browser.RequestError(__trb_browser.RequestErrorKind.Contract, message, response)`,
 		`JSON.parse`,
 		`JSON.stringify`,
+		`fields.sort((a, b) => compare(a.key, b.key))`,
 		`__trb_browser.Response<Todo>`,
 		`expected an empty response body`,
 		`case "File"`,

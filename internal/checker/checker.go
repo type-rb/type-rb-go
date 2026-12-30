@@ -524,6 +524,8 @@ type typeDeclaration struct {
 }
 
 type Checker struct {
+	contextualBranches          map[ast.Expression]*branchContext
+	pendingBranches             []*branchContext
 	mode                        string
 	result                      Result
 	diags                       []diagnostic.Diagnostic
@@ -1025,6 +1027,18 @@ func (c *Checker) checkProgram(program *ast.Program, checkUnusedImports bool) {
 	c.checkStatements(program.Statements, &scope{values: map[string]symbol{}, constantsAllowed: true, enumsAllowed: true})
 	if checkUnusedImports && !c.allowUnusedImports {
 		c.checkUnusedImports(program.Statements)
+	}
+	before := len(c.diags)
+	for _, pending := range c.pendingBranches {
+		if pending.message != "" {
+			c.error(pending.span, pending.message)
+		}
+	}
+	if len(c.diags) != before {
+		// Context may resolve a branch after its siblings have been checked.
+		sort.SliceStable(c.diags, func(i, j int) bool {
+			return c.diags[i].Span.Start.Offset < c.diags[j].Span.Start.Offset
+		})
 	}
 }
 
@@ -3045,56 +3059,58 @@ func (c *Checker) checkIf(node *ast.IfStatement, sc *scope, expression bool) typ
 	if !expression {
 		return types.FromName("Void")
 	}
-	return c.controlFlowResultType("if", node.Span(), results)
+	return c.controlFlowResultType("if", node, results)
 }
 
 func (c *Checker) nullableConditionScopes(expression ast.Expression, sc *scope) (*scope, *scope) {
 	matched := &scope{parent: sc, values: map[string]symbol{}}
-	unmatched := sc
+	unmatched := &scope{parent: sc, values: map[string]symbol{}}
+	c.narrowCondition(expression, true, matched)
+	c.narrowCondition(expression, false, unmatched)
+	return matched, unmatched
+}
+
+// Reconstruct only facts guaranteed on this edge. Never re-check an operand:
+// the RHS may replace a binding (directly or through a captured writer).
+func (c *Checker) narrowCondition(expression ast.Expression, truth bool, sc *scope) {
+	if unary, ok := expression.(*ast.UnaryExpression); ok && unary.Operator == "!" {
+		c.narrowCondition(unary.Operand, !truth, sc)
+		return
+	}
 	binary, ok := expression.(*ast.BinaryExpression)
-	if !ok || binary.Operator != "==" && binary.Operator != "!=" {
-		return matched, unmatched
+	if !ok {
+		return
+	}
+	if binary.Operator == "&&" && truth || binary.Operator == "||" && !truth {
+		c.narrowCondition(binary.Left, truth, sc)
+		invalidateConditionalNullableFacts(sc, binary.Right)
+		c.narrowCondition(binary.Right, truth, sc)
+		return
+	}
+	if binary.Operator != "==" && binary.Operator != "!=" || (binary.Operator == "!=") != truth {
+		return
 	}
 	valueExpression, nilComparison := nullableComparisonValue(binary.Left, binary.Right)
 	if !nilComparison {
 		valueExpression, nilComparison = nullableComparisonValue(binary.Right, binary.Left)
 	}
 	if !nilComparison {
-		return matched, unmatched
+		return
 	}
 	if identifier, ok := valueExpression.(*ast.Identifier); ok {
 		value, found := sc.lookup(identifier.Name)
-		if !found || !value.typ.Nullable || value.mutableField(identifier.Name) {
-			return matched, unmatched
+		if found && value.typ.Nullable && !value.mutableField(identifier.Name) {
+			nonnull := value.typ
+			nonnull.Nullable = false
+			sc.setAssignmentType(identifier.Name, value.typ, nonnull)
 		}
-		if value.declared.Kind == "" {
-			value.declared = value.typ
+		return
+	}
+	if member, ok := valueExpression.(*ast.MemberExpression); ok {
+		if key, source, stable := c.nullableMemberNarrowing(member, sc); stable && source.Nullable {
+			sc.setNullableMember(key, source)
 		}
-		nonnull := value.typ
-		nonnull.Nullable = false
-		value.typ = nonnull
-		if binary.Operator == "!=" {
-			matched.values[identifier.Name] = value
-		} else {
-			unmatched = &scope{parent: sc, values: map[string]symbol{identifier.Name: value}}
-		}
-		return matched, unmatched
 	}
-	member, ok := valueExpression.(*ast.MemberExpression)
-	if !ok {
-		return matched, unmatched
-	}
-	key, source, stable := c.nullableMemberNarrowing(member, sc)
-	if !stable || !source.Nullable {
-		return matched, unmatched
-	}
-	if binary.Operator == "!=" {
-		matched.setNullableMember(key, source)
-	} else {
-		unmatched = &scope{parent: sc, values: map[string]symbol{}}
-		unmatched.setNullableMember(key, source)
-	}
-	return matched, unmatched
 }
 
 func (c *Checker) nullableFieldHint(expression ast.Expression) string {
@@ -3213,13 +3229,13 @@ func (c *Checker) readonlyDataMember(receiver types.Type, name string) bool {
 
 func (c *Checker) promoteNullableNarrowings(target, narrowed *scope) {
 	for current := narrowed; current != nil && current != target; current = current.parent {
-		for name, value := range current.values {
-			if value.declared.Nullable && !value.typ.Nullable {
+		for name := range current.values {
+			if value, ok := narrowed.lookup(name); ok && value.declared.Nullable && !value.typ.Nullable {
 				target.values[name] = value
 			}
 		}
-		for key, fact := range current.nullableMembers {
-			if fact.valid && fact.source.Nullable {
+		for key := range current.nullableMembers {
+			if fact, ok := narrowed.nullableMember(key); ok && fact.source.Nullable {
 				target.setNullableMember(key, fact.source)
 			}
 		}
@@ -3336,7 +3352,7 @@ func (c *Checker) checkCase(node *ast.CaseStatement, sc *scope, expression bool)
 	if !expression {
 		return types.FromName("Void")
 	}
-	return c.controlFlowResultType("case", node.Span(), results)
+	return c.controlFlowResultType("case", node, results)
 }
 
 func literalCaseSelector(selector types.Type) bool {
@@ -3463,7 +3479,7 @@ func (c *Checker) checkLiteralCase(node *ast.CaseStatement, sc *scope, selectorT
 	if !expression {
 		return types.FromName("Void")
 	}
-	return c.controlFlowResultType("case", node.Span(), results)
+	return c.controlFlowResultType("case", node, results)
 }
 
 type discriminantNarrowing struct {
@@ -3597,7 +3613,7 @@ func (c *Checker) checkUnionCase(node *ast.CaseStatement, sc *scope, selectorTyp
 	if !expression {
 		return types.FromName("Void")
 	}
-	return c.controlFlowResultType("case", node.Span(), results)
+	return c.controlFlowResultType("case", node, results)
 }
 
 func (c *Checker) checkControlFlowBranch(body []ast.Statement, sc *scope, span token.Span, construct string, expression bool) *controlFlowBranchResult {
@@ -3653,7 +3669,17 @@ func controlFlowBranchExpression(body []ast.Statement) (int, ast.Expression) {
 	return -1, nil
 }
 
-func (c *Checker) controlFlowResultType(construct string, span token.Span, results []controlFlowBranchResult) types.Type {
+// Calls resolve parameter types after their argument expressions. Retain
+// branch results until the enclosing assignment, return or call supplies
+// its context. An uncontextualized mismatch remains a diagnostic.
+type branchContext struct {
+	results []controlFlowBranchResult
+	span    token.Span
+	message string
+}
+
+func (c *Checker) controlFlowResultType(construct string, node ast.Expression, results []controlFlowBranchResult) types.Type {
+	span := node.Span()
 	if len(results) == 0 {
 		c.error(span, fmt.Sprintf("%s expression has no value-producing branches", construct))
 		return invalidType()
@@ -3668,6 +3694,13 @@ func (c *Checker) controlFlowResultType(construct string, span token.Span, resul
 		return types.Type{Kind: types.Never, Name: "Never"}
 	}
 	results = valueResults
+	needsContext := false
+	for _, result := range results {
+		if result.typ.Kind == types.Nil || freshEmptyCollectionKind(result.expression) == types.Array || c.contextualBranches[result.expression] != nil {
+			needsContext = true
+			break
+		}
+	}
 	common := results[0].typ
 	compatible := common.Kind != types.Invalid
 	for index := 1; index < len(results); index++ {
@@ -3690,13 +3723,30 @@ func (c *Checker) controlFlowResultType(construct string, span token.Span, resul
 			common = current.typ
 			continue
 		}
-		c.error(current.expression.Span(), fmt.Sprintf("%s expression branches have incompatible types %s and %s", construct, common, current.typ))
-		compatible = false
+		// Even unrelated types can satisfy an explicit Any result. Defer
+		// the error without choosing Any as an inferred common type.
+		context := c.rememberBranches(node, results)
+		context.span = current.expression.Span()
+		context.message = fmt.Sprintf("%s expression branches have incompatible types %s and %s", construct, common, current.typ)
+		c.pendingBranches = append(c.pendingBranches, context)
+		return invalidType()
+	}
+	if needsContext {
+		c.rememberBranches(node, results)
 	}
 	if !compatible {
 		return invalidType()
 	}
 	return common
+}
+
+func (c *Checker) rememberBranches(node ast.Expression, results []controlFlowBranchResult) *branchContext {
+	if c.contextualBranches == nil {
+		c.contextualBranches = make(map[ast.Expression]*branchContext)
+	}
+	context := &branchContext{results: results}
+	c.contextualBranches[node] = context
+	return context
 }
 
 func runtimeMatchableUnionType(typ types.Type) bool {
@@ -8903,8 +8953,12 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 			continue
 		}
 		expected := parameters[parameterIndex]
-		actualType = c.contextualizeCollectionLiteral(arguments[i].Value, expected, actualType)
-		actual[i] = actualType
+		// Intrinsics such as puts use Any to accept an independently
+		// checked value, not to provide a result type to the argument.
+		if library == nil || expected.Kind != types.Any {
+			actualType = c.contextualizeCollectionLiteral(arguments[i].Value, expected, actualType)
+			actual[i] = actualType
+		}
 		resultBridge := resolver.NativeResultBridge{}
 		if binding.Export != nil && parameterIndex < len(binding.Export.ParameterResultBridges) {
 			resultBridge = binding.Export.ParameterResultBridges[parameterIndex]
@@ -9398,6 +9452,22 @@ func portableHashKey(typ types.Type) bool {
 func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expected, actual types.Type) types.Type {
 	if expression == nil {
 		return actual
+	}
+	if context := c.contextualBranches[expression]; context != nil && expected.Kind != types.Invalid && expected.Kind != "" && !expected.TypeParameter {
+		for _, branch := range context.results {
+			if expected.Kind == types.Any && freshEmptyCollectionKind(branch.expression) == types.Array {
+				// Any does not supply an element type for an empty literal.
+				return actual
+			}
+			typ := c.contextualizeCollectionLiteral(branch.expression, expected, branch.typ)
+			if typ.Kind == types.Invalid || !c.assignable(branch.expression, expected, typ) {
+				return actual
+			}
+		}
+		context.message = ""
+		delete(c.contextualBranches, expression)
+		c.result.Expressions[expression] = expected
+		return expected
 	}
 	// A literal constructs a present container. Keep outer optionality in the
 	// assignment conversion rather than changing the container construction.
@@ -10301,6 +10371,9 @@ func (c *Checker) checkCallSignature(span token.Span, name string, parameters []
 		expected := parameters[parameterIndex].Type
 		argumentType := actual[argumentIndex]
 		if expected.Kind == types.Any || expected.Kind == types.Invalid {
+			if expected.Kind == types.Any {
+				actual[argumentIndex] = c.contextualizeCollectionLiteral(arguments[argumentIndex].Value, expected, argumentType)
+			}
 			if c.inferenceOnly {
 				if pending := c.pendingEmptyCollection(arguments[argumentIndex].Value); pending != nil {
 					c.markEmptyCollectionEscape(pending, arguments[argumentIndex].Value.Span())

@@ -1019,7 +1019,7 @@ class Other::Worker
 		@value = value
 	end
 
-	def value
+	def value()
 		@value
 	end
 end

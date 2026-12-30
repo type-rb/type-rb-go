@@ -104,7 +104,7 @@ func Complete(source string) bool {
 			}
 		}
 	}
-	return len(blockDepths) == 0 && len(delimiters) == 0 && !strings.HasSuffix(strings.TrimSpace(source), "\\")
+	return !parser.ContinuesExpression(tokens) && len(blockDepths) == 0 && len(delimiters) == 0 && !strings.HasSuffix(strings.TrimSpace(source), "\\")
 }
 
 func braceParameterEnd(tokens []token.Token, start int) int {

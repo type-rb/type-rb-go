@@ -162,6 +162,7 @@ func (g *generator) browserJSONBody(call *ir.Call, argument string) string {
 	jsonValue := tsJSONQualified(jsonAlias, "JSON.Value")
 	contractError := g.browserError(call, "Contract", "message", "null")
 	return "((): " + resultType + " => { " + builder.source.String() +
-		"const convert = (value: " + jsonValue + "): unknown => { switch (value.kind) { case \"Null\": return null; case \"Boolean\": return value.value; case \"Integer\": if (!Number.isSafeInteger(value.value)) throw new Error(\"JSON integer is outside the portable range\"); return value.value; case \"Float\": if (!Number.isFinite(value.value)) throw new Error(\"JSON Float must be finite\"); return value.value; case \"String\": return value.value; case \"Array\": return value.value.map(convert); case \"Object\": { const fields: Record<string, unknown> = {}; for (const [key, item] of Object.entries(value.value)) fields[key] = convert(item); return fields; } } }; " +
-		"try { const source = globalThis.JSON.stringify(convert(" + encoder + "(" + argument + "))); if (source === undefined) throw new Error(\"JSON encoding produced no value\"); return " + g.browserOK(call, "({ kind: \"Json\", value: source } satisfies "+g.runtimeName("RequestBody")+")") + "; } catch (error) { const message = error instanceof Error ? error.message : String(error); return " + contractError + "; } })()"
+		"const failure = (_path: string, message: string): never => { throw new Error(message); }; " +
+		tsJSONWriter(jsonValue) +
+		"try { const source = convert(" + encoder + "(" + argument + "), \"\"); return " + g.browserOK(call, "({ kind: \"Json\", value: source } satisfies "+g.runtimeName("RequestBody")+")") + "; } catch (error) { const message = error instanceof Error ? error.message : String(error); return " + contractError + "; } })()"
 }

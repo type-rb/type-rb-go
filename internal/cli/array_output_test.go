@@ -174,6 +174,20 @@ end
 }
 
 func TestNullableArrayOutputEvaluatesOnce(t *testing.T) {
+	runPortableExecutionCase(t, `import trb/std/io
+def show(value: Float?, name: String?)
+    puts(value)
+    IO.puts(name)
+end
+def main()
+    show(nil, nil)
+    show(8.0, "ok")
+    puts(nil)
+    mixed: Array<Any> := [1, nil, "nil"]
+    puts(mixed)
+end
+`, "nil\nnil\n8.0\nok\nnil\n[1, nil, \"nil\"]\n", "")
+
 	filename := filepath.Join(t.TempDir(), "main.trb")
 	writeTRBModeFile(t, filename, `def read(mut calls: Array<Integer>): Array<Integer>?
 	calls[0] += 1
@@ -196,11 +210,11 @@ def main()
 	nested(items)
 end
 `)
-	for mode, absent := range map[string]string{"go": "<nil>", "typescript": "null"} {
+	for _, mode := range []string{"go", "typescript", "ruby"} {
 		t.Run(mode, func(t *testing.T) {
 			requireWebServerRuntime(t, mode)
 			status, stdout, stderr := runTRBModeCommand("run", "--mode", mode, filename)
-			if status != 0 || stderr != "" || stdout != "[1, -2]\n"+absent+"\n2\n[1, "+absent+"]\n" {
+			if status != 0 || stderr != "" || stdout != "[1, -2]\nnil\n2\n[1, nil]\n" {
 				t.Fatalf("status=%d stdout=%q stderr=%s", status, stdout, stderr)
 			}
 		})
@@ -208,6 +222,46 @@ end
 }
 
 func TestDynamicArrayOutput(t *testing.T) {
+	t.Run("go/bytes", func(t *testing.T) {
+		requireWebServerRuntime(t, "go")
+		filename := filepath.Join(t.TempDir(), "main.trb")
+		writeTRBModeFile(t, filename, `def show<T>(value: T)
+	puts(value)
+end
+
+def optional<T>(value: T?)
+	puts(value)
+end
+
+def dynamic(value: Any)
+	puts(value)
+end
+
+def relay(value: Bytes?)
+	dynamic(value)
+	values: Array<Any> := ["ab".to_bytes(), value, [1, 2]]
+	puts(values)
+end
+
+def main()
+	show<Bytes>("ab".to_bytes())
+	show<Bytes?>("xy".to_bytes())
+	show<Bytes?>(nil)
+	optional<Bytes>("xy".to_bytes())
+	optional<Bytes>(nil)
+	dynamic("ab".to_bytes())
+	relay("xy".to_bytes())
+	relay(nil)
+end
+`)
+		status, stdout, stderr := runTRBModeCommand("run", "--mode", "go", filename)
+		want := "[97 98]\n[120 121]\nnil\n[120 121]\nnil\n[97 98]\n" +
+			"[120 121]\n[[97 98], [120 121], [1, 2]]\nnil\n[[97 98], nil, [1, 2]]\n"
+		if status != 0 || stderr != "" || stdout != want {
+			t.Fatalf("status=%d stdout=%q want=%q stderr=%s", status, stdout, want, stderr)
+		}
+	})
+
 	filename := filepath.Join(t.TempDir(), "main.trb")
 	writeTRBModeFile(t, filename, `def scalar<T>(value: T)
 	puts(value)

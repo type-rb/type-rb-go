@@ -1472,6 +1472,8 @@ func (p *Parser) parseMethod() ast.Statement {
 		// formatter will normalize them to parentheses.
 		m.Parameters = p.parseParameters(line[i:])
 		i = len(line)
+	} else {
+		p.errorAt(line[i-1].Span, "expected ( after method name")
 	}
 	if !p.parseMethodResultAndEffects(m, line[i:]) {
 		p.errorAt(spanOf(line[i:]), "method signature may only contain an optional return type written as : Type")
@@ -2138,6 +2140,70 @@ func (p *Parser) consumeTerminator(name string) (string, token.Span) {
 	return headerWithoutComment(text), span
 }
 
+// ContinuesExpression reports whether the physical line ends in a binary
+// operator. A closing type argument list and a block parameter delimiter
+// both finish their own syntax rather than requesting another operand.
+func ContinuesExpression(line []token.Token) bool {
+	for len(line) > 0 {
+		kind := line[len(line)-1].Kind
+		if kind != token.Comment && kind != token.Newline && kind != token.EOF {
+			break
+		}
+		line = line[:len(line)-1]
+	}
+	if len(line) < 2 {
+		return false
+	}
+	last := line[len(line)-1]
+	if last.Kind != token.Operator {
+		return false
+	}
+	if _, ok := precedences[last.Lexeme]; !ok {
+		return false
+	}
+	switch last.Lexeme {
+	case ">", ">>":
+		// Skip balanced parameter lists inside function types. An unmatched
+		// opening delimiter bounds the expression containing this operator.
+		depth, nested := 0, 0
+		for i := len(line) - 1; i > 0; i-- {
+			switch line[i].Lexeme {
+			case ")", "]", "}":
+				nested++
+				continue
+			case "(", "[", "{":
+				if nested == 0 {
+					return true
+				}
+				nested--
+				continue
+			}
+			if nested != 0 {
+				continue
+			}
+			switch line[i].Lexeme {
+			case ">", ">>":
+				depth += len(line[i].Lexeme)
+			case "<":
+				depth--
+				if depth == 0 {
+					return line[i-1].Kind != token.Identifier || line[i-1].Span.End.Offset != line[i].Span.Start.Offset
+				}
+			case "=", ":=", "&&", "||", ";":
+				return true
+			}
+		}
+	case "|", "||":
+		for i, t := range line[:len(line)-1] {
+			if (t.Lexeme == "do" || t.Lexeme == "{" || t.Lexeme == "catch") &&
+				(line[i+1].Lexeme == "|" || line[i+1].Lexeme == "||") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (p *Parser) logicalLine(from int) (start, end, next int, comment string) {
 	start = from
 	end = from
@@ -2147,9 +2213,17 @@ func (p *Parser) logicalLine(from int) (start, end, next int, comment string) {
 		if t.Kind == token.EOF {
 			break
 		}
-		if t.Kind == token.Comment && depth == 0 {
-			comment = t.Lexeme
-			for end < len(p.tokens) && p.tokens[end].Kind != token.Newline && p.tokens[end].Kind != token.EOF {
+		if depth == 0 && (t.Kind == token.Newline || t.Kind == token.Comment) {
+			if ContinuesExpression(p.tokens[start:end]) {
+				// Keep trivia in the source span, but look for the next operand
+				// only once even across a run of comment and blank lines.
+				for end < len(p.tokens) && (p.tokens[end].Kind == token.Newline || p.tokens[end].Kind == token.Comment) {
+					end++
+				}
+				continue
+			}
+			if t.Kind == token.Comment {
+				comment = t.Lexeme
 				end++
 			}
 			break
@@ -2161,9 +2235,6 @@ func (p *Parser) logicalLine(from int) (start, end, next int, comment string) {
 			if depth > 0 {
 				depth--
 			}
-		}
-		if t.Kind == token.Newline && depth == 0 {
-			break
 		}
 		if t.Lexeme == ";" && depth == 0 {
 			break

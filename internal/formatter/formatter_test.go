@@ -666,6 +666,14 @@ func TestFormatIfExpressionUsesCanonicalIndentationAndPreservesComments(t *testi
 }
 
 func TestFormatConditionalExpressionAndTransfers(t *testing.T) {
+	if _, diagnostics := Format([]byte("def main\nend\n")); len(diagnostics) == 0 {
+		t.Fatal("formatted an omitted parameter list")
+	}
+	multiline := []byte("def main()\n\tvalue := 1 +\n\t\t2 +\n\t\t3\n\tready := value > 0 &&\n\t\tvalue != 1\n\tputs(ready)\nend\n")
+	if actual, diagnostics := Format(multiline); len(diagnostics) != 0 || !bytes.Equal(actual, multiline) {
+		t.Fatalf("continuation: %q %v", actual, diagnostics)
+	}
+
 	source := []byte("def choose(ready:Boolean):String\nlabel:=ready?()?\"ready\":\"waiting\"\nreturn label if ready\nwhile ready\nnext if false\nbreak if true\nend\nreturn \"waiting\"\nend\n")
 	want := "def choose(ready: Boolean): String\n\tlabel := ready?() ? \"ready\" : \"waiting\"\n\treturn label if ready\n\twhile ready\n\t\tnext if false\n\t\tbreak if true\n\tend\n\treturn \"waiting\"\nend\n"
 	formatted, diagnostics := Format(source)
@@ -851,5 +859,41 @@ func TestFormatLiteralTypesAndDiscriminantCase(t *testing.T) {
 	formattedAgain, diagnostics := Format(formatted)
 	if len(diagnostics) > 0 || !bytes.Equal(formatted, formattedAgain) {
 		t.Fatalf("literal type formatting is not idempotent:\n%s\ndiags=%v", formattedAgain, diagnostics)
+	}
+}
+
+func TestFormatContinuationTriviaAndGenericClosers(t *testing.T) {
+	want := `alias Mixed = Integer |
+	String
+record Handler
+	run: Array<(Integer) -> String>
+	name: String
+end
+def tasks(): Array<() -> Void>
+	return []
+end
+def main()
+	a := 1 + # trailing
+		# note
+		2
+	b := a *
+
+		3
+	puts(b)
+end
+`
+	source := []byte(strings.ReplaceAll(want, "\t", ""))
+	if actual := ReindentPartial(source); string(actual) != want {
+		t.Errorf("interactive indentation: %q", actual)
+	}
+	if got := NextLineIndent([]byte("def main()\na := 1 + # trailing\n# note\n\n")); got != "\t\t" {
+		t.Errorf("next line indentation: %q", got)
+	}
+	for pass := 1; pass <= 2; pass++ {
+		formatted, diagnostics := Format(source)
+		if len(diagnostics) != 0 || string(formatted) != want {
+			t.Fatalf("pass %d: %q %v", pass, formatted, diagnostics)
+		}
+		source = formatted
 	}
 }

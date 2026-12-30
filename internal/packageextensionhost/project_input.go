@@ -2,6 +2,7 @@ package packageextensionhost
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -423,6 +424,9 @@ func (r projectInputResolver) typeUse(modulePath, namespace string, ref ast.Type
 }
 
 func (r projectInputResolver) resolveRepresentation(modulePath, namespace string, typ packageextension.Type, visiting map[string]bool, generated bool) (packageextension.Type, bool) {
+	// The wire representation must not overwrite nominal arguments in the
+	// authored or resolved schema retained for documentation providers.
+	typ.Arguments = slices.Clone(typ.Arguments)
 	foundNewtype := false
 	for index := range typ.Arguments {
 		resolved, found := r.resolveRepresentation(modulePath, namespace, typ.Arguments[index], cloneBoolMap(visiting), generated)
@@ -508,6 +512,7 @@ func (r projectInputResolver) attachDefinitions(modulePath, namespace string, ty
 }
 
 func (r projectInputResolver) resolveType(modulePath, namespace string, typ packageextension.Type, visiting map[string]bool, generated bool) (packageextension.Type, []packageextension.ProjectDeclarationReference) {
+	typ.Arguments = slices.Clone(typ.Arguments)
 	for index := range typ.Arguments {
 		resolved, _ := r.resolveType(modulePath, namespace, typ.Arguments[index], cloneBoolMap(visiting), generated)
 		typ.Arguments[index] = resolved

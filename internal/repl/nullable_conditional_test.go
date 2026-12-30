@@ -14,10 +14,10 @@ func TestRunNullableConditionalClearsStaleFlow(t *testing.T) {
 		} {
 			t.Run(mode+"/"+branch[:2], func(t *testing.T) {
 				input := "mut value: String? := nil\nvalue = \"kept\"\n" + branch +
-					"\n:type value\nvalue == nil\nvalue.size()\nvalue = \"again\"\nvalue.size()\n:quit\n"
+					"\n:type value\nvalue == nil\nvalue != nil && true ? value.size() : 9\nvalue.size()\nvalue = \"again\"\nvalue.size()\n:quit\n"
 				var stdout, stderr bytes.Buffer
 				err := Run(Options{Mode: mode, Stdin: strings.NewReader(input), Stdout: &stdout, Stderr: &stderr, Compile: conditionalSessionCompiler(mode)})
-				want := "nil : String? [mut]\n\"kept\" : String? [mut]\nnil : Nil [mut]\nString?\ntrue : Boolean\n\"again\" : String? [mut]\n5 : Integer\n"
+				want := "nil : String? [mut]\n\"kept\" : String? [mut]\nnil : Nil [mut]\nString?\ntrue : Boolean\n9 : Integer\n\"again\" : String? [mut]\n5 : Integer\n"
 				if err != nil || stdout.String() != want || !strings.Contains(stderr.String(), "type String? has no member size") || len(strings.Split(strings.TrimSpace(stderr.String()), "\n")) != 1 {
 					t.Fatalf("err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
 				}

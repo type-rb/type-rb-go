@@ -3770,6 +3770,36 @@ end
 }
 
 func TestDivergingControlFlowExpressionsAcrossAvailableBackendsAndREPL(t *testing.T) {
+	runPortableExecutionCase(t, `def pick(flag: Boolean): Integer?
+  x: Integer? := if flag
+    nil
+  else
+    2
+  end
+  return x
+end
+def values(flag: Boolean): Array<Integer>
+  return case flag ? 1 : 0
+  when 1
+    []
+  else
+    [1]
+  end
+end
+def length(items: Array<Integer>): Integer
+  return items.size()
+end
+def main()
+  puts(length(true ? [] : [1]))
+  puts(pick(true) == nil)
+  puts(pick(false))
+  puts(1 +
+    2)
+  puts(values(true).size())
+  puts(values(false).size())
+end
+`, "0\ntrue\n2\n3\n0\n1\n", "")
+
 	definitions := `enum Outcome
 	Found(value: String)
 	Missing
@@ -6654,6 +6684,42 @@ func TestRunCompilerOwnedJSONAcrossAvailableBackends(t *testing.T) {
 }
 
 func TestRunTypedJSONRecordCodecsAcrossAvailableBackends(t *testing.T) {
+	runPortableExecutionCase(t, `import trb/std/json
+record Reading
+  z: Integer
+  a: Float @json("amount")
+end
+record Envelope
+  z: Boolean
+  data: Reading @json("first")
+end
+def report()
+  item := Reading.new(z: 1, a: 8.0)
+  text := JSON.encode(Envelope.new(z: true, data: item)) catch |_error|
+    return
+  end
+  puts(text)
+end
+def main()
+  report()
+end
+`, `{"first":{"amount":8,"z":1},"z":true}
+`, "")
+
+	runPortableExecutionCase(t, `import trb/std/json
+record Sample
+  z: Float
+  data: Hash<String, Float> @json("a")
+end
+def main()
+  data := {"2" => 8.0, "10" => 0.0000001, "😀" => 1.5, "" => 0.000001, "b" => 1000000000000000000000.0, "a" => 100000000000000000000.0}
+  text := JSON.encode(Sample.new(z: -0.0, data: data)) catch |_error|
+    return
+  end
+  puts(text)
+end
+`, "{\"a\":{\"10\":1e-7,\"2\":8,\"a\":100000000000000000000,\"b\":1e+21,\"\":0.000001,\"😀\":1.5},\"z\":0}\n", "")
+
 	for _, mode := range []string{"go", "ruby", "typescript"} {
 		if mode == "ruby" {
 			if _, err := exec.LookPath("ruby"); err != nil {
@@ -9245,4 +9311,48 @@ end
 			t.Fatalf("unexpected %s trb/web path output: want %q, got %q", mode, want.String(), stdout.String())
 		}
 	}
+}
+
+func TestExplicitAnyBranchResults(t *testing.T) {
+	runPortableExecutionCase(t, `def show(x: Any)
+  puts(x)
+end
+def choose(flag: Boolean): Any
+  return case flag ? 1 : 0
+  when 1
+    7
+  else
+    "other"
+  end
+end
+def main()
+  a: Any := false ? 1 : nil
+  b: Any := if false
+    1
+  else
+    "text"
+  end
+  puts(a)
+  puts(b)
+  show(false ? 1 : nil)
+  show(false ? 1 : "x")
+  puts(choose(true))
+  puts(choose(false))
+end
+`, "nil\ntext\nnil\nx\n7\nother\n", "")
+}
+
+func TestContinuedOperatorsWithComments(t *testing.T) {
+	runPortableExecutionCase(t, `def main()
+  a := 1 + # trailing
+    2
+  b := a *
+    # note
+    3
+  c := b -
+
+    4
+  puts(c)
+end
+`, "5\n", "")
 }

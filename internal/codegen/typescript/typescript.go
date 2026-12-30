@@ -3649,9 +3649,53 @@ func (g *generator) tsJSONParse(call *ir.Call, argument string, comments bool) s
 	return g.qualifyOwnedJSON("((): " + resultType + " => { let __trbSource = " + argument + "; " + strip + "const syntaxError = (error: unknown): JSON.Error => { const message = error instanceof Error ? error.message : String(error); const lineMatch = message.match(/line (\\d+)/i); const columnMatch = message.match(/column (\\d+)/i); let line: number | null = lineMatch === null ? null : Number.parseInt(lineMatch[1]!, 10); let column: number | null = columnMatch === null ? null : Number.parseInt(columnMatch[1]!, 10); if (line === null || column === null) { const positionMatch = message.match(/position (\\d+)/i); if (positionMatch !== null) { const position = Number.parseInt(positionMatch[1]!, 10); const prefix = __trbSource.slice(0, position); const lines = prefix.split(\"\\n\"); line = lines.length; column = Array.from(lines[lines.length - 1]!).length + 1; } } return { kind: JSON.ErrorKind.Syntax, message, path: \"\", line, column }; }; let raw: unknown; try { raw = globalThis.JSON.parse(__trbSource); } catch (error) { return Result.Err<JSON.Value, JSON.Error>(syntaxError(error)); } const decodeError = (path: string, message: string): JSON.Error => ({ kind: JSON.ErrorKind.Decode, message, path, line: null, column: null }); const failure = (error: JSON.Error): never => { throw { __trbJSONError: true, error }; }; const convert = (value: unknown, path: string): JSON.Value => { if (value === null) { return JSON.Value.Null; } if (typeof value === \"boolean\") { return JSON.Value.Boolean(value); } if (typeof value === \"number\") { if (!Number.isFinite(value)) { return failure(decodeError(path, \"JSON number is not finite\")); } if (Number.isInteger(value)) { if (!Number.isSafeInteger(value)) { return failure(decodeError(path, \"JSON integer is outside the portable range\")); } return JSON.Value.Integer(value); } return JSON.Value.Float(value); } if (typeof value === \"string\") { return JSON.Value.String(value); } if (Array.isArray(value)) { return JSON.Value.Array(value.map((item, index) => convert(item, path + \"/\" + String(index)))); } if (typeof value === \"object\") { const fields: Record<string, JSON.Value> = {}; for (const [key, item] of Object.entries(value)) { const escaped = key.replaceAll(\"~\", \"~0\").replaceAll(\"/\", \"~1\"); fields[key] = convert(item, path + \"/\" + escaped); } return JSON.Value.Object(fields); } return failure(decodeError(path, \"unsupported JSON value\")); }; try { return Result.Ok<JSON.Value, JSON.Error>(convert(raw, \"\")); } catch (error) { if (typeof error === \"object\" && error !== null && (error as any).__trbJSONError === true) { return Result.Err<JSON.Value, JSON.Error>((error as any).error as JSON.Error); } return Result.Err<JSON.Value, JSON.Error>(syntaxError(error)); } })()")
 }
 
+// Emit objects directly: property enumeration would reorder array-index
+// keys. Unicode scalar order is UTF-8 byte order for valid strings.
+func tsJSONWriter(jsonValue string) string {
+	return `  const quote = globalThis.JSON.stringify;
+  const compare = (a: string, b: string): number => {
+    for (let i = 0; i < a.length && i < b.length;) {
+      const x = a.codePointAt(i)!, y = b.codePointAt(i)!;
+      if (x !== y) return x - y;
+      i += x > 65535 ? 2 : 1;
+    }
+    return a.length - b.length;
+  };
+  const convert = (value: ` + jsonValue + `, path: string): string => {
+    switch (value.kind) {
+      case "Null": return "null";
+      case "Boolean": case "String": return quote(value.value);
+      case "Integer":
+        if (!Number.isSafeInteger(value.value)) return failure(path, "JSON integer is outside the portable range");
+        return quote(value.value);
+      case "Float":
+        if (!Number.isFinite(value.value)) return failure(path, "JSON Float must be finite");
+        return quote(value.value);
+      case "Array": return "[" + value.value.map((item, index) => convert(item, path + "/" + String(index))).join(",") + "]";
+      case "Object": {
+        const fields = Object.entries(value.value).map(([key, item]) => {
+          const escaped = key.replaceAll("~", "~0").replaceAll("/", "~1");
+          return {key, text: quote(key) + ":" + convert(item, path + "/" + escaped)};
+        });
+        return "{" + fields.sort((a, b) => compare(a.key, b.key)).map(field => field.text).join(",") + "}";
+      }
+    }
+  };
+`
+}
+
 func (g *generator) tsJSONStringify(call *ir.Call, argument string) string {
 	resultType := g.tsType(call.ExprType())
-	return g.qualifyOwnedJSON("((): " + resultType + " => { const encodeError = (path: string, message: string): JSON.Error => ({ kind: JSON.ErrorKind.Encode, message, path, line: null, column: null }); const failure = (error: JSON.Error): never => { throw { __trbJSONError: true, error }; }; const convert = (value: JSON.Value, path: string): unknown => { switch (value.kind) { case \"Null\": return null; case \"Boolean\": return value.value; case \"Integer\": if (!Number.isSafeInteger(value.value)) { return failure(encodeError(path, \"JSON integer is outside the portable range\")); } return value.value; case \"Float\": if (!Number.isFinite(value.value)) { return failure(encodeError(path, \"JSON Float must be finite\")); } return value.value; case \"String\": return value.value; case \"Array\": return value.value.map((item, index) => convert(item, path + \"/\" + String(index))); case \"Object\": { const fields: Record<string, unknown> = {}; for (const [key, item] of Object.entries(value.value)) { const escaped = key.replaceAll(\"~\", \"~0\").replaceAll(\"/\", \"~1\"); fields[key] = convert(item, path + \"/\" + escaped); } return fields; } } }; try { return Result.Ok<string, JSON.Error>(globalThis.JSON.stringify(convert(" + argument + ", \"\"))); } catch (error) { if (typeof error === \"object\" && error !== null && (error as any).__trbJSONError === true) { return Result.Err<string, JSON.Error>((error as any).error as JSON.Error); } const message = error instanceof Error ? error.message : String(error); return Result.Err<string, JSON.Error>(encodeError(\"\", message)); } })()")
+	return g.qualifyOwnedJSON(`((): ` + resultType + ` => {
+  const encodeError = (path: string, message: string): JSON.Error => ({ kind: JSON.ErrorKind.Encode, message, path, line: null, column: null });
+  const failure = (path: string, message: string): never => { throw { __trbJSONError: true, error: encodeError(path, message) }; };
+  ` + tsJSONWriter("JSON.Value") + `
+  try { return Result.Ok<string, JSON.Error>(convert(` + argument + `, "")); }
+  catch (error) {
+    if (typeof error === "object" && error !== null && (error as any).__trbJSONError === true) return Result.Err<string, JSON.Error>((error as any).error);
+    return Result.Err<string, JSON.Error>(encodeError("", error instanceof Error ? error.message : String(error)));
+  }
+})()`)
 }
 
 func (g *generator) qualifyOwnedJSON(value string) string {
