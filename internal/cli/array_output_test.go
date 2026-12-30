@@ -316,3 +316,41 @@ end
 		})
 	}
 }
+
+func TestPortableFloatArrayOutput(t *testing.T) {
+	runPortableExecutionCase(t, `import trb/std/io
+
+def show(values: Array<Float>?)
+	IO.puts(values)
+end
+
+def union(values: Array<Float> | String)
+	puts(values)
+end
+
+def main()
+	values: Array<Float> := [-0.0, 100000000000000000000.0, 0.00001]
+	puts(values)
+	puts([values, values])
+	show(values)
+	show(nil)
+	union(values)
+	union("plain")
+	nullable: Array<Float?> := [nil, -0.0, 0.00001]
+	puts(nullable)
+	mixed: Array<Float | String> := ["a", 0.00001, -0.0]
+	puts(mixed)
+	dynamic: Array<Any> := [0.00001, [0.00001], nil]
+	puts(dynamic)
+end
+`, `[0.0, 100000000000000000000.0, 0.00001]
+[[0.0, 100000000000000000000.0, 0.00001], [0.0, 100000000000000000000.0, 0.00001]]
+[0.0, 100000000000000000000.0, 0.00001]
+nil
+[0.0, 100000000000000000000.0, 0.00001]
+plain
+[nil, 0.0, 0.00001]
+["a", 0.00001, 0.0]
+[0.00001, [0.00001], nil]
+`, "")
+}

@@ -1901,7 +1901,7 @@ func (g *generator) expr(expression ir.Expression) string {
 		parts := make([]string, len(n.Arguments))
 		for i, argument := range n.Arguments {
 			parts[i] = g.expr(argument.Value)
-			if typ := g.nullableArrayArgument(argument.NullableTypeArgument); typ != "" {
+			if typ := g.nullableCallType(argument.NullableTypeArgument); typ != "" {
 				parts[i] = "func(v " + typ + ") *" + typ + " { if v == nil { return nil }; return &v }(" + parts[i] + ")"
 			}
 		}
@@ -2131,21 +2131,22 @@ func (g *generator) expr(expression ir.Expression) string {
 	}
 }
 
-// A concrete nullable Array uses its slice pointer for absence. A generic
-// T? uses *T even when T itself is a slice pointer. Adapt both boundaries
-// without boxing nil or evaluating an argument or result twice.
-func (g *generator) nullableArrayArgument(argument *types.Type) string {
+// A formal T? always uses *T. Adapt it only when the concrete type
+// already represents absence (arrays, class pointers and nullable T).
+// Wrapping the pointer preserves the identity of the underlying array.
+func (g *generator) nullableCallType(argument *types.Type) string {
 	if argument != nil {
-		t := g.identityAliases.expand(*argument)
-		if t.Kind == types.Array || g.identityAliases.arrays[t.Declaration] {
-			return g.goType(t)
+		optional := *argument
+		optional.Nullable = true
+		if typ := g.goType(*argument); typ == g.goType(optional) {
+			return typ
 		}
 	}
 	return ""
 }
 
 func (g *generator) genericCallResult(call *ir.Call, value string) string {
-	if typ := g.nullableArrayArgument(call.NullableReturn); typ != "" {
+	if typ := g.nullableCallType(call.NullableReturn); typ != "" {
 		return "func(v *" + typ + ") " + typ + " { if v == nil { return nil }; return *v }(" + value + ")"
 	}
 	return value

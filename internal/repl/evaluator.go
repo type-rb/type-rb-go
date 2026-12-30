@@ -3866,6 +3866,33 @@ func Inspect(value Value) string {
 	return fmt.Sprint(value.Data)
 }
 
+// Array elements in puts use the same Float spelling as a direct call.
+// Interactive inspection retains its own numeric display.
+func putsText(value Value, active map[*arrayValue]bool) string {
+	switch item := value.Data.(type) {
+	case float64:
+		return portableFloatText(item)
+	case *arrayValue:
+		if active[item] {
+			return "[...]"
+		}
+		if active == nil {
+			active = make(map[*arrayValue]bool)
+		}
+		active[item] = true
+		parts := make([]string, len(item.Items))
+		for i, element := range item.Items {
+			parts[i] = putsText(element, active)
+		}
+		delete(active, item)
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
+	if active != nil {
+		return Inspect(value)
+	}
+	return plain(value)
+}
+
 func plain(value Value) string {
 	if stringValue, ok := value.Data.(string); ok {
 		return stringValue
