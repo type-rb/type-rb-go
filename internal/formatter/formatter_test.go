@@ -861,3 +861,39 @@ func TestFormatLiteralTypesAndDiscriminantCase(t *testing.T) {
 		t.Fatalf("literal type formatting is not idempotent:\n%s\ndiags=%v", formattedAgain, diagnostics)
 	}
 }
+
+func TestFormatContinuationTriviaAndGenericClosers(t *testing.T) {
+	want := `alias Mixed = Integer |
+	String
+record Handler
+	run: Array<(Integer) -> String>
+	name: String
+end
+def tasks(): Array<() -> Void>
+	return []
+end
+def main()
+	a := 1 + # trailing
+		# note
+		2
+	b := a *
+
+		3
+	puts(b)
+end
+`
+	source := []byte(strings.ReplaceAll(want, "\t", ""))
+	if actual := ReindentPartial(source); string(actual) != want {
+		t.Errorf("interactive indentation: %q", actual)
+	}
+	if got := NextLineIndent([]byte("def main()\na := 1 + # trailing\n# note\n\n")); got != "\t\t" {
+		t.Errorf("next line indentation: %q", got)
+	}
+	for pass := 1; pass <= 2; pass++ {
+		formatted, diagnostics := Format(source)
+		if len(diagnostics) != 0 || string(formatted) != want {
+			t.Fatalf("pass %d: %q %v", pass, formatted, diagnostics)
+		}
+		source = formatted
+	}
+}

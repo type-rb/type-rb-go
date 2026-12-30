@@ -1201,9 +1201,10 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   TypeRB does not define a separate `nil?()` method. Equality for
   payload-bearing enums is reserved until one structural rule can be
   implemented identically by every backend.
-- A binary operator at the end of a line continues the expression on
-  the next line, even outside parentheses. An operator at the beginning
-  of a new line does not continue the preceding statement.
+- A binary operator at the end of a line continues the expression until
+  the next operand, even outside parentheses. Trailing comments, comment
+  lines and blank lines do not end the continuation. An operator at the
+  beginning of a new line does not continue the preceding statement.
 - `&&` and `||` accept two non-nullable `Boolean` values and
   return `Boolean`. Compound assignments apply the corresponding binary rule
   before checking that the result remains assignable to the mutable target.

@@ -104,9 +104,6 @@ func Complete(source string) bool {
 			}
 		}
 	}
-	for len(tokens) > 0 && (tokens[len(tokens)-1].Kind == token.EOF || tokens[len(tokens)-1].Kind == token.Newline) {
-		tokens = tokens[:len(tokens)-1]
-	}
 	return !parser.ContinuesExpression(tokens) && len(blockDepths) == 0 && len(delimiters) == 0 && !strings.HasSuffix(strings.TrimSpace(source), "\\")
 }
 

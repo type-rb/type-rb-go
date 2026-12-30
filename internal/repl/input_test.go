@@ -422,3 +422,25 @@ func TestCompleteConditionalTransfers(t *testing.T) {
 		}
 	}
 }
+
+func TestCompleteContinuationTriviaAndGenericClosers(t *testing.T) {
+	for _, source := range []string{
+		"n := 1 + # trailing", "n := 1 +\n# note\n\n", "n := 1 +\n\n",
+		"n := f<Integer>() >", "n := xs[0] >>", "alias Mixed = Integer |",
+	} {
+		if Complete(source) {
+			t.Errorf("expected another operand after %q", source)
+		}
+	}
+	for _, source := range []string{
+		"n := 1 + # trailing\n# note\n\n2", "# note +",
+		"alias F = Array<(Integer) -> String>", "alias F = Hash<String, Array<() -> Void>>",
+		// Framing must leave invalid type syntax to the parser, too.
+		"alias F = Array<(Integer) => String>",
+		"alias F = Array<(String?) -> Integer?>", "alias F = Array<() -> Hash<String, Integer>>",
+	} {
+		if !Complete(source) {
+			t.Errorf("unexpected continuation after %q", source)
+		}
+	}
+}

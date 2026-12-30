@@ -4630,3 +4630,28 @@ end
 		}
 	}
 }
+
+func TestGenericClosersEndDeclarations(t *testing.T) {
+	source := `record Handler
+  run: Array<(Integer) -> String>
+  name: String
+end
+interface Service
+  handlers(): Hash<String, Array<() -> Void>>
+  next(): Integer
+end
+def actions(): Array<() -> Void>
+  return []
+end
+def labels(): Hash<String, (Integer) -> String>
+  return {"a" => fn(n: Integer): String; return n.to_s(); end}
+end
+def main()
+  puts(labels().size())
+  puts(actions().size())
+end
+`
+	if _, err := Compile("handlers.trb", []byte(source), "go"); err != nil {
+		t.Fatal(err)
+	}
+}

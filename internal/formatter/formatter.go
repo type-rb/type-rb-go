@@ -323,7 +323,9 @@ func formatTokensWithSymbols(tokens []token.Token, symbols map[int]bool) []byte 
 		blank = false
 		for _, statement := range statements {
 			writeStatement(&out, statement, &indent, &continuation, symbols, continued)
-			continued = continuation == 0 && parser.ContinuesExpression(statement)
+			if statement[0].Kind != token.Comment {
+				continued = continuation == 0 && parser.ContinuesExpression(statement)
+			}
 		}
 		if coveredLine > lineIndex {
 			lineIndex = coveredLine
@@ -418,7 +420,9 @@ func partialIndentation(tokens []token.Token, symbols map[int]bool) ([]int, int)
 			if continued {
 				level++
 			}
-			continued = continuation == 0 && parser.ContinuesExpression(statement)
+			if statement[0].Kind != token.Comment {
+				continued = continuation == 0 && parser.ContinuesExpression(statement)
+			}
 			if statementIndex == 0 {
 				levels[lineIndex] = level
 			}

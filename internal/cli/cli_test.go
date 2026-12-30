@@ -9312,3 +9312,18 @@ end
 		}
 	}
 }
+
+func TestContinuedOperatorsWithComments(t *testing.T) {
+	runPortableExecutionCase(t, `def main()
+  a := 1 + # trailing
+    2
+  b := a *
+    # note
+    3
+  c := b -
+
+    4
+  puts(c)
+end
+`, "5\n", "")
+}
