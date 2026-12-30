@@ -63,6 +63,10 @@ func TestAssertionValuesUseAuthoredNamesAcrossBackends(t *testing.T) {
 			fullCycleRow := "[" + strings.Repeat(nodeDisplay+", ", 15) + nodeDisplay + "]"
 			partialCycleRow := "[" + strings.Repeat(nodeDisplay+", ", 3) + strings.Repeat("..., ", 12) + "...]"
 			expected := map[string]string{
+				"absent flag":           "expected nil to be false",
+				"absent union":          "expected nil to be true",
+				"opposite flag":         "expected false to be true",
+				"present flag":          "expected true to be nil",
 				"cycle budget":          "expected [" + strings.Repeat(fullCycleRow+", ", 5) + partialCycleRow + ", " + strings.Repeat("..., ", 9) + "...] to be nil",
 				"imported names":        "expected left/model::Labelled(value: 1) to be nil",
 				"other imported name":   "expected right/model::Labelled(value: 2) to be nil",
@@ -123,18 +127,18 @@ func TestAssertionValuesUseAuthoredNamesAcrossBackends(t *testing.T) {
 					}
 					failures++
 				case "test_passed":
-					if event.Name != "Values / continued" {
+					if event.Name != "Values / continued" && event.Name != "Values / optional flags" {
 						t.Errorf("unexpected pass: %+v", event)
 					}
 					passes++
 				case "test_summary":
-					if event.Total != len(expected)+1 || event.Failed != len(expected) {
+					if event.Total != len(expected)+2 || event.Failed != len(expected) {
 						t.Errorf("summary: %+v", event)
 					}
 					summaries++
 				}
 			}
-			if failures != len(expected) || passes != 1 || summaries != 1 {
+			if failures != len(expected) || passes != 2 || summaries != 1 {
 				t.Fatalf("events=%d failures,%d passes,%d summaries\n%s\n%s", failures, passes, summaries, stdout.String(), stderr.String())
 			}
 		})

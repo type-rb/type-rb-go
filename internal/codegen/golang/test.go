@@ -132,7 +132,14 @@ func (g *generator) testRuntimeSupport() {
 	g.line(`}`)
 	g.line(`func trbTestAssertEqual(actual any, expected any, path string, line int, column int) { if !reflect.DeepEqual(actual, expected) { panic(trbTestFailure{path, line, column, fmt.Sprintf("expected %s to equal %s", trbTestInspect(actual), trbTestInspect(expected))}) } }`)
 	g.line(`func trbTestAssertNotEqual(actual any, expected any, path string, line int, column int) { if reflect.DeepEqual(actual, expected) { panic(trbTestFailure{path, line, column, fmt.Sprintf("expected %s not to equal %s", trbTestInspect(actual), trbTestInspect(expected))}) } }`)
-	g.line(`func trbTestAssertTrue(actual any, path string, line int, column int) { if value, ok := actual.(bool); !ok || !value { panic(trbTestFailure{path, line, column, fmt.Sprintf("expected %s to be true", trbTestInspect(actual))}) } }`)
-	g.line(`func trbTestAssertFalse(actual any, path string, line int, column int) { if value, ok := actual.(bool); !ok || value { panic(trbTestFailure{path, line, column, fmt.Sprintf("expected %s to be false", trbTestInspect(actual))}) } }`)
+	g.line(`func trbTestAssertBoolean(actual any, expected bool, path string, line int, column int) {
+		value := reflect.ValueOf(actual)
+		for value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface { value = value.Elem() }
+		if value.Kind() != reflect.Bool || value.Bool() != expected {
+			panic(trbTestFailure{path, line, column, fmt.Sprintf("expected %s to be %t", trbTestInspect(actual), expected)})
+		}
+	}`)
+	g.line(`func trbTestAssertTrue(actual any, path string, line int, column int) { trbTestAssertBoolean(actual, true, path, line, column) }`)
+	g.line(`func trbTestAssertFalse(actual any, path string, line int, column int) { trbTestAssertBoolean(actual, false, path, line, column) }`)
 	g.line(`func trbTestAssertNil(actual any, path string, line int, column int) { if actual == nil { return }; value := reflect.ValueOf(actual); if value.Kind() == reflect.Ptr && value.IsNil() { return }; panic(trbTestFailure{path, line, column, fmt.Sprintf("expected %s to be nil", trbTestInspect(actual))}) }`)
 }
