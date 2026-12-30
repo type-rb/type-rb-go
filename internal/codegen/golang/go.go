@@ -76,6 +76,7 @@ type generator struct {
 	oidcRuntime       bool
 	arrayRuntime      bool
 	dynamicOutput     bool
+	genericAny        bool
 	iterableRuntime   bool
 	arrayIndexRuntime bool
 	recordSources     bool
@@ -242,6 +243,9 @@ func generatePass(program *ir.Program, projectNames *goProjectNames, ormRuntime 
 	}
 	if g.iterableRuntime {
 		g.iterableRuntimeSupport()
+	}
+	if g.genericAny {
+		g.genericAnySupport()
 	}
 	if g.dynamicOutput {
 		g.dynamicOutputSupport()
@@ -799,6 +803,29 @@ func (g *generator) returnExpr(expression ir.Expression) string {
 		return g.expr(expression)
 	}
 	return g.nonNullableToNullableExpr(conversion, g.returnType)
+}
+
+func (g *generator) genericAnyName() string {
+	return "trbGenericAny_" + naming.PrivateSuffix("generic-any:"+g.modulePath)
+}
+
+// A Go type parameter can hide an optional pointer inside an interface.
+// Keep reference-backed arrays and class instances intact. Bytes uses a
+// slice directly, so its optional pointer is storage for the value.
+func (g *generator) genericAnySupport() {
+	g.requireImport("reflect", "")
+	g.line(`func ` + g.genericAnyName() + `(value any) any {
+		ref := reflect.ValueOf(value)
+		if ref.Kind() != reflect.Pointer { return value }
+		if ref.IsNil() { return nil }
+		switch ref.Elem().Kind() {
+		case reflect.Struct:
+			return value
+		case reflect.Slice:
+			if _, bytes := value.(*[]byte); !bytes { return value }
+		}
+		return ref.Elem().Interface()
+	}`)
 }
 
 func (g *generator) nonNullableToNullableExpr(conversion *ir.Conversion, target types.Type) string {
@@ -1782,6 +1809,13 @@ func (g *generator) expr(expression ir.Expression) string {
 			// A typed nil pointer in an interface is not nil. Erase optional
 			// storage here, retaining the identity of reference-backed arrays.
 			if n.Kind == ir.NullableToAnyConversion {
+				if base.TypeParameter {
+					g.genericAny = true
+					if !n.Value.ExprType().Nullable {
+						return g.genericAnyName() + "(" + g.expr(n.Value) + ")"
+					}
+					payload = g.genericAnyName() + "(" + payload + ")"
+				}
 				return "func(value " + g.goType(n.Value.ExprType()) + ") any { if value == nil { return nil }; return " + payload + " }(" + g.expr(n.Value) + ")"
 			}
 			return "func(value " + g.goType(n.Value.ExprType()) + ") " + g.goType(n.ExprType()) + " { if value == nil { return nil }; var converted " + g.goType(targetBase) + " = " + payload + "; return &converted }(" + g.expr(n.Value) + ")"
@@ -2290,6 +2324,7 @@ func (g *generator) absorbRuntimeRequirements(child *generator) {
 	g.oidcRuntime = g.oidcRuntime || child.oidcRuntime
 	g.arrayRuntime = g.arrayRuntime || child.arrayRuntime
 	g.dynamicOutput = g.dynamicOutput || child.dynamicOutput
+	g.genericAny = g.genericAny || child.genericAny
 	g.iterableRuntime = g.iterableRuntime || child.iterableRuntime
 	g.arrayIndexRuntime = g.arrayIndexRuntime || child.arrayIndexRuntime
 	g.checkedInteger = g.checkedInteger || child.checkedInteger

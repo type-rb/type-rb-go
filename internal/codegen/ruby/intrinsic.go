@@ -96,7 +96,7 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 				g.outputRuntime = true
 				return "$stdout.puts(__trb_output_text(" + arguments[0] + "))"
 			}
-			if typ.Nullable || typ.Kind == types.Nil {
+			if typ.Nullable || typ.Kind == types.Nil || types.HasNullableAlternative(typ) {
 				return "$stdout.puts(->(value) { value.nil? ? \"nil\" : value }.call(" + arguments[0] + "))"
 			}
 		}

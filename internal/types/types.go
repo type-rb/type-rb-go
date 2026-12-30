@@ -471,6 +471,14 @@ func Equivalent(left, right Type) bool {
 	return true
 }
 
+// HasNullableAlternative distinguishes a union containing an optional
+// alternative (Integer | String?) from an optional union (Integer | String)?.
+func HasNullableAlternative(t Type) bool {
+	return t.Kind == Union && slices.ContainsFunc(t.Args, func(alternative Type) bool {
+		return alternative.Nullable || alternative.Kind == Nil
+	})
+}
+
 // HasAlternative reports whether a union includes an alternative of the given kind.
 // UnionOf flattens nested alternatives before backend selection.
 func HasAlternative(t Type, kind Kind) bool {

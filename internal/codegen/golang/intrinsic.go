@@ -151,7 +151,7 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 			if argumentType.Kind == types.Any || argumentType.TypeParameter || call.OutputRepresentation != nil && hasOptionalArray(argumentType) {
 				return "fmt.Println(" + g.dynamicOutputCall(arguments[0]) + ")"
 			}
-			if types.HasAlternative(argumentType, types.Array) || types.HasAlternative(argumentType, types.Float) {
+			if types.HasAlternative(argumentType, types.Array) || types.HasAlternative(argumentType, types.Float) || types.HasNullableAlternative(argumentType) {
 				return "fmt.Println(" + g.portableUnionString(arguments[0], argumentType, false) + ")"
 			}
 			if argumentType.Kind == types.Array {
@@ -1046,7 +1046,14 @@ func (g *generator) portableUnionString(value string, typ types.Type, element bo
 			cases.WriteString("case " + name + ": return " + g.portableArrayString("item", alternative) + "; ")
 		}
 	}
-	return "func(value any) string { switch item := value.(type) { " + cases.String() + " }; return fmt.Sprint(value) }(" + value + ")"
+	var dispatch string
+	if types.HasNullableAlternative(typ) {
+		dispatch = `if value == nil { return "nil" }; `
+	}
+	if cases.Len() > 0 {
+		dispatch += "switch item := value.(type) { " + cases.String() + " }; "
+	}
+	return "func(value any) string { " + dispatch + "return fmt.Sprint(value) }(" + value + ")"
 }
 
 func (g *generator) portableArrayString(value string, typ types.Type) string {
