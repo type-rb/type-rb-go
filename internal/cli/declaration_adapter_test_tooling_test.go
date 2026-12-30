@@ -163,8 +163,6 @@ func writeAdapterTestFixture(t *testing.T, nativeCommand []string) (string, stri
 	config.PackageManagement = project.ExternalPackages
 	config.TypeScript.Runtime = project.TypeScriptRuntimeBrowser
 	config.Packages["acme/ui-types"] = project.PackageRequirement{Path: ".."}
-	copyFiles := false
-	config.CopyFiles = &copyFiles
 	if err := config.Save(); err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,6 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/type-rb/type-rb-go/internal/ast"
@@ -921,7 +920,16 @@ func (c *CLI) runBuild(args []string) error {
 	outDirFlag := flags.String("out-dir", "", "override config outDir")
 	flags.StringVar(outDirFlag, "o", "", "override config outDir")
 	stdout := flags.Bool("stdout", false, "write one compiled file to stdout")
-	copyFlag := flags.String("copy", "", "override config copyFiles (true or false)")
+	var disableCopy bool
+	flags.BoolFunc("no-copy", "skip configured project files", func(string) error {
+		// BoolFunc also accepts inline values. Inspect only the option just
+		// consumed so that paths and other option arguments remain untouched.
+		if strings.Contains(args[len(args)-flags.NArg()-1], "=") {
+			return errors.New("--no-copy takes no value")
+		}
+		disableCopy = true
+		return nil
+	})
 	compile := flags.Bool("compile", false, "produce an executable with the target toolchain")
 	debug := flags.Bool("debug", false, "include source-level debugger information in an executable")
 	outfile := flags.String("outfile", "", "executable output path relative to the project or entry directory")
@@ -964,16 +972,16 @@ func (c *CLI) runBuild(args []string) error {
 			return fmt.Errorf("--compile is supported only for mode go; selected mode is %s", config.Mode)
 		}
 		if sourceGraph != nil {
-			if *stdout || *copyFlag != "" || *outDirFlag != "" {
-				return errors.New("--compile cannot be combined with --stdout, --copy, or --out-dir")
+			if *stdout || disableCopy || *outDirFlag != "" {
+				return errors.New("--compile cannot be combined with --stdout, --no-copy, or --out-dir")
 			}
 			return c.buildGoFileRootExecutable(config, sourceGraph, *outfile, *debug)
 		}
 		if len(paths) != 0 {
 			return errors.New("--compile builds the configured project and does not accept source paths")
 		}
-		if *stdout || *copyFlag != "" || *outDirFlag != "" {
-			return errors.New("--compile cannot be combined with --stdout, --copy, or --out-dir")
+		if *stdout || disableCopy || *outDirFlag != "" {
+			return errors.New("--compile cannot be combined with --stdout, --no-copy, or --out-dir")
 		}
 		return c.buildGoExecutable(config, *outfile, *debug)
 	}
@@ -991,7 +999,7 @@ func (c *CLI) runBuild(args []string) error {
 	outDir := config.OutputPath()
 	if *outDirFlag != "" {
 		if filepath.IsAbs(*outDirFlag) {
-			outDir = *outDirFlag
+			outDir = filepath.Clean(*outDirFlag)
 		} else {
 			outDir = filepath.Join(config.Root, *outDirFlag)
 		}
@@ -1019,11 +1027,6 @@ func (c *CLI) runBuild(args []string) error {
 	support, err := compiledSupportFiles(config, compiled)
 	if err != nil {
 		return err
-	}
-	type built struct {
-		input  string
-		output string
-		data   []byte
 	}
 	artifacts := make([]built, 0, len(files))
 	selected := map[string]bool{}
@@ -1079,34 +1082,67 @@ func (c *CLI) runBuild(args []string) error {
 			return err
 		}
 	}
-	copyFiles := config.ShouldCopyFiles()
-	if *copyFlag != "" {
-		copyFiles, err = strconv.ParseBool(*copyFlag)
+	patterns := config.CopyFiles
+	if disableCopy {
+		patterns = nil
+	}
+	var reserved []string
+	needsModule := config.Mode == "go" && config.ManagesPackages()
+	for _, name := range compiledNames {
+		if len(compiled[name].NativeDependencies) > 0 {
+			needsModule = true
+		}
+		relative, _ := generatedRelative(config, name, compiled[name])
+		relative = filepath.ToSlash(relative)
+		reserved = append(reserved, relative)
+		// A static file with the other extension can shadow the same module.
+		if config.Mode == "typescript" && (strings.HasSuffix(relative, ".ts") || strings.HasSuffix(relative, ".tsx")) {
+			stem := strings.TrimSuffix(relative, filepath.Ext(relative))
+			reserved = append(reserved, stem+".ts", stem+".tsx")
+		}
+	}
+	// A managed module must resolve imports even when no static files
+	// are selected. Generate its manifest as part of the source tree.
+	if config.Mode == "typescript" && config.ManagesPackages() && outDir != config.Root {
+		data, err := os.ReadFile(manifest)
 		if err != nil {
-			return fmt.Errorf("--copy: %w", err)
-		}
-	}
-	if fullProjectBuild {
-		if err := cleanBuildOutput(config, outDir); err != nil {
 			return err
 		}
+		artifacts = append(artifacts, built{input: manifest, output: filepath.Join(outDir, "package.json"), data: data})
 	}
-	if copyFiles {
-		if err := copyProjectFiles(config.Root, outDir); err != nil {
+	if needsModule {
+		reserved = append(reserved, "go.mod")
+	}
+	if err := publishSourceTree(config.Root, outDir, patterns, artifacts, reserved, fullProjectBuild, func(stage string) error {
+		if !needsModule {
+			return nil
+		}
+		// Seed the build from the just-generated module, or retain directives
+		// and newer requirements from the caller's external module.
+		module := filepath.Join(outDir, "go.mod")
+		if config.ManagesPackages() {
+			module = manifest
+		}
+		if info, err := os.Lstat(module); err == nil {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("cannot update %s", module)
+			}
+			data, err := os.ReadFile(module)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(stage, "go.mod"), data, 0600); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		return writeCompiledGoDependencies(config, stage, compiled)
+	}); err != nil {
+		return err
 	}
 	for _, artifact := range artifacts {
-		if err := os.MkdirAll(filepath.Dir(artifact.output), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(artifact.output, artifact.data, 0o644); err != nil {
-			return err
-		}
 		fmt.Fprintf(c.Stdout, "%s -> %s\n", artifact.input, artifact.output)
-	}
-	if err := writeCompiledGoDependencies(config, outDir, compiled); err != nil {
-		return err
 	}
 	if manifest != "" {
 		fmt.Fprintf(c.Stdout, "packages -> %s\n", manifest)
@@ -3198,47 +3234,6 @@ func productionTRBFiles(files []string) []string {
 		}
 	}
 	return result
-}
-
-func copyProjectFiles(root, outDir string) error {
-	outAbs, _ := filepath.Abs(outDir)
-	rootAbs, _ := filepath.Abs(root)
-	return filepath.WalkDir(rootAbs, func(name string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		absolute, _ := filepath.Abs(name)
-		if entry.IsDir() {
-			legacyGenerated := strings.HasPrefix(entry.Name(), "trb-run-") || strings.HasPrefix(entry.Name(), "trb-test-")
-			if name != rootAbs && (entry.Name() == ".git" || entry.Name() == ".trb" || entry.Name() == "node_modules" || legacyGenerated || absolute == outAbs) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if filepath.Ext(name) == ".trb" || entry.Type()&os.ModeSymlink != 0 {
-			return nil
-		}
-		rel, err := filepath.Rel(rootAbs, absolute)
-		if err != nil {
-			return err
-		}
-		destination := filepath.Join(outAbs, rel)
-		if destination == absolute {
-			return nil
-		}
-		data, err := os.ReadFile(name)
-		if err != nil {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(destination, data, info.Mode().Perm())
-	})
 }
 
 func unique(items []string) []string {

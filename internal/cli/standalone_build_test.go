@@ -160,7 +160,7 @@ func TestBuildStandaloneGoExecutableRejectsSourceOutputFlags(t *testing.T) {
 	if err := os.WriteFile(entry, []byte("def main()\n\treturn\nend\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, flag := range []string{"--stdout", "--out-dir=generated", "--copy=true"} {
+	for _, flag := range []string{"--stdout", "--out-dir=generated", "--no-copy"} {
 		t.Run(flag, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			command := &CLI{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr}

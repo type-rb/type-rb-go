@@ -192,7 +192,7 @@ func TestCopyProjectFilesSkipsLegacyGeneratedWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := copyProjectFiles(root, output); err != nil {
+	if err := publishSourceTree(root, output, []string{"**"}, nil, nil, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(output, "README.md")); err != nil {
