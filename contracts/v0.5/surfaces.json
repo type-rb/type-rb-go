@@ -6556,6 +6556,7 @@
       "TestCommandSignalRelayForwardsInterruptAndWaits (internal/cli/child_process_test.go)",
       "TestCommonClassUnionFieldStoresAcrossTargetsAndREPL (internal/cli/union_field_assignment_test.go)",
       "TestCommonClassUnionLogicalAssignmentSkipsRightHandSide (internal/cli/union_field_assignment_test.go)",
+      "TestComparisonContinuationAfterLessThan (internal/cli/continuation_test.go)",
       "TestCompilerBootstrapSnapshotEmitsTheExperimentalV2Boundary (internal/cli/compiler_tooling_test.go)",
       "TestCompilerBootstrapSnapshotRejectsAnUnknownBoundaryVersion (internal/cli/compiler_tooling_test.go)",
       "TestCompilerBootstrapSnapshotSelectsTheV3AggregateBoundary (internal/cli/compiler_tooling_test.go)",
@@ -6997,6 +6998,7 @@
       "TestSelectedTestRootsShareOneCyclicInitialization (internal/cli/module_cycles_test.go)",
       "TestSelectedTestsInitializeOnlyTheirImportClosures (internal/cli/module_initialization_test.go)",
       "TestSingleQuotedStringsAcrossTargetsAndREPL (internal/cli/string_escape_test.go)",
+      "TestSpacedTypeClosers (internal/cli/continuation_test.go)",
       "TestStandaloneGoModulePreservesOfficialDependencyVersions (internal/cli/standalone_dependencies_test.go)",
       "TestStandaloneGoOIDCRunAndBuild (internal/cli/standalone_dependencies_test.go)",
       "TestStandaloneTRBModeSupportsAnalysisOnly (internal/cli/trb_mode_test.go)",
@@ -8461,6 +8463,7 @@
     "source": "internal/parser",
     "members": [
       "TestActivateRemainsContextualOutsideTheTopLevelCommandForm (internal/parser/import_test.go)",
+      "TestBinaryOperatorLineEndings (internal/parser/generic_delimiters_test.go)",
       "TestBraceBodiesPreserveStatementsCommentsAndOrigins (internal/parser/brace_body_test.go)",
       "TestBraceBodyRejectsMissingInnerTerminator (internal/parser/brace_body_test.go)",
       "TestControlExpressionSpanExcludesEnclosingCall (internal/parser/control_expression_tail_test.go)",
