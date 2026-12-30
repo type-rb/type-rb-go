@@ -475,3 +475,43 @@ hi
 ["x", 3, 0.00000001, ["a"]]
 `, "")
 }
+
+func TestExactDynamicCollectionLiterals(t *testing.T) {
+	runPortableExecutionCase(t, `def show(values: Array<Any>, row: Hash<String, Any>)
+	puts(values)
+	puts([row.fetch("n")])
+end
+
+def values(): Array<Any>
+	return [3, 0.5]
+end
+
+def row(): Hash<String, Any>
+	return {"f" => 0.5, "n" => 3}
+end
+
+def main()
+	a: Array<Any> := [0.5, 3]
+	h: Hash<String, Any> := {"n" => 3, "f" => 0.5}
+	show(a, h)
+	show([0.5, 3], {"f" => 0.5, "n" => 3})
+	show(values(), row())
+	rows: Array<Hash<String, Any>> := [{"n" => 3, "f" => 0.5}]
+	groups: Hash<String, Array<Any>> := {"items" => [0.5, 3]}
+	show(groups.fetch("items"), rows[0])
+	floats: Array<Float> := [0.5, 3]
+	puts(floats)
+	puts([0.5, 3])
+end
+`, `[0.5, 3]
+[3]
+[0.5, 3]
+[3]
+[3, 0.5]
+[3]
+[0.5, 3]
+[3]
+[0.5, 3.0]
+[0.5, 3.0]
+`, "")
+}

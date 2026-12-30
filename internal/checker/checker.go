@@ -9492,6 +9492,17 @@ func portableHashKey(typ types.Type) bool {
 	return typ.Kind == types.Never || !typ.Nullable && (typ.Kind == types.String || typ.Kind == types.Int)
 }
 
+// Literal inference may already have widened an Integer to the common
+// Float type. An explicit Any element instead receives the original value.
+// Recheck assignability so nullable storage still gets erased at this boundary.
+func (c *Checker) contextualizeCollectionValue(expression ast.Expression, target types.Type) bool {
+	actual := c.contextualizeCollectionLiteral(expression, target, c.result.Expressions[expression])
+	if target.Kind == types.Any {
+		delete(c.result.Conversions, expression)
+	}
+	return c.assignable(expression, target, actual)
+}
+
 func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expected, actual types.Type) types.Type {
 	if expression == nil {
 		return actual
@@ -9521,9 +9532,7 @@ func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expe
 			return actual
 		}
 		for _, element := range literal.Elements {
-			elementType := c.result.Expressions[element]
-			elementType = c.contextualizeCollectionLiteral(element, expected.Args[0], elementType)
-			if !c.assignable(element, expected.Args[0], elementType) {
+			if !c.contextualizeCollectionValue(element, expected.Args[0]) {
 				return actual
 			}
 		}
@@ -9542,9 +9551,7 @@ func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expe
 			return actual
 		}
 		for _, entry := range literal.Entries {
-			valueType := c.result.Expressions[entry.Value]
-			valueType = c.contextualizeCollectionLiteral(entry.Value, expected.Args[1], valueType)
-			if !c.assignable(entry.Value, expected.Args[1], valueType) {
+			if !c.contextualizeCollectionValue(entry.Value, expected.Args[1]) {
 				return actual
 			}
 		}

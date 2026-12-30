@@ -6604,6 +6604,7 @@
       "TestEnumMethodReturningCallableAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestEnumReceiverBeforeExplicitArgumentsAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestEnumSafeCallsKeepNilAndArgumentLazinessAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
+      "TestExactDynamicCollectionLiterals (internal/cli/array_output_test.go)",
       "TestExpandedUnionAliasesAcrossTargetsAndREPL (internal/cli/union_alias_boundary_test.go)",
       "TestExplicitAnyBranchResults (internal/cli/cli_test.go)",
       "TestFloatContractionContractAcrossBackendsAndREPL (internal/cli/float_contraction_test.go)",

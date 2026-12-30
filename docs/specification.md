@@ -429,6 +429,11 @@ and typed IR signatures, and must not create mode-dependent source semantics.
 
 - `A | B` is a portable union type. Unions are flattened, duplicate
   alternatives are removed, and their displayed order is deterministic.
+- An Array or Hash literal in a fully typed assignment, argument, or return
+  context checks each element or value against the expected collection type,
+  including in nested literals. In `items: Array<Any> := [0.5, 3]`, the
+  second element stays an Integer. In `items: Any := [0.5, 3]`, the outer
+  `Any` supplies no element type, so the literal infers `Array<Float>`.
 - Collection inference first retains an equivalent type, then selects the most
   specific type available through safe implicit conversion, and otherwise
   constructs a union. Because Integer widens safely to Float,
