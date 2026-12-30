@@ -47,6 +47,7 @@ type generator struct {
 	sourceRecorder        *sourcemap.Recorder
 	sourcePath            string
 	checkedInteger        bool
+	outputRuntime         bool
 }
 
 func Generate(program *ir.Program) string {
@@ -116,10 +117,16 @@ func generate(program *ir.Program, projectNames *rubyProjectNames, execution *ef
 
 	g.statements(program.Statements)
 	g.integrations(program.Extensions)
-	if g.checkedInteger || strings.Contains(g.b.String(), "__trb_integer_") {
+	integerRuntime := g.checkedInteger || strings.Contains(g.b.String(), "__trb_integer_")
+	if integerRuntime || g.outputRuntime {
 		body := g.b.String()
 		g.b.Reset()
-		g.checkedIntegerRuntimeSupport()
+		if integerRuntime {
+			g.checkedIntegerRuntimeSupport()
+		}
+		if g.outputRuntime {
+			g.outputRuntimeSupport()
+		}
 		g.b.WriteByte('\n')
 		prefixLength := g.b.Len()
 		g.b.WriteString(body)
@@ -859,6 +866,7 @@ func (g *generator) expr(expression ir.Expression) string {
 		child.indent = g.indent + 1
 		child.parameterAliases(n.Parameters)
 		child.statements(n.Body)
+		g.mergeExpressionChild(&child)
 		return "->(" + parameters + ") do\n" + child.b.String() + strings.Repeat("  ", g.indent) + "end"
 	case *ir.Identifier:
 		if n.Lexical && n.Declaration.Kind == identity.Value {
@@ -1381,6 +1389,7 @@ func (g *generator) expressionChild() *generator {
 func (g *generator) mergeExpressionChild(child *generator) {
 	g.temporary = child.temporary
 	g.checkedInteger = g.checkedInteger || child.checkedInteger
+	g.outputRuntime = g.outputRuntime || child.outputRuntime
 	g.oidcRuntime = g.oidcRuntime || child.oidcRuntime
 	g.processRuntime = g.processRuntime || child.processRuntime
 }
@@ -1666,7 +1675,7 @@ func (g *generator) transformResult(transform *ir.Transform) string {
 	child.line(child.expr(transform.Result), "")
 	child.indent--
 	child.line("end.call", "")
-	g.temporary = child.temporary
+	g.mergeExpressionChild(&child)
 	return strings.TrimSpace(child.b.String())
 }
 
@@ -1735,6 +1744,36 @@ func portableFloatInteger(value, operation string) string {
 
 func portableLog(value, operation string) string {
 	return "->(value) { if value < 0; Float::NAN; elsif value.zero?; -Float::INFINITY; else; Math." + operation + "(value); end }.call(" + value + ")"
+}
+
+// Keep Array#inspect for arrays whose elements never need Float conversion.
+func mayContainFloat(t types.Type) bool {
+	if t.Kind == types.Array || t.Kind == types.Union {
+		for _, item := range t.Args {
+			if mayContainFloat(item) {
+				return true
+			}
+		}
+		return len(t.Args) == 0
+	}
+	return t.Kind == types.Float || t.Kind == types.Any || t.TypeParameter
+}
+
+func (g *generator) outputRuntimeSupport() {
+	// Track the current path by identity, so repeated siblings print in full.
+	g.b.WriteString(`def __trb_output_text(value, active = nil)
+  return ` + portableFloatString("value") + ` if value.is_a?(::Float)
+  unless value.is_a?(::Array)
+    return (active || value.nil?) ? value.inspect : value
+  end
+  active ||= {}.compare_by_identity
+  return "[...]" if active.key?(value)
+  active[value] = true
+  items = value.map { |item| __trb_output_text(item, active) }
+  active.delete(value)
+  "[" + items.join(", ") + "]"
+end
+`)
 }
 
 func portableFloatString(value string) string {

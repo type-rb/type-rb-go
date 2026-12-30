@@ -126,11 +126,7 @@ func (e *Evaluator) intrinsicCall(name string, arguments []evaluatedArgument, ty
 		if err := require(1); err != nil {
 			return Value{}, err
 		}
-		if value, ok := values[0].Data.(float64); ok {
-			fmt.Fprintln(e.stdout, portableFloatText(value))
-			return Value{Type: typ}, nil
-		}
-		fmt.Fprintln(e.stdout, plain(values[0]))
+		fmt.Fprintln(e.stdout, putsText(values[0], nil))
 		return Value{Type: typ}, nil
 	case "trb.std.url.encode_component":
 		if err := require(1); err != nil {

@@ -86,15 +86,19 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 			if typ.Nullable && typ.Kind == types.Float {
 				return "$stdout.puts(->(number) { number.nil? ? \"nil\" : " + portableFloatString("number") + " }.call(" + arguments[0] + "))"
 			}
-			if typ.Nullable || typ.Kind == types.Nil || typ.Kind == types.Any || typ.TypeParameter || types.HasAlternative(typ, types.Array) {
-				return "$stdout.puts(->(value) { value.nil? || value.is_a?(::Array) ? value.inspect : value }.call(" + arguments[0] + "))"
+			if typ.Kind == types.Float {
+				return "$stdout.puts(" + portableFloatString(arguments[0]) + ")"
 			}
-		}
-		if len(call.Arguments) == 1 && call.Arguments[0].Value.ExprType().Kind == types.Array {
-			return "$stdout.puts((" + arguments[0] + ").inspect)"
-		}
-		if len(call.Arguments) == 1 && call.Arguments[0].Value.ExprType().Kind == types.Float {
-			return "$stdout.puts(" + portableFloatString(arguments[0]) + ")"
+			if typ.Kind == types.Array && !mayContainFloat(typ) {
+				return "$stdout.puts((" + arguments[0] + ").inspect)"
+			}
+			if typ.Kind == types.Array || typ.Kind == types.Any || typ.TypeParameter || types.HasAlternative(typ, types.Array) {
+				g.outputRuntime = true
+				return "$stdout.puts(__trb_output_text(" + arguments[0] + "))"
+			}
+			if typ.Nullable || typ.Kind == types.Nil {
+				return "$stdout.puts(->(value) { value.nil? ? \"nil\" : value }.call(" + arguments[0] + "))"
+			}
 		}
 		return "$stdout.puts(" + strings.Join(arguments, ", ") + ")"
 	case "trb.std.url.encode_component":
