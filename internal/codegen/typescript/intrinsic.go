@@ -131,7 +131,7 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 			if typ.Kind == types.Float && typ.Nullable {
 				return "console.log(((n: number | null) => n == null ? \"nil\" : " + portableFloatString("n") + ")(" + arguments[0] + "))"
 			}
-			if typ.Nullable || typ.Kind == types.Nil {
+			if typ.Nullable || typ.Kind == types.Nil || types.HasNullableAlternative(typ) {
 				return "console.log(((value: unknown) => value ?? \"nil\")(" + arguments[0] + "))"
 			}
 			if typ.Kind == types.Float {

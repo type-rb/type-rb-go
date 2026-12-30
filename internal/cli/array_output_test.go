@@ -598,3 +598,64 @@ true
 false
 `, "")
 }
+
+func TestNullableUnionOutput(t *testing.T) {
+	runPortableExecutionCase(t, `import trb/std/io
+
+def show(value: Integer | String?)
+	puts(value)
+	case value
+	when Integer(number)
+		puts(number)
+	else
+		IO.puts(value)
+	end
+	values: Array<Integer | String?> := [value]
+	puts(values)
+end
+
+def number(value: Float | String?)
+	puts(value)
+	puts([value])
+end
+
+def group(value: Array<Integer> | String?)
+	puts(value)
+	puts([value])
+end
+
+def text(flag: Boolean): Integer | String?
+	if flag
+		return "s"
+	end
+	return nil
+end
+
+def main()
+	show(text(false))
+	show(text(true))
+	show(3)
+	number(nil)
+	number(2.0)
+	group(nil)
+	group([2])
+end
+`, `nil
+nil
+[nil]
+s
+s
+["s"]
+3
+3
+[3]
+nil
+[nil]
+2.0
+[2.0]
+nil
+[nil]
+[2]
+[[2]]
+`, "")
+}
