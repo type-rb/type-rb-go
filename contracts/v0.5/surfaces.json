@@ -6628,6 +6628,7 @@
       "TestGenericEnumAliasMethodsRejectWrongArgumentsAndPrivateAccess (internal/cli/generic_enum_alias_method_test.go)",
       "TestGenericEnumAliasNullableMethodsStayLazy (internal/cli/generic_enum_alias_method_test.go)",
       "TestGenericUnionAliasesNormalizeAfterSubstitution (internal/cli/union_runtime_test.go)",
+      "TestGenericValuesInAny (internal/cli/array_output_test.go)",
       "TestGoJobWorkerBuildsWithWebAndImportedAliasPayload (internal/cli/jobs_go_runtime_test.go)",
       "TestGoJobsWorkerGraceExpiryRetainsLeaseUntilRecovery (internal/cli/jobs_shutdown_test.go)",
       "TestGoKeywordBindingsPreserveScopesAcrossBackendsAndREPL (internal/cli/go_keyword_bindings_test.go)",

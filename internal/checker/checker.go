@@ -5190,7 +5190,7 @@ func (c *Checker) typesEquivalent(left, right types.Type) bool {
 }
 
 func (c *Checker) recordAssignableConversion(expression ast.Expression, target, actual types.Type) {
-	if expression != nil && target.Kind == types.Any && actual.Nullable && actual.Kind != types.Any {
+	if expression != nil && target.Kind == types.Any && (actual.Nullable || actual.TypeParameter) && actual.Kind != types.Any {
 		c.result.Conversions[expression] = target
 		return
 	}

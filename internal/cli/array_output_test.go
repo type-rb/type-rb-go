@@ -515,3 +515,86 @@ end
 [0.5, 3.0]
 `, "")
 }
+
+func TestGenericValuesInAny(t *testing.T) {
+	runPortableExecutionCase(t, `class Holder<T>
+	@item: T
+
+	def initialize(item: T)
+		@item = item
+	end
+
+	def boxed(): Any
+		return @item
+	end
+
+	def wrap<U>(other: U): Any
+		return other
+	end
+end
+
+class Item
+	def name(): String
+		return "item"
+	end
+end
+
+def erase<T>(value: T): Any
+	return value
+end
+
+def absent(value: Any?): Boolean
+	return value == nil
+end
+
+def hold(value: Any): Any?
+	return value
+end
+
+def store<T>(value: T)
+	direct: Any := value
+	values: Array<Any> := [value]
+	puts(absent(hold(direct)))
+	puts(absent(hold(values[0])))
+	puts(absent(value))
+end
+
+def main()
+	reading: Integer? := nil
+	puts(absent(hold(erase<Integer?>(reading))))
+	puts(erase<Integer?>(reading))
+	puts(erase<Integer?>(4))
+	box := Holder<Integer?>.new(reading)
+	puts(absent(box.boxed()))
+	puts(absent(box.wrap<String?>(nil)))
+	puts(absent(box.wrap<Boolean?>(false)))
+	puts(Holder<Integer?>.new(0).boxed())
+	store<Integer?>(reading)
+	store<Integer?>(0)
+	mut items := [1]
+	value := erase<Array<Integer>?>(items)
+	items.push(2)
+	puts(value)
+	puts(absent(erase<Array<Integer>?>(nil)))
+	puts(absent(erase<Item?>(nil)))
+	puts(absent(erase<Item?>(Item.new())))
+end
+`, `true
+nil
+4
+true
+true
+false
+0
+true
+true
+true
+false
+false
+false
+[1, 2]
+true
+true
+false
+`, "")
+}
