@@ -34,14 +34,11 @@ func (c *Checker) checkAliasClassArguments(call *ast.CallExpression, constructio
 	target := construction.ResolvedType
 	if construction.TargetBinding != nil {
 		binding := *construction.TargetBinding
-		exported := *binding.Export
-		exported.Parameters = append([]callsignature.Parameter(nil), exported.Parameters...)
-		substitutions := typeSubstitutions(exported.TypeParameters, target.Args)
-		for index := range exported.Parameters {
-			exported.Parameters[index].Type = substituteType(exported.Parameters[index].Type, substitutions)
+		if len(target.Args) > 0 {
+			c.checkImportedInitializer(call, binding, typeSubstitutions(binding.Export.TypeParameters, target.Args), actual)
+		} else {
+			c.checkImportedArguments(call, binding, actual, sc)
 		}
-		binding.Export = &exported
-		c.checkImportedArguments(call, binding, actual, sc)
 		return
 	}
 	info := c.classes[target.Name]
@@ -53,8 +50,14 @@ func (c *Checker) checkAliasClassArguments(call *ast.CallExpression, constructio
 		c.checkArguments(call, initialize, actual)
 		return
 	}
+	c.checkGenericInitializer(call, target.Name, initialize, typeSubstitutions(info.typeParameters, target.Args), actual)
+}
+
+// Direct and aliased construction share the same T? calling convention.
+func (c *Checker) checkGenericInitializer(call *ast.CallExpression, name string, initialize *ast.MethodStatement, substitutions map[string]types.Type, actual []types.Type) {
 	signature := c.signatureFromMethod(initialize)
-	substitutions := typeSubstitutions(info.typeParameters, target.Args)
+	var nullable NullableCall
+	nullable.capture(signature.parameters, types.Type{}, substitutions)
 	for index := range signature.parameters {
 		signature.parameters[index].Type = substituteType(signature.parameters[index].Type, substitutions)
 	}
@@ -62,6 +65,22 @@ func (c *Checker) checkAliasClassArguments(call *ast.CallExpression, constructio
 	for index, parameter := range initialize.Parameters {
 		names[index] = parameter.Name
 	}
-	c.checkCallSignature(call.Span(), target.Name+".new", signature.parameters, signature.variadic, call.Arguments, actual, names, nil)
+	indexes := c.checkCallSignature(call.Span(), name+".new", signature.parameters, signature.variadic, call.Arguments, actual, names, nil)
+	c.recordNullableCall(call, nullable, indexes)
 	c.result.CallSignatures[call] = append([]callsignature.Parameter(nil), signature.parameters...)
+}
+
+func (c *Checker) checkImportedInitializer(call *ast.CallExpression, binding resolver.Binding, substitutions map[string]types.Type, actual []types.Type) {
+	exported := binding.Export
+	parameters := append([]callsignature.Parameter(nil), exported.Parameters...)
+	for index := range parameters {
+		parameters[index].Type = substituteType(parameters[index].Type, substitutions)
+	}
+	indexes := c.checkCallSignature(call.Span(), exported.Name+".new", parameters, exported.Variadic, call.Arguments, actual, nil, exported.ParameterResultBridges)
+	if sourceBinding(binding) {
+		var nullable NullableCall
+		nullable.capture(exported.Parameters, types.Type{}, substitutions)
+		c.recordNullableCall(call, nullable, indexes)
+		c.result.CallSignatures[call] = c.canonicalContractSignature(parameters, binding.Import)
+	}
 }

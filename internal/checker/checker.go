@@ -50,6 +50,7 @@ type Result struct {
 	CasePatterns               map[ast.Expression]CasePattern
 	CaseNarrowings             map[*ast.CaseStatement]CaseNarrowing
 	GenericApplications        map[*ast.GenericExpression]GenericApplication
+	NullableCalls              map[*ast.CallExpression]NullableCall
 	CodecApplications          map[*ast.CallExpression]CodecApplication
 	RecordConstructions        map[*ast.CallExpression]RecordConstruction
 	ClassConstructions         map[*ast.CallExpression]ClassConstruction
@@ -248,11 +249,51 @@ type GenericApplication struct {
 	Declaration            identity.Declaration
 	Dispatch               identity.Dispatch
 
-	// Preserve direct T? substitutions. After substitution T? and Array<U>?
-	// can have identical checked types but different calling conventions.
-	NullableParameters map[int]*types.Type
-	NullableReturn     *types.Type
-	ArgumentIndexes    []int
+	nullable NullableCall
+}
+
+// NullableCall preserves direct T? substitutions across specialization.
+// A concrete Array<U>? and an instantiated T? can have the same checked
+// type but use different calling conventions.
+type NullableCall struct {
+	Parameters      map[int]*types.Type
+	Return          *types.Type
+	ArgumentIndexes []int
+}
+
+func (n *NullableCall) capture(parameters []callsignature.Parameter, result types.Type, substitutions map[string]types.Type) {
+	if len(substitutions) == 0 {
+		return
+	}
+	if n.Return == nil {
+		n.Return = nullableTypeArgument(result, substitutions)
+	}
+	for i, parameter := range parameters {
+		if t := nullableTypeArgument(parameter.Type, substitutions); t != nil && n.Parameters[i] == nil {
+			if n.Parameters == nil {
+				n.Parameters = make(map[int]*types.Type)
+			}
+			n.Parameters[i] = t
+		}
+	}
+}
+
+func (c *Checker) recordNullableCall(call *ast.CallExpression, n NullableCall, indexes []int) {
+	if n.Parameters != nil || n.Return != nil {
+		n.ArgumentIndexes = indexes
+		c.result.NullableCalls[call] = n
+	}
+}
+
+func importedNullableMethod(receiver types.Type, binding resolver.Binding) NullableCall {
+	var n NullableCall
+	if binding.Export != nil && binding.Export.Kind == resolver.ClassExport && len(receiver.Args) > 0 && sourceBinding(binding) {
+		// The selected binding may already be specialized. Read the declaration.
+		if member, ok := binding.Export.Members[binding.Name]; ok {
+			n.capture(member.Parameters, member.Type, typeSubstitutions(binding.Export.TypeParameters, receiver.Args))
+		}
+	}
+	return n
 }
 
 func nullableTypeArgument(formal types.Type, substitutions map[string]types.Type) *types.Type {
@@ -481,10 +522,11 @@ type classInfo struct {
 }
 
 type classMember struct {
-	typ    types.Type
-	method *ast.MethodStatement
-	field  *ast.FieldStatement
-	sig    *methodSignature
+	nullable NullableCall
+	typ      types.Type
+	method   *ast.MethodStatement
+	field    *ast.FieldStatement
+	sig      *methodSignature
 }
 
 type recordInfo struct {
@@ -932,6 +974,7 @@ func newChecker(program *ast.Program, resolution resolver.Result, options Option
 			CasePatterns:               map[ast.Expression]CasePattern{},
 			CaseNarrowings:             map[*ast.CaseStatement]CaseNarrowing{},
 			GenericApplications:        map[*ast.GenericExpression]GenericApplication{},
+			NullableCalls:              map[*ast.CallExpression]NullableCall{},
 			CodecApplications:          map[*ast.CallExpression]CodecApplication{},
 			RecordConstructions:        map[*ast.CallExpression]RecordConstruction{},
 			ClassConstructions:         map[*ast.CallExpression]ClassConstruction{},
@@ -4035,6 +4078,7 @@ func (c *Checker) resolveGenericApplication(node *ast.GenericExpression, sc *sco
 		} else if local, found := c.localMember(receiver, member.Name, classAccess, map[string]bool{}); found && local.method != nil {
 			local = c.specializeLocalClassMember(receiver, local)
 			if len(local.method.TypeParameters) > 0 {
+				application.nullable = local.nullable
 				application.Kind = "method"
 				application.Source = true
 				application.Owner = receiver.Name
@@ -4047,6 +4091,7 @@ func (c *Checker) resolveGenericApplication(node *ast.GenericExpression, sc *sco
 				application.ReturnType = local.sig.returnType
 			}
 		} else if binding, found := c.importedAncestorMember(receiver.Name, member.Name, classAccess, map[string]bool{}); found && binding.Member != nil && len(binding.Member.TypeParameters) > 0 {
+			application.nullable = importedNullableMethod(receiver, binding)
 			binding = specializeResolvedClassMember(receiver, binding)
 			application.Kind = "method"
 			application.Source = sourceBinding(binding)
@@ -4059,6 +4104,7 @@ func (c *Checker) resolveGenericApplication(node *ast.GenericExpression, sc *sco
 			application.CallResultBridge = binding.Member.CallResultBridge
 			c.canonicalizeContractApplication(&application, binding.Import)
 		} else if binding, found := c.resolution.InferredTypeMember(receiver.Name, member.Name); found && binding.Member != nil && len(binding.Member.TypeParameters) > 0 {
+			application.nullable = importedNullableMethod(receiver, binding)
 			binding = specializeResolvedClassMember(receiver, binding)
 			application.Kind = "method"
 			application.Source = sourceBinding(binding)
@@ -4157,15 +4203,7 @@ func (c *Checker) resolveGenericApplication(node *ast.GenericExpression, sc *sco
 		application.ReturnType = types.Type{Kind: types.Named, Name: name, Args: append([]types.Type(nil), application.TypeArguments...)}
 	} else {
 		if application.Source {
-			application.NullableReturn = nullableTypeArgument(application.ReturnType, substitutions)
-			for index, parameter := range application.Parameters {
-				if t := nullableTypeArgument(parameter.Type, substitutions); t != nil {
-					if application.NullableParameters == nil {
-						application.NullableParameters = make(map[int]*types.Type)
-					}
-					application.NullableParameters[index] = t
-				}
-			}
+			application.nullable.capture(application.Parameters, application.ReturnType, substitutions)
 		}
 		for index := range application.Parameters {
 			application.Parameters[index].Type = substituteType(application.Parameters[index].Type, substitutions)
@@ -5924,6 +5962,7 @@ func (c *Checker) specializeLocalClassMember(receiver types.Type, member classMe
 	}
 	substitutions := typeSubstitutions(parameters, receiver.Args)
 	if member.sig != nil {
+		member.nullable.capture(member.sig.parameters, member.sig.returnType, substitutions)
 		copy := *member.sig
 		copy.returnType = substituteType(copy.returnType, substitutions)
 		copy.parameters = append([]callsignature.Parameter(nil), copy.parameters...)
@@ -7572,10 +7611,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				break
 			}
 			indexes := c.checkCallSignature(n.Span(), application.Name, application.Parameters, application.Variadic, n.Arguments, argumentTypes, nil, application.ParameterResultBridges)
-			if application.NullableParameters != nil {
-				application.ArgumentIndexes = indexes
-				c.result.GenericApplications[generic] = application
-			}
+			c.recordNullableCall(n, application.nullable, indexes)
 			if application.Source {
 				c.result.CallSignatures[n] = append([]callsignature.Parameter(nil), application.Parameters...)
 			}
@@ -7784,16 +7820,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 						c.checkRecordArguments(n, record.name, fields, application.Declaration)
 					} else if info := c.classes[application.Name]; info != nil && (constructorType.Declaration.Empty() || info.declaration == constructorType.Declaration) {
 						if initialize := info.methods["initialize"]; initialize != nil {
-							signature := c.signatureFromMethod(initialize)
-							for index := range signature.parameters {
-								signature.parameters[index].Type = substituteType(signature.parameters[index].Type, substitutions)
-							}
-							names := make([]string, len(initialize.Parameters))
-							for index, parameter := range initialize.Parameters {
-								names[index] = parameter.Name
-							}
-							c.checkCallSignature(n.Span(), application.Name+".new", signature.parameters, signature.variadic, n.Arguments, argumentTypes, names, nil)
-							c.result.CallSignatures[n] = append([]callsignature.Parameter(nil), signature.parameters...)
+							c.checkGenericInitializer(n, application.Name, initialize, substitutions, argumentTypes)
 						}
 					} else if binding, imported := c.result.References[receiver.Receiver]; imported && binding.Export != nil {
 						exported := *binding.Export
@@ -7805,14 +7832,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 							}
 							c.checkRecordArguments(n, exported.Name, fields, binding.DeclarationIdentity())
 						} else {
-							parameters := append([]callsignature.Parameter(nil), exported.Parameters...)
-							for index := range parameters {
-								parameters[index].Type = substituteType(parameters[index].Type, substitutions)
-							}
-							c.checkCallSignature(n.Span(), exported.Name+".new", parameters, exported.Variadic, n.Arguments, argumentTypes, nil, exported.ParameterResultBridges)
-							if sourceBinding(binding) {
-								c.result.CallSignatures[n] = c.canonicalContractSignature(parameters, binding.Import)
-							}
+							c.checkImportedInitializer(n, binding, substitutions, argumentTypes)
 						}
 					}
 				case *ast.MemberExpression:
@@ -7857,7 +7877,8 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 							names[index] = parameter.Name
 						}
 					}
-					c.checkCallSignature(n.Span(), member.Name, local.sig.parameters, local.sig.variadic, n.Arguments, argumentTypes, names, nil)
+					indexes := c.checkCallSignature(n.Span(), member.Name, local.sig.parameters, local.sig.variadic, n.Arguments, argumentTypes, names, nil)
+					c.recordNullableCall(n, local.nullable, indexes)
 					if local.method != nil {
 						c.result.CallSignatures[n] = append([]callsignature.Parameter(nil), local.sig.parameters...)
 					}
@@ -8919,6 +8940,10 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 		signatureChecked = true
 		if sourceBinding(binding) {
 			c.result.CallSignatures[call] = c.canonicalContractSignature(signature, binding.Import)
+			if member, ok := call.Callee.(*ast.MemberExpression); ok {
+				receiver := c.result.Expressions[member.Receiver]
+				c.recordNullableCall(call, importedNullableMethod(receiver, binding), parameterIndexes)
+			}
 		}
 	} else if binding.Export != nil {
 		signature := c.canonicalContractSignature(binding.Export.Parameters, binding.Import)
