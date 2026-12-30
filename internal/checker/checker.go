@@ -1025,13 +1025,20 @@ func (c *Checker) checkProgram(program *ast.Program, checkUnusedImports bool) {
 		c.validateTypeReferences(program.Statements, nil)
 	}
 	c.checkStatements(program.Statements, &scope{values: map[string]symbol{}, constantsAllowed: true, enumsAllowed: true})
+	if checkUnusedImports && !c.allowUnusedImports {
+		c.checkUnusedImports(program.Statements)
+	}
+	before := len(c.diags)
 	for _, pending := range c.pendingBranches {
 		if pending.message != "" {
 			c.error(pending.span, pending.message)
 		}
 	}
-	if checkUnusedImports && !c.allowUnusedImports {
-		c.checkUnusedImports(program.Statements)
+	if len(c.diags) != before {
+		// Context may resolve a branch after its siblings have been checked.
+		sort.SliceStable(c.diags, func(i, j int) bool {
+			return c.diags[i].Span.Start.Offset < c.diags[j].Span.Start.Offset
+		})
 	}
 }
 
@@ -3687,14 +3694,10 @@ func (c *Checker) controlFlowResultType(construct string, node ast.Expression, r
 		return types.Type{Kind: types.Never, Name: "Never"}
 	}
 	results = valueResults
-	var context *branchContext
+	needsContext := false
 	for _, result := range results {
 		if result.typ.Kind == types.Nil || freshEmptyCollectionKind(result.expression) == types.Array || c.contextualBranches[result.expression] != nil {
-			context = &branchContext{results: results}
-			if c.contextualBranches == nil {
-				c.contextualBranches = make(map[ast.Expression]*branchContext)
-			}
-			c.contextualBranches[node] = context
+			needsContext = true
 			break
 		}
 	}
@@ -3720,20 +3723,30 @@ func (c *Checker) controlFlowResultType(construct string, node ast.Expression, r
 			common = current.typ
 			continue
 		}
-		message := fmt.Sprintf("%s expression branches have incompatible types %s and %s", construct, common, current.typ)
-		if context != nil {
-			context.span = current.expression.Span()
-			context.message = message
-			c.pendingBranches = append(c.pendingBranches, context)
-			return invalidType()
-		}
-		c.error(current.expression.Span(), message)
-		compatible = false
+		// Even unrelated types can satisfy an explicit Any result. Defer
+		// the error without choosing Any as an inferred common type.
+		context := c.rememberBranches(node, results)
+		context.span = current.expression.Span()
+		context.message = fmt.Sprintf("%s expression branches have incompatible types %s and %s", construct, common, current.typ)
+		c.pendingBranches = append(c.pendingBranches, context)
+		return invalidType()
+	}
+	if needsContext {
+		c.rememberBranches(node, results)
 	}
 	if !compatible {
 		return invalidType()
 	}
 	return common
+}
+
+func (c *Checker) rememberBranches(node ast.Expression, results []controlFlowBranchResult) *branchContext {
+	if c.contextualBranches == nil {
+		c.contextualBranches = make(map[ast.Expression]*branchContext)
+	}
+	context := &branchContext{results: results}
+	c.contextualBranches[node] = context
+	return context
 }
 
 func runtimeMatchableUnionType(typ types.Type) bool {
@@ -8940,8 +8953,12 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 			continue
 		}
 		expected := parameters[parameterIndex]
-		actualType = c.contextualizeCollectionLiteral(arguments[i].Value, expected, actualType)
-		actual[i] = actualType
+		// Intrinsics such as puts use Any to accept an independently
+		// checked value, not to provide a result type to the argument.
+		if library == nil || expected.Kind != types.Any {
+			actualType = c.contextualizeCollectionLiteral(arguments[i].Value, expected, actualType)
+			actual[i] = actualType
+		}
 		resultBridge := resolver.NativeResultBridge{}
 		if binding.Export != nil && parameterIndex < len(binding.Export.ParameterResultBridges) {
 			resultBridge = binding.Export.ParameterResultBridges[parameterIndex]
@@ -9436,8 +9453,12 @@ func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expe
 	if expression == nil {
 		return actual
 	}
-	if context := c.contextualBranches[expression]; context != nil && expected.Kind != types.Invalid && expected.Kind != "" && expected.Kind != types.Any && !expected.TypeParameter {
+	if context := c.contextualBranches[expression]; context != nil && expected.Kind != types.Invalid && expected.Kind != "" && !expected.TypeParameter {
 		for _, branch := range context.results {
+			if expected.Kind == types.Any && freshEmptyCollectionKind(branch.expression) == types.Array {
+				// Any does not supply an element type for an empty literal.
+				return actual
+			}
 			typ := c.contextualizeCollectionLiteral(branch.expression, expected, branch.typ)
 			if typ.Kind == types.Invalid || !c.assignable(branch.expression, expected, typ) {
 				return actual
@@ -10350,6 +10371,9 @@ func (c *Checker) checkCallSignature(span token.Span, name string, parameters []
 		expected := parameters[parameterIndex].Type
 		argumentType := actual[argumentIndex]
 		if expected.Kind == types.Any || expected.Kind == types.Invalid {
+			if expected.Kind == types.Any {
+				actual[argumentIndex] = c.contextualizeCollectionLiteral(arguments[argumentIndex].Value, expected, argumentType)
+			}
 			if c.inferenceOnly {
 				if pending := c.pendingEmptyCollection(arguments[argumentIndex].Value); pending != nil {
 					c.markEmptyCollectionEscape(pending, arguments[argumentIndex].Value.Span())

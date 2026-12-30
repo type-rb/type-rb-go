@@ -3459,6 +3459,9 @@ func TestConditionalSyntaxDiagnosticsAreModeIndependent(t *testing.T) {
 	}{
 		{name: "missing parentheses", source: "def main\nend\n", want: "expected ("},
 		{name: "missing typed parentheses", source: "def value: Integer\nreturn 1\nend\n", want: "expected ("},
+		{name: "untyped mixed", source: "def main()\nx := true ? 1 : \"x\"\nputs(x)\nend", want: "incompatible types"},
+		{name: "output alone", source: "def main()\nputs(true ? 1 : nil)\nend", want: "incompatible types"},
+		{name: "missing element type", source: "def main()\na: Any := true ? [] : [1]\nputs(a)\nend", want: "incompatible types"},
 		{name: "untyped nil", source: "def main()\nx := true ? nil : 1\nputs(x)\nend", want: "incompatible types"},
 		{name: "untyped array", source: "def main()\nx := true ? [] : [1]\nputs(x)\nend", want: "incompatible types"},
 		{name: "conditional expression condition", source: "def value(): String\n\treturn 1 ? \"yes\" : \"no\"\nend\n", want: "if condition must be Boolean, got Integer"},
@@ -4653,5 +4656,25 @@ end
 `
 	if _, err := Compile("handlers.trb", []byte(source), "go"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBranchDiagnosticsKeepSourceOrder(t *testing.T) {
+	source := `def main()
+  first := false ? 1 : nil
+  second: Integer := "other"
+  puts(first)
+  puts(second)
+end
+`
+	_, err := Compile("order.trb", []byte(source), "go")
+	failure, ok := err.(*CompileError)
+	if !ok || len(failure.Diagnostics) != 2 {
+		t.Fatalf("expected two errors, got %v", err)
+	}
+	for i, item := range failure.Diagnostics {
+		if item.Span.Start.Line != i+2 {
+			t.Fatalf("expected errors on lines 2 and 3 in source order, got %v", failure.Diagnostics)
+		}
 	}
 }

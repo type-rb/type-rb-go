@@ -9313,6 +9313,35 @@ end
 	}
 }
 
+func TestExplicitAnyBranchResults(t *testing.T) {
+	runPortableExecutionCase(t, `def show(x: Any)
+  puts(x)
+end
+def choose(flag: Boolean): Any
+  return case flag ? 1 : 0
+  when 1
+    7
+  else
+    "other"
+  end
+end
+def main()
+  a: Any := false ? 1 : nil
+  b: Any := if false
+    1
+  else
+    "text"
+  end
+  puts(a)
+  puts(b)
+  show(false ? 1 : nil)
+  show(false ? 1 : "x")
+  puts(choose(true))
+  puts(choose(false))
+end
+`, "nil\ntext\nnil\nx\n7\nother\n", "")
+}
+
 func TestContinuedOperatorsWithComments(t *testing.T) {
 	runPortableExecutionCase(t, `def main()
   a := 1 + # trailing

@@ -1249,7 +1249,9 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
 - An expected result type (for example a return, an annotated binding, or
   a parameter) applies to the final value of each branch of a conditional,
   `if`, or `case`. This gives `nil` a nullable context and `[]` its element
-  type. Without that context, incompatible branches remain an error.
+  type. An explicit `Any` accepts branches of different types, as in
+  `item: Any := ready ? 1 : "pending"`. Without an expected type,
+  incompatible branches remain an error.
 - Its branch types use the same safe common-type rule as a value-producing
   `if`. The compiler does not choose `Any` or synthesize a union merely to
   combine incompatible alternatives.
