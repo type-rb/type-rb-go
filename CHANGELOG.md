@@ -2,6 +2,21 @@
 
 This file records user-visible changes in TypeRB releases.
 
+## 0.5.0-alpha.7 - 2026-12-30
+
+- `trbg run` keeps the caller's working directory. Ruby applications can
+  still find their bundle when launched from another directory.
+- Compound conditions can narrow stable nullable fields. Repeated reads of
+  mutable fields require a fresh nil check. Conditional branches use the
+  expected type, including an explicit `Any`.
+- Array output preserves nested values, quoting and numeric formatting.
+  Generated Go code handles nullable generic arrays and ORM time columns
+  across modules. Newtype accessors require an explicit `.value()` call.
+- Generic type arguments may follow a space before the opening angle bracket.
+  The formatter and REPL recognize the closing delimiter at a line break.
+- JSON output now uses consistent key ordering and numeric notation across
+  targets. Enum patterns can discard more than one payload field.
+
 ## 0.5.0-alpha.6 - 2026-12-27
 
 - ORM `update_all` and `delete_all` return `InvalidData` for ordered, limited
