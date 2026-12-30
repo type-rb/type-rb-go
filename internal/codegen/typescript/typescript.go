@@ -3650,17 +3650,10 @@ func (g *generator) tsJSONParse(call *ir.Call, argument string, comments bool) s
 }
 
 // Emit objects directly: property enumeration would reorder array-index
-// keys. Unicode scalar order is UTF-8 byte order for valid strings.
+// keys. Relational comparison uses UTF-16 code units.
 func tsJSONWriter(jsonValue string) string {
 	return `  const quote = globalThis.JSON.stringify;
-  const compare = (a: string, b: string): number => {
-    for (let i = 0; i < a.length && i < b.length;) {
-      const x = a.codePointAt(i)!, y = b.codePointAt(i)!;
-      if (x !== y) return x - y;
-      i += x > 65535 ? 2 : 1;
-    }
-    return a.length - b.length;
-  };
+  const compare = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
   const convert = (value: ` + jsonValue + `, path: string): string => {
     switch (value.kind) {
       case "Null": return "null";

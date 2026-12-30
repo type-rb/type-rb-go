@@ -21,6 +21,7 @@ import (
 	"github.com/type-rb/type-rb-go/internal/ir"
 	jobsintegration "github.com/type-rb/type-rb-go/internal/jobs"
 	jobssql "github.com/type-rb/type-rb-go/internal/jobs/sqladapter"
+	"github.com/type-rb/type-rb-go/internal/jsonwire"
 	ormintegration "github.com/type-rb/type-rb-go/internal/orm"
 	"github.com/type-rb/type-rb-go/internal/sourcemap"
 	"github.com/type-rb/type-rb-go/internal/stdlib"
@@ -2937,31 +2938,43 @@ func (g *generator) jsonParse(call *ir.Call, argument string, comments bool) str
 }
 
 func (g *generator) jsonStringify(call *ir.Call, argument string) string {
-	g.requireImport("encoding/json", "stdjson")
-	g.requireImport("math", "")
-	g.requireImport("strconv", "")
-	g.requireImport("strings", "")
-	result := call.ExprType()
-	resultType := g.goType(result)
-	valueType := g.goType(types.FromName("JSON::Value"))
-	errorType := g.goType(types.FromName("JSON::Error"))
+	support := jsonwire.Path
+	if g.goModule != "" {
+		support = strings.TrimSuffix(g.goModule, "/") + "/" + support
+	}
+	g.requireImport(support, "__trb_jsonwire")
 	resultAlias := g.typeAliases["Result"]
 	if resultAlias == "" {
 		resultAlias = "__trb_result"
 	}
-	jsonAlias := g.typeAliases["JSON::Value"]
-	prefix := ""
-	if jsonAlias != "" {
-		prefix = jsonAlias + "."
+	prefix := g.typeAliases["JSON::Value"]
+	if prefix != "" {
+		prefix += "."
 	}
-	ok := resultAlias + ".NewResultOk[string, " + errorType + "]"
-	errResult := func(message, path string) string {
-		value := errorType + "{Kind: " + prefix + "JSONErrorKindEncode, Message: " + message + ", Path: " + path + "}"
-		return resultAlias + ".NewResultErr[string, " + errorType + "](" + value + ")"
-	}
-	conversionError := "func(path, message string) *" + errorType + " { value := " + errorType + "{Kind: " + prefix + "JSONErrorKindEncode, Message: message, Path: path}; return &value }"
-	convert := "var convert func(" + valueType + ", string) (any, *" + errorType + "); convert = func(value " + valueType + ", path string) (any, *" + errorType + ") { switch value.Kind { case " + prefix + "JSONValueNullTag: return nil, nil; case " + prefix + "JSONValueBooleanTag: return value.BooleanValue, nil; case " + prefix + "JSONValueIntegerTag: if value.IntegerValue < -9007199254740991 || value.IntegerValue > 9007199254740991 { return nil, conversionError(path, \"JSON integer is outside the portable range\") }; return value.IntegerValue, nil; case " + prefix + "JSONValueFloatTag: if math.IsInf(value.FloatValue, 0) || math.IsNaN(value.FloatValue) { return nil, conversionError(path, \"JSON Float must be finite\") }; if value.FloatValue == 0 { return float64(0), nil }; return value.FloatValue, nil; case " + prefix + "JSONValueStringTag: return value.StringValue, nil; case " + prefix + "JSONValueArrayTag: arrayValue := " + g.arrayValues("value.ArrayValue") + "; items := make([]any, len(arrayValue)); for index, item := range arrayValue { converted, conversionErr := convert(item, path+\"/\"+strconv.Itoa(index)); if conversionErr != nil { return nil, conversionErr }; items[index] = converted }; return items, nil; case " + prefix + "JSONValueObjectTag: fields := make(map[string]any, len(value.ObjectValue)); for key, item := range value.ObjectValue { escaped := strings.ReplaceAll(strings.ReplaceAll(key, \"~\", \"~0\"), \"/\", \"~1\"); converted, conversionErr := convert(item, path+\"/\"+escaped); if conversionErr != nil { return nil, conversionErr }; fields[key] = converted }; return fields, nil; default: return nil, conversionError(path, \"unsupported JSON value\") } }"
-	return "func() " + resultType + " { conversionError := " + conversionError + "; " + convert + "; raw, conversionErr := convert(" + argument + ", \"\"); if conversionErr != nil { return " + resultAlias + ".NewResultErr[string, " + errorType + "](*conversionErr) }; encoded, err := stdjson.Marshal(raw); if err != nil { return " + errResult("err.Error()", `""`) + " }; return " + ok + "(string(encoded)) }()"
+	const adapter = `func() $result {
+		text, err := __trb_jsonwire.Encode($argument, func(w *__trb_jsonwire.Writer[$value], v $value) *__trb_jsonwire.Error {
+			switch v.Kind {
+			case $prefixJSONValueNullTag: w.Null()
+			case $prefixJSONValueBooleanTag: w.Boolean(v.BooleanValue)
+			case $prefixJSONValueIntegerTag: return w.Integer(int64(v.IntegerValue))
+			case $prefixJSONValueFloatTag: return w.Float(v.FloatValue)
+			case $prefixJSONValueStringTag: w.String(v.StringValue)
+			case $prefixJSONValueArrayTag: return w.Array($items)
+			case $prefixJSONValueObjectTag: return w.Object(v.ObjectValue)
+			default: return &__trb_jsonwire.Error{Message: "unsupported JSON value"}
+			}
+			return nil
+		})
+		if err != nil {
+			return $alias.NewResultErr[string, $error]($error{Kind: $prefixJSONErrorKindEncode, Message: err.Message, Path: err.Path})
+		}
+		return $alias.NewResultOk[string, $error](text)
+	}()`
+	return strings.NewReplacer(
+		"$result", g.goType(call.ExprType()), "$value", g.goType(types.FromName("JSON::Value")),
+		"$error", g.goType(types.FromName("JSON::Error")), "$alias", resultAlias,
+		"$prefix", prefix, "$items", g.arrayValues("v.ArrayValue"), "$argument", argument,
+	).Replace(adapter)
 }
 
 func (g *generator) jsonDecode(call *ir.Call, argument string) string {

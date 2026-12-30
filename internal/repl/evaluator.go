@@ -18,6 +18,7 @@ import (
 
 	"github.com/type-rb/type-rb-go/internal/identity"
 	"github.com/type-rb/type-rb-go/internal/ir"
+	"github.com/type-rb/type-rb-go/internal/jsonwire"
 	"github.com/type-rb/type-rb-go/internal/stdlib"
 	"github.com/type-rb/type-rb-go/internal/stringliteral"
 	"github.com/type-rb/type-rb-go/internal/token"
@@ -2958,15 +2959,11 @@ func (e *Evaluator) parseJSON(resultType types.Type, source string) (Value, erro
 }
 
 func (e *Evaluator) stringifyJSON(resultType types.Type, value Value) (Value, error) {
-	raw, conversionErr := jsonRaw(value, "")
-	if conversionErr != nil {
-		return e.jsonError(resultType, "Encode", conversionErr.message, conversionErr.path, nil, nil)
-	}
-	encoded, err := stdjson.Marshal(raw)
+	text, err := jsonwire.Encode(value, writeJSON)
 	if err != nil {
-		return e.jsonError(resultType, "Encode", err.Error(), "", nil, nil)
+		return e.jsonError(resultType, "Encode", err.Message, err.Path, nil, nil)
 	}
-	return e.jsonOK(resultType, Value{Type: types.FromName("String"), Data: string(encoded)})
+	return e.jsonOK(resultType, Value{Type: types.FromName("String"), Data: text})
 }
 
 func (e *Evaluator) decodeJSONCodec(resultType types.Type, source string, schema *ir.CodecSchema) (Value, error) {
@@ -3344,61 +3341,36 @@ func (e *Evaluator) jsonValue(raw any, path string) (Value, *jsonConversionError
 	}
 }
 
-func jsonRaw(value Value, path string) (any, *jsonConversionError) {
+func writeJSON(w *jsonwire.Writer[Value], value Value) *jsonwire.Error {
 	item, ok := value.Data.(*enumValue)
 	if !ok || runtimeDefinitionName(item.Definition.Node.Declaration, item.Definition.Node.Name) != "JSON::Value" {
-		return nil, &jsonConversionError{path: path, message: "unsupported JSON value"}
+		return &jsonwire.Error{Message: "unsupported JSON value"}
 	}
 	payload := item.Payload["value"]
 	switch item.Name {
 	case "Null":
-		return nil, nil
+		w.Null()
 	case "Boolean":
-		return payload.Data.(bool), nil
+		w.Boolean(payload.Data.(bool))
 	case "Integer":
-		integer := payload.Data.(int64)
-		if integer < -9007199254740991 || integer > 9007199254740991 {
-			return nil, &jsonConversionError{path: path, message: "JSON integer is outside the portable range"}
-		}
-		return integer, nil
+		return w.Integer(payload.Data.(int64))
 	case "Float":
-		floating := payload.Data.(float64)
-		if math.IsInf(floating, 0) || math.IsNaN(floating) {
-			return nil, &jsonConversionError{path: path, message: "JSON Float must be finite"}
-		}
-		if floating == 0 {
-			return float64(0), nil
-		}
-		return floating, nil
+		return w.Float(payload.Data.(float64))
 	case "String":
-		return payload.Data.(string), nil
+		w.String(payload.Data.(string))
 	case "Array":
-		array := payload.Data.(*arrayValue)
-		result := make([]any, len(array.Items))
-		for index, child := range array.Items {
-			converted, err := jsonRaw(child, path+"/"+strconv.Itoa(index))
-			if err != nil {
-				return nil, err
-			}
-			result[index] = converted
-		}
-		return result, nil
+		return w.Array(payload.Data.(*arrayValue).Items)
 	case "Object":
 		hash := payload.Data.(*hashValue)
-		result := make(map[string]any, hash.size())
+		fields := make(map[string]Value, hash.size())
 		for entry := range hash.entries() {
-			key := entry.Key.Data.(string)
-			escaped := strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
-			converted, err := jsonRaw(entry.Value, path+"/"+escaped)
-			if err != nil {
-				return nil, err
-			}
-			result[key] = converted
+			fields[entry.Key.Data.(string)] = entry.Value
 		}
-		return result, nil
+		return w.Object(fields)
 	default:
-		return nil, &jsonConversionError{path: path, message: "unsupported JSON value"}
+		return &jsonwire.Error{Message: "unsupported JSON value"}
 	}
+	return nil
 }
 
 func (e *Evaluator) jsonOK(resultType types.Type, value Value) (Value, error) {
