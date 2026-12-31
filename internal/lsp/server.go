@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -56,6 +57,7 @@ type Options struct {
 }
 
 type document struct {
+	uri     string
 	unit    compiler.SourceUnit
 	source  []byte
 	version int
@@ -75,9 +77,12 @@ type Server struct {
 	documents            map[string]document
 	base                 map[string]compiler.SourceUnit
 	fileRootFiles        map[string]bool
-	published            map[string]bool
+	published            map[string]string
+	definitionLinks      bool
+	documentChanges      bool
 	snapshot             compilerservice.Snapshot
 	diagnostics          *diagnosticCoordinator
+	pending              pendingAnalysis
 	runSupported         bool
 	standardCandidates   languageservice.Context
 	completionCandidates completionCandidateCache
@@ -126,7 +131,7 @@ func New(options Options) *Server {
 		compiler: compilerservice.New(options.Units, options.CompilerOptions), resolveUnit: options.ResolveUnit,
 		resolveWorkspace: options.ResolveWorkspace, packageAliases: cloneStringMap(options.CompilerOptions.PackageAliases),
 		sourceRoot: sourceRoot, excludedRoots: excludedRoots, includedFiles: includedFiles,
-		documents: map[string]document{}, base: base, fileRootFiles: initialFileRootFiles(base, options.ResolveWorkspace != nil), published: map[string]bool{},
+		documents: map[string]document{}, base: base, fileRootFiles: initialFileRootFiles(base, options.ResolveWorkspace != nil), published: map[string]string{},
 		runSupported:       target.IsBuilt(options.Mode) && (options.Mode != "typescript" || options.CompilerOptions.TypeScriptRuntime != "browser"),
 		standardCandidates: languageservice.StandardImportCandidates(options.Mode),
 	}
@@ -214,8 +219,21 @@ func (s *Server) Run() error {
 }
 
 func (s *Server) handle(request message) (bool, error) {
+	if s.waitForAnalysis(request) {
+		return false, nil
+	}
 	switch request.Method {
 	case "initialize":
+		var params initializeParams
+		if len(request.Params) != 0 {
+			decoded, err := decodeParams[initializeParams](request.Params)
+			if err != nil {
+				return false, s.stream.write(failure(request.ID, -32602, err))
+			}
+			params = decoded
+		}
+		s.definitionLinks = params.Capabilities.TextDocument.Definition.LinkSupport
+		s.documentChanges = params.Capabilities.Workspace.WorkspaceEdit.DocumentChanges
 		return false, s.stream.write(success(request.ID, initializeResult{
 			Capabilities: serverCapabilities{
 				TextDocumentSync:          textDocumentSyncOptions{OpenClose: true, Change: textDocumentSyncIncremental, Save: true},
@@ -242,7 +260,9 @@ func (s *Server) handle(request message) (bool, error) {
 		}))
 	case "initialized":
 		return false, s.requestDiagnostics()
-	case "$/cancelRequest", "workspace/didChangeConfiguration":
+	case "$/cancelRequest":
+		return false, s.cancelAnalysisRequest(request.Params)
+	case "workspace/didChangeConfiguration":
 		return false, nil
 	case "workspace/didChangeWatchedFiles":
 		params, err := decodeParams[didChangeWatchedFilesParams](request.Params)
@@ -253,6 +273,9 @@ func (s *Server) handle(request message) (bool, error) {
 	case "typerb/fileRootFiles":
 		return false, s.stream.write(success(request.ID, s.currentFileRootFiles()))
 	case "shutdown":
+		if err := s.finishAnalysisRequests(false); err != nil {
+			return false, err
+		}
 		return false, s.stream.write(success(request.ID, nil))
 	case "exit":
 		return true, nil
@@ -385,7 +408,7 @@ func (s *Server) discoverTests(request message) error {
 		for _, item := range items {
 			result = append(result, testItem{
 				ID: item.ID, ParentID: item.ParentID, Kind: string(item.Kind), Name: item.Name, FullName: item.FullName,
-				URI: uriFromPath(semantic.Path), Range: offsetRange(source, item.Span.Start.Offset, item.Span.End.Offset),
+				URI: s.documentURI(semantic.Path), Range: offsetRange(source, item.Span.Start.Offset, item.Span.End.Offset),
 			})
 		}
 	}
@@ -401,7 +424,7 @@ func (s *Server) workspaceSymbols(request message) error {
 	result := []symbolInformation{}
 	for _, document := range s.semanticDocuments(s.currentSnapshot()) {
 		source := []byte(document.Source)
-		uri := uriFromPath(document.Path)
+		uri := s.documentURI(document.Path)
 		for _, item := range languageservice.DocumentSymbols(document.Source) {
 			appendWorkspaceSymbols(&result, source, uri, query, "", item)
 		}
@@ -631,18 +654,15 @@ func documentSymbolKind(kind languageservice.DocumentSymbolKind) int {
 }
 
 func (s *Server) open(item textDocumentItem) error {
-	path, err := pathFromURI(item.URI)
-	if err != nil {
-		return err
-	}
-	if !s.workspaceSourcePath(path) {
+	path, ok := s.notificationPath(item.URI)
+	if !ok {
 		return nil
 	}
 	unit, err := s.unit(path, []byte(item.Text))
 	if err != nil {
 		return s.showError(err)
 	}
-	s.documents[path] = document{unit: unit, source: []byte(item.Text), version: item.Version}
+	s.documents[path] = document{uri: item.URI, unit: unit, source: []byte(item.Text), version: item.Version}
 	if s.resolveWorkspace != nil {
 		return s.refreshFileRootWorkspace()
 	}
@@ -651,18 +671,15 @@ func (s *Server) open(item textDocumentItem) error {
 }
 
 func (s *Server) change(params didChangeParams) error {
-	path, err := pathFromURI(params.TextDocument.URI)
-	if err != nil {
-		return err
-	}
-	if !s.workspaceSourcePath(path) {
+	path, ok := s.notificationPath(params.TextDocument.URI)
+	if !ok {
 		return nil
 	}
 	current, exists := s.documents[path]
 	if !exists {
 		return s.showError(fmt.Errorf("cannot change unopened document %s", path))
 	}
-	if current.version > 0 && params.TextDocument.Version > 0 && params.TextDocument.Version <= current.version {
+	if params.TextDocument.Version <= current.version {
 		return nil
 	}
 	if len(params.ContentChanges) == 0 {
@@ -679,10 +696,10 @@ func (s *Server) change(params didChangeParams) error {
 		return s.showError(err)
 	}
 	sourceChanged := !bytes.Equal(current.source, source)
-	s.documents[path] = document{unit: unit, source: source, version: params.TextDocument.Version}
+	s.documents[path] = document{uri: current.uri, unit: unit, source: source, version: params.TextDocument.Version}
 	if s.resolveWorkspace != nil {
 		if sourceChanged {
-			if err := s.clearPublishedDiagnostics(path, params.TextDocument.Version); err != nil {
+			if err := s.clearPublishedDiagnostics(path, &params.TextDocument.Version); err != nil {
 				return err
 			}
 		}
@@ -690,7 +707,7 @@ func (s *Server) change(params didChangeParams) error {
 	}
 	s.compiler.SetDocument(unit)
 	if sourceChanged {
-		if err := s.clearPublishedDiagnostics(path, params.TextDocument.Version); err != nil {
+		if err := s.clearPublishedDiagnostics(path, &params.TextDocument.Version); err != nil {
 			return err
 		}
 	}
@@ -698,11 +715,8 @@ func (s *Server) change(params didChangeParams) error {
 }
 
 func (s *Server) save(params didSaveParams) error {
-	path, err := pathFromURI(params.TextDocument.URI)
-	if err != nil {
-		return err
-	}
-	if !s.workspaceSourcePath(path) {
+	path, ok := s.notificationPath(params.TextDocument.URI)
+	if !ok {
 		return nil
 	}
 	if current, exists := s.documents[path]; exists && params.Text != nil {
@@ -711,7 +725,7 @@ func (s *Server) save(params didSaveParams) error {
 		if err != nil {
 			return s.showError(err)
 		}
-		s.documents[path] = document{unit: unit, source: source, version: current.version}
+		s.documents[path] = document{uri: current.uri, unit: unit, source: source, version: current.version}
 		if s.resolveWorkspace == nil {
 			s.compiler.SetDocument(unit)
 			return s.requestDiagnostics()
@@ -751,11 +765,8 @@ func applyContentChanges(source []byte, changes []contentChange) ([]byte, error)
 }
 
 func (s *Server) close(uri string) error {
-	path, err := pathFromURI(uri)
-	if err != nil {
-		return err
-	}
-	if !s.workspaceSourcePath(path) {
+	path, ok := s.notificationPath(uri)
+	if !ok {
 		return nil
 	}
 	delete(s.documents, path)
@@ -768,28 +779,17 @@ func (s *Server) close(uri string) error {
 
 func (s *Server) changeWorkspaceFiles(params didChangeWatchedFilesParams) error {
 	if s.resolveWorkspace != nil {
-		changed := false
 		for _, event := range params.Changes {
-			path, err := pathFromURI(event.URI)
-			if err != nil {
-				return s.showError(err)
-			}
-			if s.workspaceSourcePath(path) {
-				changed = true
+			if _, ok := s.notificationPath(event.URI); ok {
+				return s.refreshFileRootWorkspace()
 			}
 		}
-		if !changed {
-			return nil
-		}
-		return s.refreshFileRootWorkspace()
+		return nil
 	}
 	changed := false
 	for _, event := range params.Changes {
-		path, err := pathFromURI(event.URI)
-		if err != nil {
-			return s.showError(err)
-		}
-		if !s.workspaceSourcePath(path) {
+		path, ok := s.notificationPath(event.URI)
+		if !ok {
 			continue
 		}
 		switch event.Type {
@@ -822,6 +822,13 @@ func (s *Server) changeWorkspaceFiles(params didChangeWatchedFilesParams) error 
 		return nil
 	}
 	return s.requestDiagnostics()
+}
+
+// Editors can report non-file buffers alongside workspace files. Ignore
+// notifications outside this workspace without ending the client session.
+func (s *Server) notificationPath(uri string) (string, bool) {
+	path, err := pathFromURI(uri)
+	return path, err == nil && s.workspaceSourcePath(path)
 }
 
 func (s *Server) workspaceSourcePath(path string) bool {
@@ -1041,15 +1048,15 @@ func (s *Server) definition(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	range_ := refineDefinitionRange(targetSource, info)
-	if info.Origin != nil {
-		return s.stream.write(success(request.ID, locationLink{
+	if s.definitionLinks && info.Origin != nil {
+		return s.stream.write(success(request.ID, []locationLink{{
 			OriginSelectionRange: offsetRange(document.source, info.Origin.Start, info.Origin.End),
-			TargetURI:            uriFromPath(targetPath),
+			TargetURI:            s.documentURI(targetPath),
 			TargetRange:          range_,
 			TargetSelectionRange: range_,
-		}))
+		}}))
 	}
-	return s.stream.write(success(request.ID, location{URI: uriFromPath(targetPath), Range: range_}))
+	return s.stream.write(success(request.ID, location{URI: s.documentURI(targetPath), Range: range_}))
 }
 
 func (s *Server) implementation(request message) error {
@@ -1079,7 +1086,7 @@ func (s *Server) implementation(request message) error {
 		if !exists {
 			continue
 		}
-		result = append(result, location{URI: uriFromPath(targetPath), Range: refineDefinitionRange(targetSource, item)})
+		result = append(result, location{URI: s.documentURI(targetPath), Range: refineDefinitionRange(targetSource, item)})
 	}
 	return s.stream.write(success(request.ID, result))
 }
@@ -1111,7 +1118,7 @@ func (s *Server) references(request message) error {
 		if !exists {
 			continue
 		}
-		result = append(result, location{URI: uriFromPath(item.Path), Range: offsetRange(source, item.Range.Start, item.Range.End)})
+		result = append(result, location{URI: s.documentURI(item.Path), Range: offsetRange(source, item.Range.Start, item.Range.End)})
 	}
 	return s.stream.write(success(request.ID, result))
 }
@@ -1220,6 +1227,27 @@ func (s *Server) prepareRename(request message) error {
 	return s.stream.write(success(request.ID, nil))
 }
 
+// Keep changes keyed by file path until we know which edit shape to send.
+// An open document can have version zero. Closed files use an explicit null.
+func (s *Server) workspaceEdit(changes map[string][]textEdit) workspaceEdit {
+	if !s.documentChanges {
+		byURI := make(map[string][]textEdit, len(changes))
+		for path, edits := range changes {
+			byURI[s.documentURI(path)] = edits
+		}
+		return workspaceEdit{Changes: byURI}
+	}
+	result := workspaceEdit{DocumentChanges: make([]textDocumentEdit, 0, len(changes))}
+	for _, path := range slices.Sorted(maps.Keys(changes)) {
+		id := optionalVersionedTextDocumentIdentifier{URI: s.documentURI(path)}
+		if current, ok := s.documents[path]; ok {
+			id.Version = &current.version
+		}
+		result.DocumentChanges = append(result.DocumentChanges, textDocumentEdit{TextDocument: id, Edits: changes[path]})
+	}
+	return result
+}
+
 func (s *Server) rename(request message) error {
 	params, err := decodeParams[renameParams](request.Params)
 	if err != nil {
@@ -1256,10 +1284,10 @@ func (s *Server) rename(request message) error {
 		if !exists {
 			return s.stream.write(success(request.ID, nil))
 		}
-		uri := uriFromPath(item.Path)
-		changes[uri] = append(changes[uri], textEdit{Range: offsetRange(source, item.Range.Start, item.Range.End), NewText: params.NewName})
+		editPath := cleanPath(item.Path)
+		changes[editPath] = append(changes[editPath], textEdit{Range: offsetRange(source, item.Range.Start, item.Range.End), NewText: params.NewName})
 	}
-	return s.stream.write(success(request.ID, workspaceEdit{Changes: changes}))
+	return s.stream.write(success(request.ID, s.workspaceEdit(changes)))
 }
 
 func (s *Server) format(request message) error {
@@ -1376,13 +1404,12 @@ func (s *Server) codeActions(request message) error {
 				if !exists {
 					continue
 				}
-				uri := uriFromPath(editPath)
-				changes[uri] = append(changes[uri], textEdit{
+				changes[editPath] = append(changes[editPath], textEdit{
 					Range: sourceSpan(source, edit.Location.Span), NewText: edit.Replacement,
 				})
 			}
 			if len(changes) > 0 {
-				actions = append(actions, codeAction{Title: fix.Message, Kind: "quickfix", Edit: workspaceEdit{Changes: changes}})
+				actions = append(actions, codeAction{Title: fix.Message, Kind: "quickfix", Edit: s.workspaceEdit(changes)})
 			}
 		}
 	}
@@ -1488,7 +1515,7 @@ func (s *Server) autoImportCodeActions(path string, document document, snapshot 
 			}
 			actions = append(actions, codeAction{
 				Title: fmt.Sprintf("Add import for %s", owner), Kind: "quickfix",
-				Edit: workspaceEdit{Changes: map[string][]textEdit{uriFromPath(path): edits}},
+				Edit: s.workspaceEdit(map[string][]textEdit{path: edits}),
 			})
 			seen[owner] = true
 			break
@@ -1501,7 +1528,14 @@ func (s *Server) requestDiagnostics() error {
 	if s.diagnostics == nil {
 		return s.publish()
 	}
-	s.diagnostics.Request(s.captureDiagnosticRequest())
+	request := s.captureDiagnosticRequest()
+	if s.pending.generation != request.generation {
+		if err := s.finishAnalysisRequests(false); err != nil {
+			return err
+		}
+		s.pending.generation = request.generation
+	}
+	s.diagnostics.Request(request)
 	return nil
 }
 
@@ -1526,7 +1560,10 @@ func (s *Server) applyDiagnosticResult(result diagnosticResult) error {
 	if result.snapshot.Version != result.request.generation || s.compiler.Generation() != result.request.generation {
 		return nil
 	}
-	return s.applySnapshot(result.snapshot, result.request)
+	if err := s.applySnapshot(result.snapshot, result.request); err != nil {
+		return err
+	}
+	return s.finishAnalysisRequests(true)
 }
 
 func (s *Server) applySnapshot(snapshot compilerservice.Snapshot, request diagnosticRequest) error {
@@ -1563,7 +1600,12 @@ func (s *Server) applySnapshot(snapshot compilerservice.Snapshot, request diagno
 		for _, item := range grouped[path] {
 			items = append(items, s.protocolDiagnostic(snapshot, source, item))
 		}
-		params := publishDiagnosticsParams{URI: uriFromPath(path), Diagnostics: items}
+		params := publishDiagnosticsParams{URI: s.documentURI(path), Diagnostics: items}
+		if previous := s.published[path]; previous != "" && previous != params.URI {
+			if err := s.clearPublishedDiagnostics(path, nil); err != nil {
+				return err
+			}
+		}
 		if version, ok := request.versions[path]; ok {
 			params.Version = &version
 		}
@@ -1573,7 +1615,7 @@ func (s *Server) applySnapshot(snapshot compilerservice.Snapshot, request diagno
 		if len(items) == 0 {
 			delete(s.published, path)
 		} else {
-			s.published[path] = true
+			s.published[path] = params.URI
 		}
 	}
 	return nil
@@ -1582,11 +1624,12 @@ func (s *Server) applySnapshot(snapshot compilerservice.Snapshot, request diagno
 // clearPublishedDiagnostics invalidates diagnostics computed for an older
 // document version. Full analysis still republishes the diagnostics for the
 // new version, but stale ranges do not remain visible while that work runs.
-func (s *Server) clearPublishedDiagnostics(path string, version int) error {
-	if !s.published[path] {
+func (s *Server) clearPublishedDiagnostics(path string, version *int) error {
+	uri, ok := s.published[path]
+	if !ok {
 		return nil
 	}
-	params := publishDiagnosticsParams{URI: uriFromPath(path), Version: &version, Diagnostics: []protocolDiagnostic{}}
+	params := publishDiagnosticsParams{URI: uri, Version: version, Diagnostics: []protocolDiagnostic{}}
 	if err := s.stream.write(notification{JSONRPC: "2.0", Method: "textDocument/publishDiagnostics", Params: params}); err != nil {
 		return err
 	}
@@ -1607,7 +1650,7 @@ func (s *Server) protocolDiagnostic(snapshot compilerservice.Snapshot, source []
 		relatedPath := cleanPath(related.Location.Path)
 		relatedSource, _ := snapshot.Source(relatedPath)
 		result.RelatedInformation = append(result.RelatedInformation, relatedInformation{
-			Location: location{URI: uriFromPath(relatedPath), Range: sourceSpan(relatedSource, related.Location.Span)},
+			Location: location{URI: s.documentURI(relatedPath), Range: sourceSpan(relatedSource, related.Location.Span)},
 			Message:  related.Message,
 		})
 	}
@@ -1724,19 +1767,32 @@ func pathFromURI(value string) (string, error) {
 	if err != nil || parsed.Scheme != "file" {
 		return "", fmt.Errorf("TypeRB LSP requires a file URI; got %q", value)
 	}
-	path, err := url.PathUnescape(parsed.Path)
-	if err != nil {
-		return "", err
-	}
+	// url.Parse has already decoded the path. A literal "%2F" in a
+	// filename must not become a separator.
+	path := parsed.Path
 	if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' {
 		path = path[1:]
 	}
 	return cleanPath(filepath.FromSlash(path)), nil
 }
 
+func (s *Server) documentURI(path string) string {
+	if current, ok := s.documents[cleanPath(path)]; ok && current.uri != "" {
+		return current.uri
+	}
+	return uriFromPath(path)
+}
+
 func uriFromPath(path string) string {
-	path = cleanPath(path)
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+	return absoluteFileURI(filepath.ToSlash(cleanPath(path)))
+}
+
+func absoluteFileURI(path string) string {
+	// A Windows drive letter belongs in the path, after the empty authority.
+	if len(path) >= 3 && path[1] == ':' && path[2] == '/' {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
 func cleanPath(path string) string {

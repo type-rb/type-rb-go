@@ -4569,6 +4569,14 @@
     ]
   },
   {
+    "id": "protocol:internal/lsp/types.go:initializeParams",
+    "kind": "structured contract",
+    "source": "internal/lsp/types.go",
+    "members": [
+      "capabilities: struct {\n\tTextDocument struct {\n\t\tDefinition struct {\n\t\t\tLinkSupport bool `json:\"linkSupport\"`\n\t\t} `json:\"definition\"`\n\t} `json:\"textDocument\"`\n\tWorkspace struct {\n\t\tWorkspaceEdit struct {\n\t\t\tDocumentChanges bool `json:\"documentChanges\"`\n\t\t} `json:\"workspaceEdit\"`\n\t} `json:\"workspace\"`\n}"
+    ]
+  },
+  {
     "id": "protocol:internal/lsp/types.go:initializeResult",
     "kind": "structured contract",
     "source": "internal/lsp/types.go",
@@ -4604,6 +4612,15 @@
     "members": [
       "kind: string",
       "value: string"
+    ]
+  },
+  {
+    "id": "protocol:internal/lsp/types.go:optionalVersionedTextDocumentIdentifier",
+    "kind": "structured contract",
+    "source": "internal/lsp/types.go",
+    "members": [
+      "uri: string",
+      "version: *int"
     ]
   },
   {
@@ -4841,6 +4858,15 @@
     ]
   },
   {
+    "id": "protocol:internal/lsp/types.go:textDocumentEdit",
+    "kind": "structured contract",
+    "source": "internal/lsp/types.go",
+    "members": [
+      "edits: []textEdit",
+      "textDocument: optionalVersionedTextDocumentIdentifier"
+    ]
+  },
+  {
     "id": "protocol:internal/lsp/types.go:textDocumentIdentifier",
     "kind": "structured contract",
     "source": "internal/lsp/types.go",
@@ -4892,7 +4918,8 @@
     "kind": "structured contract",
     "source": "internal/lsp/types.go",
     "members": [
-      "changes: map[string][]textEdit"
+      "changes,omitempty: map[string][]textEdit",
+      "documentChanges,omitempty: []textDocumentEdit"
     ]
   },
   {
@@ -8361,11 +8388,13 @@
     "source": "internal/lsp",
     "members": [
       "TestApplyContentChangesUsesUTF16Ranges (internal/lsp/server_test.go)",
+      "TestClientDocumentEditsAndDefinitionFallback (internal/lsp/client_capabilities_test.go)",
       "TestCompletionInUnfinishedIterationBeforeAnalysis (internal/lsp/server_test.go)",
       "TestFileRootServerHandlesImportCycles (internal/lsp/server_test.go)",
       "TestFileRootServerOmitsRunCodeLensFromImportedHelper (internal/lsp/server_test.go)",
       "TestFileRootServerRebuildsImportsFromOpenBuffers (internal/lsp/server_test.go)",
       "TestFileRootServerRebuildsOnHelperCreateAndDelete (internal/lsp/server_test.go)",
+      "TestFileURIPathRoundTrip (internal/lsp/client_capabilities_test.go)",
       "TestProtocolPositionsUseUTF16CharactersAndByteOffsets (internal/lsp/server_test.go)",
       "TestRPCStreamSerializesConcurrentFrames (internal/lsp/protocol_test.go)",
       "TestRenameCheckedOccurrencesPreservesBehavior (internal/lsp/checked_rename_test.go)",
@@ -8373,6 +8402,7 @@
       "TestRenameRejectsInvalidOrCapturingEdits (internal/lsp/checked_rename_test.go)",
       "TestRenameSeparatesConstructorLabelFieldAndReader (internal/lsp/checked_rename_test.go)",
       "TestRenameUsesImportedParameterAndRecordIdentity (internal/lsp/checked_rename_test.go)",
+      "TestRequestsDuringBackgroundAnalysis (internal/lsp/pending_test.go)",
       "TestSemanticTokenDataSplitsMultilineSpans (internal/lsp/server_test.go)",
       "TestServerAppliesOrderedIncrementalDocumentChanges (internal/lsp/server_test.go)",
       "TestServerAutoImportBeforeAnySuccessfulCheck (internal/lsp/server_test.go)",
@@ -8390,6 +8420,7 @@
       "TestServerFindsReferencesAndRenamesAcrossProjectFiles (internal/lsp/server_test.go)",
       "TestServerFormattingCanonicalizesOnlyEquivalentIndexImports (internal/lsp/server_test.go)",
       "TestServerHighlightsCheckedReferencesInTheCurrentDocument (internal/lsp/server_test.go)",
+      "TestServerIgnoresNonFileNotifications (internal/lsp/client_capabilities_test.go)",
       "TestServerIgnoresOpenDocumentsOutsideSourceRoot (internal/lsp/server_test.go)",
       "TestServerImportQuickFixSelectionAndKinds (internal/lsp/server_test.go)",
       "TestServerNavigatesFromJSXUseToImportedComponentDefinition (internal/lsp/server_test.go)",

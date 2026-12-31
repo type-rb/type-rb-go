@@ -242,8 +242,19 @@ type signatureHelpResult struct {
 	ActiveParameter int                    `json:"activeParameter"`
 }
 
+type optionalVersionedTextDocumentIdentifier struct {
+	URI     string `json:"uri"`
+	Version *int   `json:"version"`
+}
+
+type textDocumentEdit struct {
+	TextDocument optionalVersionedTextDocumentIdentifier `json:"textDocument"`
+	Edits        []textEdit                              `json:"edits"`
+}
+
 type workspaceEdit struct {
-	Changes map[string][]textEdit `json:"changes"`
+	Changes         map[string][]textEdit `json:"changes,omitempty"`
+	DocumentChanges []textDocumentEdit    `json:"documentChanges,omitempty"`
 }
 
 type prepareRenameResult struct {
@@ -266,6 +277,21 @@ type command struct {
 type codeLens struct {
 	Range   rangeValue `json:"range"`
 	Command command    `json:"command"`
+}
+
+type initializeParams struct {
+	Capabilities struct {
+		TextDocument struct {
+			Definition struct {
+				LinkSupport bool `json:"linkSupport"`
+			} `json:"definition"`
+		} `json:"textDocument"`
+		Workspace struct {
+			WorkspaceEdit struct {
+				DocumentChanges bool `json:"documentChanges"`
+			} `json:"workspaceEdit"`
+		} `json:"workspace"`
+	} `json:"capabilities"`
 }
 
 type initializeResult struct {

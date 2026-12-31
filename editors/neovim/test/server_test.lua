@@ -1,5 +1,5 @@
 -- Run from the repository root with an isolated Neovim profile and a built server.
-local root = vim.fn.tempname() .. " editor"
+local root = vim.fn.tempname() .. " 95%+ editor"
 local repository = vim.fn.getcwd()
 local executable = arg[1]
 if executable then
@@ -106,6 +106,11 @@ local function check_import_action(buf, client)
 	assert(response and not response.err, vim.inspect(err or response))
 	local action = response.result[1]
 	assert(action and action.title == "Add import for Process", vim.inspect(response))
+	if client.capabilities.workspace.workspaceEdit.documentChanges then
+		assert(not action.edit.changes and #action.edit.documentChanges == 1, vim.inspect(action.edit))
+		local target = action.edit.documentChanges[1].textDocument
+		assert(target.uri == vim.uri_from_bufnr(buf) and target.version == vim.lsp.util.buf_versions[buf], vim.inspect(target))
+	end
 	vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "import trb/std/process")
 	assert(vim.wait(10000, function() return #vim.diagnostic.get(buf) == 0 end), "import did not clear diagnostics")
