@@ -8064,6 +8064,7 @@
       "TestFormatExplicitUserGenerics (internal/formatter/formatter_test.go)",
       "TestFormatFollowsChainedMultilineTokensToTheirFinalLine (internal/formatter/formatter_test.go)",
       "TestFormatFunctionValuesAndSemicolonForm (internal/formatter/formatter_test.go)",
+      "TestFormatGenericCallsAndComparisons (internal/formatter/formatter_test.go)",
       "TestFormatGenericClassesAndRecords (internal/formatter/formatter_test.go)",
       "TestFormatIfExpressionUsesCanonicalIndentationAndPreservesComments (internal/formatter/formatter_test.go)",
       "TestFormatIterationBlockPostfixChains (internal/formatter/formatter_test.go)",

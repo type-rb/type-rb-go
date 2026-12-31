@@ -374,6 +374,32 @@ func TestFormatKeepsNullableTypeMarkersAttached(t *testing.T) {
 	}
 }
 
+func TestFormatGenericCallsAndComparisons(t *testing.T) {
+	source := []byte(`puts(pick<Integer?> (nil))
+puts(pick<Array<Integer?>> ([1, nil]))
+puts(pick<Array<Array<Integer>>> ([[1]]))
+puts(a > (b + c))
+puts(LIMIT > (b + c))
+puts(a < b && c > (a + b))
+puts(a < b || c > (a + b))
+`)
+	want := `puts(pick<Integer?>(nil))
+puts(pick<Array<Integer?>>([1, nil]))
+puts(pick<Array<Array<Integer>>>([[1]]))
+puts(a > (b + c))
+puts(LIMIT > (b + c))
+puts(a < b && c > (a + b))
+puts(a < b || c > (a + b))
+`
+	for pass := 1; pass <= 2; pass++ {
+		formatted, diagnostics := Format(source)
+		if len(diagnostics) != 0 || string(formatted) != want {
+			t.Fatalf("pass %d: got %q, want %q, diagnostics: %v", pass, formatted, want, diagnostics)
+		}
+		source = formatted
+	}
+}
+
 func TestFormatTransparentGenericTypeAlias(t *testing.T) {
 	source := []byte("alias  DbResult < T > =Result<T,DbError> # database result\n")
 	want := "alias DbResult<T> = Result<T, DbError> # database result\n"
