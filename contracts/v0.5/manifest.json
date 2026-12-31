@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "7f84d4d1828e11d0ca96ece4792d7b3b355c04d676801524cde4dd67a6f4e86a",
+  "catalogSHA256": "0089ff393aceb4ed964e879c1a524d7393fedd69807df1770b3c600f91077052",
   "hosts": [
     "darwin-amd64",
     "darwin-arm64",
@@ -3833,6 +3833,7 @@
         "delivery:editors/vscode/package.json",
         "document:docs/editor-support.md#editor-support",
         "document:docs/editor-support.md#exploring-collections",
+        "document:docs/editor-support.md#finding-implementations",
         "document:docs/editor-support.md#finding-references-and-renaming",
         "document:docs/editor-support.md#portable-syntax-highlighting"
       ],
