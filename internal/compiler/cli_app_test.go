@@ -703,6 +703,13 @@ end`,
 			want: `long option "foo=bar" for field value must not contain '='`,
 		},
 		{
+			name: "empty short option",
+			source: `record Args
+	value: String = "" @cli(:option, short: "")
+end`,
+			want: "short option for value must contain one character",
+		},
+		{
 			name: "reserved short option",
 			source: `record Args
 	value: String = "" @cli(:option, short: "-")
