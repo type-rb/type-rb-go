@@ -271,3 +271,31 @@ func TestCompletionPTYChild(t *testing.T) {
 	}
 	fmt.Fprintf(os.Stdout, "\r\n[LINE:%s]\r\n", line)
 }
+
+func TestIterationParameterCompletionInTerminal(t *testing.T) {
+	output := runCompletionPTY(t, "[\"Ada\"].map { |name| na\t.upc\t }\r")
+	if !bytes.Contains(output, []byte(`[LINE:["Ada"].map { |name| name.upcase() }]`)) {
+		t.Fatalf("iteration completion was not inserted: %q", output)
+	}
+	output = runCompletionPTY(t, "[\"Ada\"].concurrent_map(lim\t2) { |word| word }\r")
+	if !bytes.Contains(output, []byte(`[LINE:["Ada"].concurrent_map(limit: 2) { |word| word }]`)) {
+		t.Fatalf("argument label completion was not inserted: %q", output)
+	}
+}
+
+func TestMemberCompletionEditsOnlyTheMethodToken(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"existing call", "\"Ada\".upc()\x1b[D\x1b[D\t\r", `"Ada".upcase()`},
+		{"interpolation", "\"answer #{42.pos\t}\"\r", `"answer #{42.positive?()}"`},
+		{"indexed receiver", "[\"Ada\"][0].upc\t\r", `["Ada"][0].upcase()`},
+		{"type query", ":type \"Ada\".upc\t\r", `:type "Ada".upcase()`},
+		{"type query candidate", ":type math.sq\t(9)\r", `:type math.sqrt(9)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := runCompletionPTY(t, tc.input)
+			if !bytes.Contains(output, []byte("[LINE:"+tc.want+"]")) {
+				t.Fatalf("completed input %q, want %q", output, tc.want)
+			}
+		})
+	}
+}

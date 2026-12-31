@@ -177,7 +177,7 @@ func (p *exprParser) parseGenericApplication(receiver ast.Expression) ast.Expres
 	// recognized immediately before a call, member access, or namespace access.
 	original := p.tokens
 	prefix := append([]token.Token(nil), p.tokens[:p.pos]...)
-	expanded := expandGenericClosers(p.tokens[p.pos:])
+	expanded := ExpandGenericClosers(p.tokens[p.pos:])
 	p.tokens = append(prefix, expanded...)
 	depth := 0
 	close := -1
@@ -582,7 +582,7 @@ func parseTypeReporting(tokens []token.Token, report func(token.Span, string)) a
 	if len(tokens) == 0 {
 		return ast.TypeRef{}
 	}
-	tokens = expandGenericClosers(tokens)
+	tokens = ExpandGenericClosers(tokens)
 	if arrow := typeTopLevelIndex(tokens, "->"); arrow >= 0 {
 		result := ast.TypeRef{Base: ast.Base{SourceSpan: spanOf(tokens)}}
 		if arrow < 2 || tokens[0].Lexeme != "(" || tokens[arrow-1].Lexeme != ")" || matchingIndex(tokens, 0, "(", ")") != arrow-1 || arrow+1 >= len(tokens) {
@@ -666,9 +666,9 @@ func typeTopLevelIndex(tokens []token.Token, lexeme string) int {
 	return -1
 }
 
-// The lexer must retain >> as an expression operator. In a type reference,
-// however, the same bytes can close two nested generic argument lists.
-func expandGenericClosers(tokens []token.Token) []token.Token {
+// ExpandGenericClosers splits >> only within a type reference. In an
+// expression the lexer must keep it as a shift operator.
+func ExpandGenericClosers(tokens []token.Token) []token.Token {
 	var expanded []token.Token
 	for _, item := range tokens {
 		if item.Lexeme != ">>" {

@@ -309,7 +309,25 @@ func completionSuggestions(service *languageservice.Service, input string, curso
 	if cursor < 0 || cursor > len(input) {
 		return nil
 	}
-	if strings.HasPrefix(strings.TrimLeft(input, " \t"), ":") {
+	command := strings.TrimLeft(input, " \t")
+	if strings.HasPrefix(command, ":") {
+		if separator := strings.IndexByte(command, ' '); separator >= 0 {
+			start := len(input) - len(command) + separator + 1
+			if cursor >= start {
+				if command[:separator] != ":type" || service == nil {
+					return nil
+				}
+				// A type query uses the normal expression environment without
+				// committing imports or moving the command from the first line.
+				items := service.Complete(input[start:], cursor-start)
+				for i := range items {
+					items[i].Replacement.Start += start
+					items[i].Replacement.End += start
+					items[i].AdditionalEdits = nil
+				}
+				return items
+			}
+		}
 		prefix := input[:cursor]
 		start := strings.LastIndexAny(prefix, " \t\r\n") + 1
 		replacement := languageservice.OffsetRange{Start: start, End: cursor}

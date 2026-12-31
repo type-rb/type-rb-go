@@ -1295,6 +1295,11 @@ func TestReplStandardCandidatesIncludeDistinctDeclarationRoots(t *testing.T) {
 			service := languageservice.New(mode)
 			service.SetCandidates(candidates)
 
+			const result = "Result<Integer, String>::O"
+			item, ok := completionWithImport(service.Complete(result, len(result)), "Ok", "import { Result } from trb/std/result\n")
+			if !ok || item.Kind != languageservice.CompletionEnumMember || !strings.Contains(item.Detail, "Integer") {
+				t.Fatalf("missing generic Result completion: %+v", service.Complete(result, len(result)))
+			}
 			math, ok := completionWithImport(service.Complete("Ma", len("Ma")), "Math", "import trb/std/math\n")
 			if !ok {
 				t.Fatalf("Math root completion is missing: %#v", math)

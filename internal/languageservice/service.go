@@ -75,6 +75,7 @@ type DefinitionLocation struct {
 // CallInfo records structured call syntax without making adapters parse the
 // human-readable signature in Detail.
 type CallInfo struct {
+	iteration             string
 	ParameterCount        int
 	ExplicitTypeArguments bool
 	TypeParameters        []string
@@ -113,14 +114,16 @@ type CallSignature struct {
 
 // Symbol is the UI-independent semantic shape consumed by completion.
 type Symbol struct {
-	Name       string
-	Kind       CompletionKind
-	Detail     string
-	Type       types.Type
-	Call       *CallInfo
-	Members    []Symbol
-	Definition *DefinitionLocation
-	Import     *Import
+	// A candidate can be queried before it has a checked Context.Types entry.
+	typeParameters []string
+	Name           string
+	Kind           CompletionKind
+	Detail         string
+	Type           types.Type
+	Call           *CallInfo
+	Members        []Symbol
+	Definition     *DefinitionLocation
+	Import         *Import
 }
 
 // TypeInfo retains generic parameters and transparent alias targets needed to
