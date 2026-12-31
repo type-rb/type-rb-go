@@ -238,12 +238,7 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 
 	diagnostics := diagnosticsFor(err)
 	contexts := lastContexts
-	sources := make(map[string][]byte, len(units))
-	for _, unit := range units {
-		if !unit.CompilerOwned && !unit.Official && !unit.ExternalPackage && !testsuite.IsTestFile(unit.Filename) {
-			sources[unit.ModulePath] = unit.Source
-		}
-	}
+	sources := projectImportSources(units)
 	var imports languageservice.ProjectImportCandidates
 	stale := err != nil && len(lastGood) > 0
 	visibleArtifacts := lastGood
@@ -277,6 +272,16 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 	return result, true
 }
 
+func projectImportSources(units []compiler.SourceUnit) map[string][]byte {
+	sources := make(map[string][]byte, len(units))
+	for _, unit := range units {
+		if !unit.CompilerOwned && !unit.Official && !unit.ExternalPackage && !testsuite.IsTestFile(unit.Filename) {
+			sources[unit.ModulePath] = unit.Source
+		}
+	}
+	return sources
+}
+
 // A file and its directory index cannot share an import root. Keep both
 // out of the fallback index (including its source snapshot) so that an
 // unchanged peer will be reindexed when the conflict disappears.
@@ -295,7 +300,17 @@ func removeConflictingImportRoots(sources map[string][]byte) {
 }
 
 func (s *Service) currentUnitsLocked() []compiler.SourceUnit {
-	units := cloneUnits(s.base)
+	units := s.currentUnitViewsLocked()
+	for i, unit := range units {
+		units[i] = cloneUnit(unit)
+	}
+	return units
+}
+
+// Source buffers and aliases are copied on entry and replaced, never mutated.
+// Import indexing can read them without copying the whole workspace per edit.
+func (s *Service) currentUnitViewsLocked() []compiler.SourceUnit {
+	units := append([]compiler.SourceUnit(nil), s.base...)
 	indexes := make(map[string]int, len(units))
 	for index := range units {
 		units[index].Filename = cleanPath(units[index].Filename)
@@ -303,9 +318,9 @@ func (s *Service) currentUnitsLocked() []compiler.SourceUnit {
 	}
 	for filename, overlay := range s.overlays {
 		if index, exists := indexes[filename]; exists {
-			units[index] = cloneUnit(overlay)
+			units[index] = overlay
 		} else {
-			units = append(units, cloneUnit(overlay))
+			units = append(units, overlay)
 		}
 	}
 	return units

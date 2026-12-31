@@ -551,6 +551,36 @@ func TestMemberImportsUseCurrentProjectTypesAndAliases(t *testing.T) {
 	check(renamed, "age", "email", "")
 }
 
+func TestPendingImportsFollowRequestingModuleAndRootConflicts(t *testing.T) {
+	main := compiler.SourceUnit{Filename: "main.trb", ModulePath: "main", Source: []byte("record First\nend\n")}
+	lib := compiler.SourceUnit{Filename: "lib/index.trb", ModulePath: "lib/index", Source: []byte("record Library\nend\n")}
+	peer := compiler.SourceUnit{Filename: "other.trb", ModulePath: "other", Source: []byte("record Peer\nend\n")}
+	s := New([]compiler.SourceUnit{main, lib, peer}, compiler.Options{Mode: "go"})
+	initial := s.CurrentImportCandidates("main")
+	if !hasImportCandidate(initial, "Library", "lib") || hasImportCandidate(initial, "First", "") {
+		t.Fatalf("initial candidates: %+v", initial.Symbols)
+	}
+	main.Source = []byte("record Second\nend\n")
+	s.SetDocument(main)
+	s.CurrentImportCandidates("main")
+	fromLib := s.CurrentImportCandidates("lib/index")
+	if !hasImportCandidate(fromLib, "Second", "main") || hasImportCandidate(fromLib, "First", "") || hasImportCandidate(fromLib, "Library", "") {
+		t.Fatalf("deferred exports: %+v", fromLib.Symbols)
+	}
+	s.SetDocument(compiler.SourceUnit{Filename: "lib.trb", ModulePath: "lib", Source: []byte("record Alias\nend\n")})
+	conflict := s.CurrentImportCandidates("main")
+	if !hasImportCandidate(conflict, "Peer", "other") || hasImportCandidate(conflict, "Library", "") || hasImportCandidate(conflict, "Alias", "") {
+		t.Fatalf("conflicting roots: %+v", conflict.Symbols)
+	}
+	s.CloseDocument("lib.trb")
+	if !hasImportCandidate(s.CurrentImportCandidates("main"), "Library", "lib") || !hasImportCandidate(initial, "Library", "lib") {
+		t.Fatal("conflict recovery lost the original export")
+	}
+	if s.snapshot != nil || len(s.contexts) > 0 {
+		t.Fatal("candidate discovery published a checked context")
+	}
+}
+
 func TestIncompleteProjectExcludesNonProjectAndTestSources(t *testing.T) {
 	units := []compiler.SourceUnit{
 		{Filename: "main.trb", ModulePath: "main", Source: []byte("def inspect(value: Missing)\nend\n")},

@@ -84,6 +84,7 @@ type Server struct {
 }
 
 type completionCandidateCache struct {
+	generation uint64
 	modulePath string
 	context    languageservice.Context
 	valid      bool
@@ -1628,14 +1629,18 @@ func (s *Server) setSnapshot(snapshot compilerservice.Snapshot) {
 }
 
 func (s *Server) candidatesForCompletion(snapshot compilerservice.Snapshot, modulePath string) languageservice.Context {
-	if s.completionCandidates.valid && s.completionCandidates.modulePath == modulePath {
-		return s.completionCandidates.context
+	generation := s.compiler.Generation()
+	if cache := s.completionCandidates; cache.valid && cache.generation == generation && cache.modulePath == modulePath {
+		return cache.context
 	}
-	candidates := languageservice.MergeImportCandidateSets(
-		snapshot.ImportCandidates(modulePath),
-		s.standardCandidates,
-	)
-	s.completionCandidates = completionCandidateCache{modulePath: modulePath, context: candidates, valid: true}
+	var project languageservice.Context
+	if snapshot.Version == generation {
+		project = snapshot.ImportCandidates(modulePath)
+	} else {
+		project = s.compiler.CurrentImportCandidates(modulePath)
+	}
+	candidates := languageservice.MergeImportCandidateSets(project, s.standardCandidates)
+	s.completionCandidates = completionCandidateCache{generation: generation, modulePath: modulePath, context: candidates, valid: true}
 	return candidates
 }
 

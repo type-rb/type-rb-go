@@ -846,6 +846,62 @@ func TestServerDiagnosesAndAutoImportsStandardTypes(t *testing.T) {
 	t.Fatalf("Result completion is missing: %#v", completions)
 }
 
+func TestServerCompletesProjectImportsWhileDiagnosticsArePending(t *testing.T) {
+	main, helper := cleanPath("main.trb"), cleanPath("lib/index.trb")
+	body := "def main()\n\tGreet\nend\n"
+	origin := "record Greeting\n\ttext: String\nend\n"
+	var output bytes.Buffer
+	s := New(Options{
+		Mode: "go", Input: bytes.NewReader(nil), Output: &output, BackgroundDiagnostics: true,
+		Units: []compiler.SourceUnit{
+			{Filename: main, ModulePath: "main", Package: "main", Source: []byte(body)},
+			{Filename: helper, ModulePath: "lib/index", Package: "lib", Source: []byte(origin)},
+		},
+		CompilerOptions: compiler.Options{Mode: "go", GoModule: "example.com/lsp"},
+	})
+	// Leave diagnostics queued. A completion request can reach the server
+	// before even the first check, and again after an edit in another file.
+	open := func(path, source string) {
+		t.Helper()
+		if err := s.open(textDocumentItem{URI: uriFromPath(path), LanguageID: "trb", Version: 1, Text: source}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(source, fragment, want, absent string, pending bool) {
+		t.Helper()
+		output.Reset()
+		params := documentPositionParams{TextDocument: textDocumentIdentifier{URI: uriFromPath(main)}, Position: positionAt([]byte(source), strings.Index(source, fragment)+len(fragment))}
+		if err := s.completion(message{ID: json.RawMessage("1"), Params: rawParams(t, params)}); err != nil {
+			t.Fatal(err)
+		}
+		var result completionList
+		decodeResult(t, decodeFrames(t, output.Bytes())[0], &result)
+		if result.IsIncomplete != pending || !containsCompletion(result.Items, want) || containsCompletion(result.Items, absent) {
+			t.Errorf("after %q want %s without %s, incomplete=%v, got %+v", fragment, want, absent, pending, result)
+		}
+	}
+	open(main, body)
+	check(body, "Greet", "Greeting", "Greeter", true)
+	open(helper, "record Greeter\n\tname: String\nend\n")
+	check(body, "Greet", "Greeter", "Greeting", true)
+	if s.currentSnapshot().Version != 0 {
+		t.Fatal("completion published an unchecked snapshot")
+	}
+	if err := s.publish(); err != nil {
+		t.Fatal(err)
+	}
+	check(body, "Greet", "Greeter", "Greeting", false)
+	if err := s.close(uriFromPath(helper)); err != nil {
+		t.Fatal(err)
+	}
+	check(body, "Greet", "Greeting", "Greeter", true)
+	header := "import { Greet } from lib\n"
+	if err := s.change(didChangeParams{TextDocument: versionedTextDocumentIdentifier{URI: uriFromPath(main), Version: 2}, ContentChanges: []contentChange{{Text: header + body}}}); err != nil {
+		t.Fatal(err)
+	}
+	check(header+body, "Greet", "Greeting", "Greeter", true)
+}
+
 func TestServerAutoImportBeforeAnySuccessfulCheck(t *testing.T) {
 	helperName, mainName := cleanPath("helper.trb"), cleanPath("main.trb")
 	source := "def inspect(value: Greeting)\n\tputs(value.text)\nend\n"
