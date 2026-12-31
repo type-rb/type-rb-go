@@ -1,7 +1,7 @@
 package languageservice
 
 import (
-	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -132,6 +132,9 @@ func Signatures(request SemanticRequest) (SignatureHelp, bool) {
 func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return DefinitionInfo{}, false
+	}
+	if checked, _, ok := checkedAt(request); ok {
+		return definitionInfo(checked), true
 	}
 	if definition, found := importModuleDefinition(request); found {
 		return definition, true
@@ -269,14 +272,16 @@ func callArgumentDefinition(request SemanticRequest, item token.Token) (*Definit
 // declaration. Textually equal names owned by another type or lexical binding
 // are intentionally excluded.
 func References(request SemanticRequest, documents []SemanticDocument, includeDeclaration bool) ([]ReferenceInfo, bool) {
-	tokens, _ := lexer.Lex([]byte(request.Source))
-	origin, ok := semanticTokenAt(tokens, request.Cursor)
-	if !ok || origin.Kind != token.Identifier {
+	target, ok := Definition(request)
+	if !ok {
 		return nil, false
 	}
-	target, ok := Definition(request)
-	if !ok || !sameDefinitionName(origin.Lexeme, target.Name) {
-		return nil, false
+	if _, _, checked := checkedAt(request); !checked {
+		tokens, _ := lexer.Lex([]byte(request.Source))
+		origin, ok := semanticTokenAt(tokens, request.Cursor)
+		if !ok || origin.Kind != token.Identifier || !sameDefinitionName(origin.Lexeme, target.Name) {
+			return nil, false
+		}
 	}
 
 	declarationRange := OffsetRange{Start: target.Range.Start, End: target.Range.End}
@@ -288,31 +293,42 @@ func References(request SemanticRequest, documents []SemanticDocument, includeDe
 	}
 
 	result := []ReferenceInfo{}
-	seen := map[string]bool{}
 	for _, document := range documents {
+		appendUse := func(r OffsetRange) {
+			declaration := document.Path == target.Path && r == declarationRange
+			if !declaration || includeDeclaration {
+				result = append(result, ReferenceInfo{ID: target.ID, Path: document.Path, Range: r, Declaration: declaration})
+			}
+		}
+		// Interpolated identifiers and labels have individual checked spans,
+		// even when the outer lexer returns a single string token.
+		source := document.Context.checked
+		current := source.matches(document.Path, document.Source)
+		if current {
+			for _, start := range source.starts {
+				use := source.names[start]
+				if use.target.ID == target.ID {
+					appendUse(use.rangeAt(start))
+				}
+			}
+		}
 		documentTokens, _ := lexer.Lex([]byte(document.Source))
 		for _, item := range documentTokens {
 			if item.Kind != token.Identifier || !sameDefinitionName(item.Lexeme, target.Name) {
 				continue
 			}
+			if current {
+				if _, known := source.names[item.Span.Start.Offset]; known {
+					continue
+				}
+			}
 			resolved, found := Definition(SemanticRequest{
 				Path: document.Path, Source: document.Source, Cursor: item.Span.Start.Offset,
 				Mode: document.Mode, Context: document.Context,
 			})
-			if !found || resolved.ID != target.ID {
-				continue
+			if found && resolved.ID == target.ID {
+				appendUse(identifierRange(item, target.Name))
 			}
-			range_ := identifierRange(item, target.Name)
-			declaration := document.Path == target.Path && range_ == declarationRange
-			if declaration && !includeDeclaration {
-				continue
-			}
-			key := document.Path + "#" + offsetKey(range_)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			result = append(result, ReferenceInfo{ID: target.ID, Path: document.Path, Range: range_, Declaration: declaration})
 		}
 	}
 	sort.Slice(result, func(left, right int) bool {
@@ -321,7 +337,7 @@ func References(request SemanticRequest, documents []SemanticDocument, includeDe
 		}
 		return result[left].Range.Start < result[right].Range.Start
 	})
-	return result, true
+	return slices.Compact(result), true
 }
 
 func semanticTokenAt(tokens []token.Token, cursor int) (token.Token, bool) {
@@ -401,10 +417,6 @@ func identifierRange(item token.Token, definitionName string) OffsetRange {
 
 func sameDefinitionName(sourceName, definitionName string) bool {
 	return strings.TrimPrefix(sourceName, "@") == strings.TrimPrefix(definitionName, "@")
-}
-
-func offsetKey(range_ OffsetRange) string {
-	return fmt.Sprintf("%d:%d", range_.Start, range_.End)
 }
 
 func lexicalDefinition(path string, tokens []token.Token, reference token.Token) (*DefinitionLocation, bool) {

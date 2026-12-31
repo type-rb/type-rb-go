@@ -137,6 +137,7 @@ type TypeInfo struct {
 // Context is the checked project information available at a cursor position.
 // REPL contexts are rebuilt from typed IR after every accepted submission.
 type Context struct {
+	checked             *checkedSource
 	iterationParameters map[int]ir.IterationBinding
 	Symbols             []Symbol
 	TypeMembers         map[string][]Symbol

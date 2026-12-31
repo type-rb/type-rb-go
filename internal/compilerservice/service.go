@@ -66,14 +66,14 @@ type Service struct {
 	lastGood   []*compiler.Artifact
 	contexts   map[string]languageservice.Context
 	imports    languageservice.ProjectImportCandidates
-	analyze    func([]compiler.SourceUnit, compiler.Options) ([]*compiler.Artifact, error)
+	analyze    func([]compiler.SourceUnit, compiler.Options) (compiler.CheckedProject, error)
 }
 
 func New(units []compiler.SourceUnit, options compiler.Options) *Service {
 	analyzer := compiler.NewAnalyzer()
 	return &Service{
 		base: cloneUnits(units), options: options, overlays: map[string]compiler.SourceUnit{},
-		generation: 1, contexts: map[string]languageservice.Context{}, analyze: analyzer.AnalyzeProject,
+		generation: 1, contexts: map[string]languageservice.Context{}, analyze: analyzer.AnalyzeCheckedProject,
 	}
 }
 
@@ -224,7 +224,8 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 	analyze := s.analyze
 	s.mu.Unlock()
 
-	artifacts, err := analyze(units, options)
+	project, err := analyze(units, options)
+	artifacts := project.Artifacts
 	s.mu.Lock()
 	if s.generation != generation {
 		s.mu.Unlock()
@@ -240,6 +241,7 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 	if err == nil {
 		visibleArtifacts = artifacts
 		contexts = buildContexts(artifacts)
+		indexCheckedSources(contexts, project, units)
 		imports = buildProjectImportCandidates(artifacts)
 		stale = false
 	}
@@ -298,6 +300,18 @@ func buildContexts(artifacts []*compiler.Artifact) map[string]languageservice.Co
 		}
 	}
 	return languageservice.BuildContexts(programs)
+}
+
+func indexCheckedSources(contexts map[string]languageservice.Context, project compiler.CheckedProject, units []compiler.SourceUnit) {
+	files := make(map[string]languageservice.CheckedFile)
+	for _, unit := range units {
+		checked, ok := project.Modules[unit.ModulePath]
+		if !ok || checked.Program == nil || unit.ExternalPackage || unit.Official || unit.CompilerOwned {
+			continue
+		}
+		files[unit.ModulePath] = languageservice.CheckedFile{Path: cleanPath(unit.Filename), Source: string(unit.Source), Result: checked}
+	}
+	languageservice.IndexCheckedSources(contexts, files)
 }
 
 func buildProjectImportCandidates(artifacts []*compiler.Artifact) languageservice.ProjectImportCandidates {

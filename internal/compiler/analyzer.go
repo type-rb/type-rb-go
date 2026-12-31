@@ -60,22 +60,35 @@ func NewAnalyzer() *Analyzer {
 // AnalyzeProject returns checked semantic artifacts without backend output,
 // reusing prepared syntax trees and dependency-aware semantic state.
 func (a *Analyzer) AnalyzeProject(sources []SourceUnit, options Options) ([]*Artifact, error) {
+	project, err := a.AnalyzeCheckedProject(sources, options)
+	return project.Artifacts, err
+}
+
+// CheckedProject exposes syntax and the matching immutable checker results
+// from one analysis. Consumers can build source indexes without a second
+// check or retaining checker state in the executable IR.
+type CheckedProject struct {
+	Artifacts []*Artifact
+	Modules   map[string]checker.Result
+}
+
+func (a *Analyzer) AnalyzeCheckedProject(sources []SourceUnit, options Options) (CheckedProject, error) {
 	a.analysisMu.Lock()
 	defer a.analysisMu.Unlock()
 
 	if analysis, handled, err := analyzeChangedProject(a, a.state, sources, options, true); handled {
 		if err == nil {
 			a.state = analysis
-			return analysis.artifacts, nil
+			return CheckedProject{Artifacts: analysis.artifacts, Modules: analysis.checkedPrograms}, nil
 		}
-		return nil, err
+		return CheckedProject{}, err
 	}
 	analysis, err := analyzeProjectFull(a, sources, options, true, sources)
 	if err != nil {
-		return nil, err
+		return CheckedProject{}, err
 	}
 	a.state = analysis
-	return analysis.artifacts, nil
+	return CheckedProject{Artifacts: analysis.artifacts, Modules: analysis.checkedPrograms}, nil
 }
 
 func (a *Analyzer) checkProgram(program *ast.Program, resolution resolver.Result, options checker.Options) (checker.Result, []diagnostic.Diagnostic) {

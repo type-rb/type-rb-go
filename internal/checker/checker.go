@@ -78,6 +78,9 @@ type Result struct {
 	RuntimeDependencies        map[string]*stdlib.Package
 	ImportUses                 map[*ast.ImportStatement]map[string]bool
 	CompilerGeneratedStart     int
+	// BindingSpans records the declaration selected by scope lookup, including
+	// captured bindings and constants. References keep their own source spans.
+	BindingSpans map[*ast.Identifier]token.Span
 }
 
 type CodecApplication struct {
@@ -961,6 +964,7 @@ func newChecker(program *ast.Program, resolution resolver.Result, options Option
 			SafeIterationTypes:         map[*ast.IterationExpression]types.Type{},
 			IterationBindings:          map[*ast.IterationExpression][]types.Type{},
 			LexicalBindings:            map[*ast.Identifier]bool{},
+			BindingSpans:               map[*ast.Identifier]token.Span{},
 			Constants:                  map[ast.Expression]string{},
 			ConstantOwners:             map[*ast.VariableStatement]string{},
 			Resolution:                 resolution,
@@ -6622,6 +6626,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					c.markEmptyCollectionCapture(value.pending, n.Span())
 				}
 			}
+			c.result.BindingSpans[n] = value.span
 			if value.declared.Nullable && !value.typ.Nullable && value.typ.Kind != types.Nil {
 				c.result.NullableUnwraps[n] = value.declared
 			}

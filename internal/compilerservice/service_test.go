@@ -2,6 +2,7 @@ package compilerservice
 
 import (
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -10,6 +11,34 @@ import (
 	"github.com/type-rb/type-rb-go/internal/ir"
 	"github.com/type-rb/type-rb-go/internal/languageservice"
 )
+
+func TestVerifyRenameUsesOneUnsavedGeneration(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	unit := compiler.SourceUnit{Filename: filename, ModulePath: "main", Package: "main", Source: []byte("def main()\nend\n")}
+	service := New([]compiler.SourceUnit{unit}, compiler.Options{Mode: "go", GoModule: "example.com/editor"})
+	source := "def main()\n  city := \"Lisbon\"\n  puts(\"🌍 #{city}\")\nend\n"
+	unit.Source = []byte(source)
+	service.SetDocument(unit)
+	snapshot := service.Analyze()
+	if snapshot.Stale || snapshot.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %+v", snapshot.Diagnostics)
+	}
+	context, _ := snapshot.Context(unit.ModulePath)
+	request := languageservice.SemanticRequest{Path: filename, Source: source, Cursor: strings.Index(source, "city"), Mode: "go", Context: context}
+	document := languageservice.SemanticDocument{Path: filename, Source: source, Mode: "go", Context: context}
+	refs, ok := languageservice.References(request, []languageservice.SemanticDocument{document, document}, true)
+	if !ok || len(refs) != 2 || !service.VerifyRename(snapshot, refs, "destination") {
+		t.Fatalf("expected two verified unsaved occurrences: %+v", refs)
+	}
+	if after, ok := service.Analyze().Source(filename); !ok || string(after) != source || service.Generation() != snapshot.Version {
+		t.Fatalf("verification changed the live source or generation: %q", after)
+	}
+	unit.Source = []byte(source + "# changed after the query\n")
+	service.SetDocument(unit)
+	if service.VerifyRename(snapshot, refs, "destination") {
+		t.Fatal("accepted edits from an older overlay generation")
+	}
+}
 
 func TestServiceKeepsLastGoodContextAcrossInvalidOverlay(t *testing.T) {
 	filename := "models/user.trb"
@@ -251,7 +280,7 @@ func TestServiceAnalyzeOnceRejectsObsoleteGeneration(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int32
-	service.analyze = func(units []compiler.SourceUnit, options compiler.Options) ([]*compiler.Artifact, error) {
+	service.analyze = func(units []compiler.SourceUnit, options compiler.Options) (compiler.CheckedProject, error) {
 		if calls.Add(1) == 1 {
 			close(started)
 			<-release
