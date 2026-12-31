@@ -82,6 +82,7 @@ type Server struct {
 	documentChanges      bool
 	snapshot             compilerservice.Snapshot
 	diagnostics          *diagnosticCoordinator
+	pending              pendingAnalysis
 	runSupported         bool
 	standardCandidates   languageservice.Context
 	completionCandidates completionCandidateCache
@@ -218,6 +219,9 @@ func (s *Server) Run() error {
 }
 
 func (s *Server) handle(request message) (bool, error) {
+	if s.waitForAnalysis(request) {
+		return false, nil
+	}
 	switch request.Method {
 	case "initialize":
 		var params initializeParams
@@ -256,7 +260,9 @@ func (s *Server) handle(request message) (bool, error) {
 		}))
 	case "initialized":
 		return false, s.requestDiagnostics()
-	case "$/cancelRequest", "workspace/didChangeConfiguration":
+	case "$/cancelRequest":
+		return false, s.cancelAnalysisRequest(request.Params)
+	case "workspace/didChangeConfiguration":
 		return false, nil
 	case "workspace/didChangeWatchedFiles":
 		params, err := decodeParams[didChangeWatchedFilesParams](request.Params)
@@ -267,6 +273,9 @@ func (s *Server) handle(request message) (bool, error) {
 	case "typerb/fileRootFiles":
 		return false, s.stream.write(success(request.ID, s.currentFileRootFiles()))
 	case "shutdown":
+		if err := s.finishAnalysisRequests(false); err != nil {
+			return false, err
+		}
 		return false, s.stream.write(success(request.ID, nil))
 	case "exit":
 		return true, nil
@@ -1519,7 +1528,14 @@ func (s *Server) requestDiagnostics() error {
 	if s.diagnostics == nil {
 		return s.publish()
 	}
-	s.diagnostics.Request(s.captureDiagnosticRequest())
+	request := s.captureDiagnosticRequest()
+	if s.pending.generation != request.generation {
+		if err := s.finishAnalysisRequests(false); err != nil {
+			return err
+		}
+		s.pending.generation = request.generation
+	}
+	s.diagnostics.Request(request)
 	return nil
 }
 
@@ -1544,7 +1560,10 @@ func (s *Server) applyDiagnosticResult(result diagnosticResult) error {
 	if result.snapshot.Version != result.request.generation || s.compiler.Generation() != result.request.generation {
 		return nil
 	}
-	return s.applySnapshot(result.snapshot, result.request)
+	if err := s.applySnapshot(result.snapshot, result.request); err != nil {
+		return err
+	}
+	return s.finishAnalysisRequests(true)
 }
 
 func (s *Server) applySnapshot(snapshot compilerservice.Snapshot, request diagnosticRequest) error {
@@ -1765,8 +1784,15 @@ func (s *Server) documentURI(path string) string {
 }
 
 func uriFromPath(path string) string {
-	path = cleanPath(path)
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+	return absoluteFileURI(filepath.ToSlash(cleanPath(path)))
+}
+
+func absoluteFileURI(path string) string {
+	// A Windows drive letter belongs in the path, after the empty authority.
+	if len(path) >= 3 && path[1] == ':' && path[2] == '/' {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
 func cleanPath(path string) string {

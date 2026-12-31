@@ -98,6 +98,12 @@ Use **Go to Definition** anywhere inside an import path to open the file.
 Clients with definition link support can highlight the whole path. Other
 clients receive the destination directly.
 
+You can navigate, rename a symbol or request a quick fix as soon as you
+open a file. The server finishes checking the project before answering
+those requests. You can continue typing and using completion while you
+wait. If you edit the source during the check, repeat the command at the
+new position.
+
 ## Finding implementations
 
 Use **Go to Implementation** on an interface to list the classes that

@@ -11,6 +11,9 @@ import (
 )
 
 func TestFileURIPathRoundTrip(t *testing.T) {
+	if uri := absoluteFileURI("C:/progress 95%/main.trb"); uri != "file:///C:/progress%2095%25/main.trb" {
+		t.Errorf("drive letter became a URI authority: %q", uri)
+	}
 	root := t.TempDir()
 	for _, folder := range []string{"space here", "春 🍐", "progress 95%", "a+b", "price#2", "literal %25", "%2F", "%20"} {
 		path := filepath.Join(root, folder, "main.trb")

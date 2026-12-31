@@ -8402,6 +8402,7 @@
       "TestRenameRejectsInvalidOrCapturingEdits (internal/lsp/checked_rename_test.go)",
       "TestRenameSeparatesConstructorLabelFieldAndReader (internal/lsp/checked_rename_test.go)",
       "TestRenameUsesImportedParameterAndRecordIdentity (internal/lsp/checked_rename_test.go)",
+      "TestRequestsDuringBackgroundAnalysis (internal/lsp/pending_test.go)",
       "TestSemanticTokenDataSplitsMultilineSpans (internal/lsp/server_test.go)",
       "TestServerAppliesOrderedIncrementalDocumentChanges (internal/lsp/server_test.go)",
       "TestServerAutoImportBeforeAnySuccessfulCheck (internal/lsp/server_test.go)",
