@@ -11,8 +11,8 @@ import (
 	"io/fs"
 	"path"
 	"sort"
-	"strings"
 
+	"github.com/type-rb/type-rb-go/internal/metadata"
 	"github.com/type-rb/type-rb-go/internal/stdlib"
 )
 
@@ -141,7 +141,7 @@ func loadFromFS(packageFS fs.FS) (map[string]*Package, error) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || entry.Name() != "trbpackage.json" {
+		if entry.IsDir() || entry.Name() != "trbpackage.jsonc" {
 			return nil
 		}
 		data, err := fs.ReadFile(packageFS, filename)
@@ -149,9 +149,7 @@ func loadFromFS(packageFS fs.FS) (map[string]*Package, error) {
 			return err
 		}
 		var descriptor manifest
-		decoder := json.NewDecoder(strings.NewReader(string(data)))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&descriptor); err != nil {
+		if err := metadata.Decode(data, &descriptor, true); err != nil {
 			return fmt.Errorf("%s: %w", filename, err)
 		}
 		if descriptor.Name == "" || descriptor.Version == "" || descriptor.Module == "" || descriptor.Source == "" {

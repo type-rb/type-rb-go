@@ -123,7 +123,7 @@ func TestWebClientGeneratesFromContractTypesInLocalPackage(t *testing.T) {
 				}
 				manifest := `{"formatVersion":1,"name":"github.com/acme/contracts","version":"0.1.0","sourceDir":"src"}
 `
-				if err := os.WriteFile(filepath.Join(packageRoot, "trbpackage.json"), []byte(manifest), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(packageRoot, "trbpackage.jsonc"), []byte(manifest), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				contracts := `newtype ReportID = Integer

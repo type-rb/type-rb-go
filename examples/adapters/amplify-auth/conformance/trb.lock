@@ -1,14 +1,14 @@
 {
+  "configChecksum": "sha256:c8c5d5115a884fdc0806d27f43dfc5faedc16f5db11a327f5415616b7ee56865",
   "formatVersion": 1,
-  "configChecksum": "sha256:3c33b15dc65f84b25ff31af8cac18e5ab2302a64d03111cb9fb41894fc8f8c93",
   "imports": {
     "type-rb/amplify-auth": "github.com/type-rb/amplify-auth-adapter-example"
   },
   "packages": {
     "github.com/type-rb/amplify-auth-adapter-example": {
-      "version": "0.1.0",
+      "manifestChecksum": "sha256:6478d38eca447674317c19d2f3c0b092ba8aa4135752c8ea39bfb3a7a886b996",
       "path": "..",
-      "manifestChecksum": "sha256:11e422ec44cd4037a689c6d2d73d4a9b49bdec74850ea0819cde3802f1460c77"
+      "version": "0.1.0"
     }
   }
 }
