@@ -34,6 +34,7 @@ func cliSymbols() map[string]stdlib.Symbol {
 		"fail": {
 			Name:               "fail",
 			Intrinsic:          "trb.cli.fail",
+			DirectCallOnly:     true,
 			RuntimeIndependent: true,
 			Parameters:         []stdlib.Parameter{{Name: "message", Type: types.FromName("String")}},
 			Return:             types.Type{Kind: types.Never, Name: "Never"},
@@ -41,6 +42,7 @@ func cliSymbols() map[string]stdlib.Symbol {
 		"run": {
 			Name:               "run",
 			Intrinsic:          "trb.cli.run",
+			DirectCallOnly:     true,
 			RuntimeIndependent: true,
 			TypeParameters:     []string{"T"},
 			Parameters: []stdlib.Parameter{

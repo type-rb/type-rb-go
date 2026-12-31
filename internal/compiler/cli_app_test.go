@@ -75,6 +75,7 @@ func TestCompileProjectGeneratesSingleBinaryCLI(t *testing.T) {
 }
 
 func TestCLIApplicationFailureUsesUnwindBoundary(t *testing.T) {
+	t.Run("calls and function values", checkCLIFunctionValues)
 	source := []byte(`import { fail, run } from trb/cli
 
 record Args
@@ -107,6 +108,42 @@ end
 	}
 	if strings.Index(output, fragments[1]) > strings.Index(output, fragments[5]) {
 		t.Fatalf("generated CLI exits before the failure signal unwinds:\n%s", output)
+	}
+}
+
+func checkCLIFunctionValues(t *testing.T) {
+	for _, test := range []struct {
+		name, imports, body, rejected string
+	}{
+		{"discarded", "fail", "_stop := fail", "fail"},
+		{"callback", "fail", "call(fail)", "fail"},
+		{"aliased", "fail as abort", "stop: (String) -> Void := abort\nstop(\"bad\")", "abort"},
+		{"generic", "run", "_parse := run", "run"},
+		{"wrapper", "fail as abort", "call(fn(message: String)\n(abort)(message)\nend)", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := []byte(`import { ` + test.imports + ` } from trb/cli
+def call(callback: (String) -> Void)
+	callback("stop")
+end
+def main()
+	` + test.body + `
+end
+`)
+			_, err := CompileProject([]SourceUnit{{Filename: "main.trb", ModulePath: "main", Package: "main", Source: source}}, Options{
+				Mode: "go", Package: "main", ModulePath: "main", GoModule: "example.com/cli-values", SourceRoot: "/project", ProjectRoot: "/project",
+			})
+			if test.rejected == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want := "function " + test.rejected + " requires an explicit fn wrapper"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("CompileProject() error=%v, want %q", err, want)
+			}
+		})
 	}
 }
 
