@@ -64,7 +64,7 @@ func Complete(request CompletionRequest) []CompletionItem {
 		// An unsubmitted REPL buffer may already contain an import added by
 		// another completion. Honor that binding along with checked submissions.
 		request.Context = WithVisibleImports(request.Context, request.Candidates, request.Source)
-		request.Context = withSourceDeclarations(request.Context, request.Source)
+		request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor)
 		callRequest = withCallArgumentCandidate(request)
 		if items, ok := completeCallArgumentReferences(callRequest); ok {
 			return items
@@ -630,7 +630,7 @@ func checkedSymbolLookup(source string, cursor int, context Context) func(string
 	lexical := lexicalSymbols(source, cursor, context)
 	return func(name string) (Symbol, bool) {
 		for _, symbol := range lexical {
-			if symbol.Name == name && (symbol.Kind == CompletionVariable || symbol.Kind == CompletionParameter || symbol.Kind == CompletionConstant) {
+			if symbol.Name == name && (symbol.Kind == CompletionVariable || symbol.Kind == CompletionParameter || symbol.Kind == CompletionConstant || symbol.Kind == CompletionMethod || symbol.Kind == CompletionField || symbol.Name == "self") {
 				return symbol, true
 			}
 		}
@@ -832,7 +832,7 @@ func memberSymbols(receiver, marker string, request CompletionRequest, at int) [
 		if marker == "&." {
 			symbol.Type.Nullable = false
 		}
-		if marker == "::" || symbol.Kind == CompletionModule || symbol.Kind == CompletionType || symbol.Kind == CompletionMethod && len(symbol.Members) > 0 {
+		if marker == "::" || symbol.Kind == CompletionModule || symbol.Kind == CompletionType || (symbol.Kind == CompletionMethod || symbol.Name == "self") && len(symbol.Members) > 0 {
 			members := slices.Clone(symbol.Members)
 			if slices.ContainsFunc(members, func(member Symbol) bool { return member.Kind == CompletionEnumMember }) {
 				members = slices.DeleteFunc(members, func(member Symbol) bool {
@@ -1753,7 +1753,10 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 				if known[name.Lexeme].Kind != CompletionType {
 					known[name.Lexeme] = Symbol{Name: name.Lexeme, Kind: CompletionType, Detail: item.Lexeme, Type: types.FromName(name.Lexeme)}
 				}
-				if inScope[index] && (item.Lexeme != "alias" && item.Lexeme != "newtype" || item.Span.Start.Line == significant[len(significant)-1].Span.Start.Line) {
+				if scope := context.enclosingClass; scope != nil && scope.start == item.Span.Start.Offset && inScope[index] {
+					// A superclass clause also starts with < and has no closing >.
+					scope.addBindings(known, locals, context)
+				} else if inScope[index] && (item.Lexeme != "alias" && item.Lexeme != "newtype" || item.Span.Start.Line == significant[len(significant)-1].Span.Start.Line) {
 					collectTypeParameters(significant, index+2, known, locals)
 				}
 			}
@@ -1765,7 +1768,8 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 			}
 		case "def":
 			if name, ok := tokenAt(significant, index+1); ok && name.Kind == token.Identifier {
-				if fn := known[name.Lexeme]; name.Lexeme != "self" && (fn.Kind != CompletionFunction || fn.Call == nil) {
+				scope := context.enclosingClass
+				if fn := known[name.Lexeme]; (scope == nil || item.Span.Start.Offset < scope.start) && name.Lexeme != "self" && (fn.Kind != CompletionFunction || fn.Call == nil) {
 					known[name.Lexeme] = Symbol{Name: name.Lexeme, Kind: CompletionFunction, Detail: "function"}
 				}
 				if inScope[index] {
@@ -1784,7 +1788,7 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 		case "import":
 			collectImportedNames(significant, index+1, known)
 		default:
-			if inScope[index] {
+			if inScope[index] && !strings.HasPrefix(item.Lexeme, "@") {
 				collectVariable(significant, index, known, context, locals)
 			}
 		}

@@ -41,6 +41,13 @@ opens before its first successful check, the editor can still use visible
 type declarations in that file, including the type arguments in
 `Box<String>.new(...)`. The next successful check supplies project-wide types.
 
+Inside an instance method, type `@` to list the declared fields. For
+example, if the class declares `@name: String`, Tab after `@na` completes
+the field and `@name.upc` completes to `@name.upcase()`. This also works
+while entering a class in the REPL. Private methods are available inside
+their class, with or without `self.`. In a class method such as
+`def self.example()`, `self.` lists class members and the constructor.
+
 At the start of an argument, completion offers the remaining keyword
 parameters and record fields. For example, with a `name: String` field,
 `User.new(na` completes to `User.new(name: `. If the colon is already present,
@@ -103,7 +110,10 @@ For example, renaming the field in `entry.title` can also update
 `Entry.new(title: "sample")`, `entries[0].title` and the expression in
 `"title: #{entry.title}"`. The literal text before the interpolation remains
 unchanged. Named arguments follow their parameter, and instance methods have
-a separate identity from top-level functions.
+a separate identity from top-level functions. Renaming an instance field
+keeps the `@` in its declaration and updates checked reads such as
+`profile.name`. For an inherited member, navigation follows the parent
+class in its declaring module, even through an import alias.
 
 The language server checks proposed edits against an isolated copy of the
 current project, including unsaved documents. It withholds edits when the

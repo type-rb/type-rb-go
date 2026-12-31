@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/type-rb/type-rb-go/internal/ast"
+	"github.com/type-rb/type-rb-go/internal/identity"
+	"github.com/type-rb/type-rb-go/internal/ir"
 	"github.com/type-rb/type-rb-go/internal/lexer"
 	"github.com/type-rb/type-rb-go/internal/parser"
 	"github.com/type-rb/type-rb-go/internal/resolver"
@@ -40,11 +43,12 @@ func cursorSource(source string, cursor int) (string, bool) {
 // A file may already end in an unfinished access when the server opens it.
 // Use the resolver's source contracts for declarations that have no checked
 // snapshot yet. Keep the shared checked context immutable across queries.
-func withSourceDeclarations(context Context, source string) Context {
-	if !strings.Contains(source, "end") && !strings.Contains(source, "newtype") && !strings.Contains(source, "alias") {
+func withSourceDeclarations(context Context, source string, cursor int) Context {
+	if !strings.Contains(source, "end") && !strings.Contains(source, "newtype") && !strings.Contains(source, "alias") && !strings.Contains(source, "class") {
 		return context
 	}
 	program, _ := parser.Parse([]byte(source))
+	context.enclosingClass = classScopeAt(program.Statements, "", cursor)
 	exports := resolver.CollectExports(program.Statements)
 	for _, checked := range context.Symbols {
 		delete(exports, checked.Name)
@@ -52,6 +56,7 @@ func withSourceDeclarations(context Context, source string) Context {
 	if len(exports) == 0 {
 		return context
 	}
+	first := len(context.Symbols)
 	context.Symbols = slices.Clone(context.Symbols)
 	for _, name := range slices.Sorted(maps.Keys(exports)) {
 		symbol := standardExportSymbol(exports[name])
@@ -60,7 +65,132 @@ func withSourceDeclarations(context Context, source string) Context {
 		}
 		context.Symbols = append(context.Symbols, symbol)
 	}
+	linkClassMembers(context.Symbols[first:], func(parent identity.Declaration) Symbol { return visibleType(context, parent.Name) })
 	return context
+}
+
+// A class body can be edited before it has a successful check, or before
+// its closing end has even been entered. Keep self and private declarations
+// in this query's lexical scope, separate from the public import index.
+type sourceClassScope struct {
+	start      int
+	parameters []ast.TypeParameter
+	self       Symbol
+}
+
+func classScopeAt(statements []ast.Statement, owner string, cursor int) *sourceClassScope {
+	for _, statement := range statements {
+		if cursor < statement.Span().Start.Offset || cursor > statement.Span().End.Offset {
+			continue
+		}
+		switch node := statement.(type) {
+		case *ast.ModuleStatement:
+			return classScopeAt(node.Body, qualify(owner, node.Name), cursor)
+		case *ast.ClassStatement:
+			name := qualify(owner, node.Name)
+			if child := classScopeAt(node.Body, name, cursor); child != nil {
+				return child
+			}
+			scope := &sourceClassScope{start: node.Span().Start.Offset, parameters: node.TypeParameters}
+			for _, item := range node.Body {
+				if method, ok := item.(*ast.MethodStatement); ok && method.Span().Start.Offset < cursor && cursor <= method.Span().End.Offset {
+					scope.self = classReceiver(node, name, method.Class)
+					break
+				}
+			}
+			return scope
+		}
+	}
+	return nil
+}
+
+func classReceiver(node *ast.ClassStatement, name string, static bool) Symbol {
+	typ := types.FromName(name)
+	for _, param := range node.TypeParameters {
+		typ.Args = append(typ.Args, types.FromName(param.Name))
+	}
+	self := Symbol{Name: "self", Kind: CompletionVariable, Detail: displayType(typ), Type: typ}
+	if static {
+		self.Kind = CompletionType
+	}
+	constructor := Symbol{Name: "new", Kind: CompletionMethod, Detail: "new()", Type: typ, Call: &CallInfo{}}
+	for _, item := range node.Body {
+		switch member := item.(type) {
+		case *ast.FieldStatement:
+			if !static {
+				field := resolver.DeclaredType(member.Type)
+				self.Members = append(self.Members, Symbol{Name: strings.TrimPrefix(member.Name, "@"), Kind: CompletionField, Type: field, Detail: displayType(field)})
+			}
+		case *ast.MethodStatement:
+			if member.Name == "" {
+				continue
+			}
+			if member.Name == "initialize" && !member.Class {
+				if static {
+					constructor = sourceMethod(member)
+					constructor.Name = "new"
+					constructor.Type = typ
+					constructor.Detail = "new" + strings.TrimPrefix(constructor.Detail, "initialize")
+				}
+			} else if member.Class == static {
+				self.Members = append(self.Members, sourceMethod(member))
+			}
+		}
+	}
+	if static {
+		self.Members = append(self.Members, constructor)
+	}
+	return self
+}
+
+func sourceMethod(node *ast.MethodStatement) Symbol {
+	result := node.ReturnType
+	if !node.Fails.Empty() {
+		result = documentResultType(result, node.Fails)
+	}
+	method := &ir.Method{Name: node.Name, ReturnType: types.FromName("Void")}
+	if !result.Empty() {
+		method.ReturnType = resolver.DeclaredType(result)
+	}
+	for _, param := range node.TypeParameters {
+		method.TypeParameters = append(method.TypeParameters, param.Name)
+	}
+	for _, p := range node.Parameters {
+		method.Parameters = append(method.Parameters, ir.Parameter{Name: p.Name, Type: resolver.DeclaredType(p.Type),
+			Keyword: p.Keyword, NamedOnly: p.NamedOnly, Rest: p.Rest, KeywordRest: p.KeywordRest})
+	}
+	symbol := methodSymbol(method, CompletionMethod, "")
+	for i, p := range node.Parameters {
+		symbol.Call.Parameters[i].Optional = p.Default != nil
+	}
+	return symbol
+}
+
+func (s *sourceClassScope) addBindings(known map[string]Symbol, locals map[string]bool, context Context) {
+	for _, parameter := range s.parameters {
+		name := parameter.Name
+		known[name], locals[name] = Symbol{Name: name, Kind: CompletionType, Detail: "type parameter", Type: types.FromName(name)}, true
+	}
+	if s.self.Name == "" {
+		return
+	}
+	self := s.self
+	public := visibleType(context, self.Type.Name)
+	if self.Kind == CompletionType {
+		self.Members = withInheritedMembers(self.Members, public.Members)
+	} else if public.sourceType != nil {
+		self.Members = withInheritedMembers(self.Members, public.sourceType.members)
+	}
+	known["self"], locals["self"] = self, true
+	if self.Kind == CompletionType {
+		return
+	}
+	for _, member := range self.Members {
+		if member.Kind == CompletionField {
+			member.Name = "@" + member.Name
+		}
+		known[member.Name], locals[member.Name] = member, true
+	}
 }
 
 func withoutHiddenTypes(context Context, hidden map[string]bool) Context {
@@ -102,8 +232,49 @@ func visibleType(context Context, name string) Symbol {
 // A source export can describe an imported or nested type before checked IR
 // exists. Keep instance members separate from the declaration's static API.
 type sourceType struct {
+	parent  identity.Declaration
 	alias   *types.Type
 	members []Symbol
+}
+
+// Complete each freshly collected class before sharing it with importers.
+// Lookup in checked programs uses the declaring module, including through
+// an alias. The constructor always belongs to the subclass.
+func linkClassMembers(symbols []Symbol, lookup func(identity.Declaration) Symbol) {
+	for i := range symbols {
+		symbol := &symbols[i]
+		if symbol.Kind == CompletionType || symbol.Kind == CompletionModule {
+			linkClassMembers(symbol.Members, lookup)
+		}
+		if symbol.sourceType == nil || symbol.sourceType.parent.Name == "" {
+			continue
+		}
+		seen := map[identity.Declaration]bool{}
+		for parent := symbol.sourceType.parent; parent.Name != "" && !seen[parent]; {
+			seen[parent] = true
+			base := lookup(parent)
+			if base.sourceType == nil {
+				break
+			}
+			symbol.Members = withInheritedMembers(symbol.Members, base.Members)
+			symbol.sourceType.members = withInheritedMembers(symbol.sourceType.members, base.sourceType.members)
+			parent = base.sourceType.parent
+		}
+	}
+}
+
+func withInheritedMembers(own, inherited []Symbol) []Symbol {
+	names := map[string]bool{}
+	for _, item := range own {
+		names[item.Name] = true
+	}
+	result := slices.Clip(own)
+	for _, item := range inherited {
+		if item.Name != "new" && !privateName(item.Name) && !names[item.Name] {
+			result = append(result, item)
+		}
+	}
+	return result
 }
 
 func addSourceConstructor(symbol *Symbol, exported resolver.Export) {

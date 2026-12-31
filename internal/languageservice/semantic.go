@@ -17,7 +17,7 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return HoverInfo{}, false
 	}
-	request.Context = withSourceDeclarations(request.Context, request.Source)
+	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor)
 	request.Source, _ = cursorSource(request.Source, request.Cursor)
 	tokens, _ := lexer.Lex([]byte(request.Source))
 	item, ok := semanticTokenAt(tokens, request.Cursor)
@@ -90,7 +90,7 @@ func Signatures(request SemanticRequest) (SignatureHelp, bool) {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return SignatureHelp{}, false
 	}
-	request.Context = withSourceDeclarations(request.Context, request.Source)
+	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor)
 	request.Source, _ = cursorSource(request.Source, request.Cursor)
 	tokens, _ := lexer.Lex([]byte(request.Source[:request.Cursor]))
 	significant := completionTokens(tokens)

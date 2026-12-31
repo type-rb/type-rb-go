@@ -39,6 +39,7 @@ type checkedTarget struct {
 // across modules are independent of file order.
 func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFile) {
 	definitions := map[checkedTarget]*DefinitionLocation{}
+	parents := map[identity.Declaration]identity.Declaration{}
 	for module, file := range files {
 		context := contexts[module]
 		source := &checkedSource{path: file.Path, text: file.Source, names: map[int]checkedOccurrence{}}
@@ -59,9 +60,13 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 			case *ast.MethodStatement:
 				method(node, identity.Dispatch{Owner: declaration})
 			case *ast.ClassStatement:
+				if parent := checked.ExpressionDeclarations[node.Superclass]; parent.Kind == identity.Class {
+					parents[declaration] = parent
+				}
 				for _, element := range node.Body {
 					if field, ok := element.(*ast.FieldStatement); ok {
-						declare(identity.Dispatch{Owner: declaration, Name: strings.TrimPrefix(field.Name, "@")}, field.Name, field.Span())
+						// Keep the field spelling separate from method dispatch.
+						declare(identity.Dispatch{Owner: declaration, Name: field.Name}, field.Name, field.Span())
 					}
 				}
 			case *ast.RecordStatement:
@@ -88,6 +93,9 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 		// A call's callee may resolve directly to a declaration without a
 		// separate value expression in the checked program.
 		for expr, dispatch := range checked.ExpressionDispatches {
+			if member, ok := expr.(*ast.MemberExpression); ok && checked.ClassFieldAccesses[member] {
+				dispatch.Name = "@" + member.Name
+			}
 			source.addExpression(expr, definitions[checkedTarget{call: dispatch}])
 		}
 		for expr, declaration := range checked.ExpressionDeclarations {
@@ -101,7 +109,18 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 				// The final token belongs to the member, even for an arbitrary
 				// checked receiver such as entries[0] or build().
 				receiver := checked.Expressions[node.Receiver].Declaration
-				if receiver.Kind == identity.Record || receiver.Kind == identity.Class {
+				if receiver.Kind == identity.Class && checked.ClassFieldAccesses[node] {
+					// Local field reads have no dispatch. Follow the checked
+					// superclass links, bounded even for a cyclic draft.
+					for i := 0; i <= len(parents) && !receiver.Empty(); i++ {
+						key := checkedTarget{call: identity.Dispatch{Owner: receiver, Name: "@" + node.Name}}
+						if field := definitions[key]; field != nil {
+							source.addExpression(node, field)
+							break
+						}
+						receiver = parents[receiver]
+					}
+				} else if receiver.Kind == identity.Record || receiver.Kind == identity.Class {
 					member := identity.Dispatch{Owner: receiver, Name: node.Name}
 					source.addExpression(node, definitions[checkedTarget{call: member}])
 				}

@@ -1598,7 +1598,7 @@ func TestServerProvidesHoverAndSignatureHelp(t *testing.T) {
 
 	var initialized initializeResult
 	decodeResult(t, frames[0], &initialized)
-	if !reflect.DeepEqual(initialized.Capabilities.CompletionProvider.TriggerCharacters, []string{".", ":", "/"}) {
+	if !reflect.DeepEqual(initialized.Capabilities.CompletionProvider.TriggerCharacters, []string{".", ":", "/", "@"}) {
 		t.Fatalf("completion triggers=%#v", initialized.Capabilities.CompletionProvider)
 	}
 	if !initialized.Capabilities.HoverProvider || len(initialized.Capabilities.SignatureHelpProvider.TriggerCharacters) != 2 {

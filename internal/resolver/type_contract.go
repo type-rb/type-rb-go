@@ -2,10 +2,13 @@ package resolver
 
 import (
 	"path"
+	"sort"
 	"strings"
 
 	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/callsignature"
+	"github.com/type-rb/type-rb-go/internal/diagnostic"
+	"github.com/type-rb/type-rb-go/internal/identity"
 	"github.com/type-rb/type-rb-go/internal/stdlib"
 	"github.com/type-rb/type-rb-go/internal/types"
 )
@@ -109,7 +112,9 @@ func canonicalTypeExport(exported Export, scope map[string]Binding, outerParamet
 	exported.AliasTarget = qualify(exported.AliasTarget)
 	exported.EnumRawType = qualify(exported.EnumRawType)
 	if exported.Superclass != "" {
-		exported.Superclass = qualify(types.FromName(exported.Superclass)).Name
+		parent := qualify(types.FromName(exported.Superclass))
+		exported.Superclass = parent.Name
+		exported.superclassDeclaration = parent.Declaration
 	}
 	exported.Parameters = append([]callsignature.Parameter(nil), exported.Parameters...)
 	for index := range exported.Parameters {
@@ -146,6 +151,56 @@ func canonicalTypeExport(exported Export, scope map[string]Binding, outerParamet
 		exported.Nested[name] = canonicalTypeExport(nested, scope, parameters)
 	}
 	return exported
+}
+
+// Link classes by their defining modules. Two imports can expose a Child
+// and a Base each, even when neither short name is unique in the catalog.
+func linkClassContracts(catalog *Catalog, classes map[identity.Declaration]*Export, unique map[string]*Export, diagnostics map[string][]diagnostic.Diagnostic) {
+	owners := make([]identity.Declaration, 0, len(classes))
+	for owner := range classes {
+		owners = append(owners, owner)
+	}
+	sort.Slice(owners, func(i, j int) bool { return owners[i].Key() < owners[j].Key() })
+	state := map[identity.Declaration]int{}
+	var link func(identity.Declaration)
+	link = func(owner identity.Declaration) {
+		exported := classes[owner]
+		if exported == nil || state[owner] == 2 {
+			return
+		}
+		if state[owner] == 1 {
+			filename := catalog.Modules[owner.Module].Filename
+			diagnostics[filename] = append(diagnostics[filename], diagnostic.Diagnostic{Severity: diagnostic.Error, Message: "inheritance cycle involving " + owner.Name, Span: exported.Span})
+			return
+		}
+		state[owner] = 1
+		parentID := exported.superclassDeclaration
+		if fallback := unique[exported.Superclass]; parentID.Empty() && fallback != nil {
+			parentID = fallback.Type.Declaration
+		}
+		if parent := classes[parentID]; parent != nil {
+			link(parentID)
+			for _, implemented := range parent.Interfaces {
+				if !containsEquivalentType(exported.Interfaces, implemented) {
+					exported.Interfaces = append(exported.Interfaces, implemented)
+				}
+			}
+			for memberName, member := range parent.Members {
+				if _, overridden := exported.Members[memberName]; overridden {
+					continue
+				}
+				if member.DeclaringOwner.Empty() {
+					member.DeclaringOwner = parentID
+				}
+				exported.Members[memberName] = member
+			}
+		}
+		state[owner] = 2
+	}
+	for _, owner := range owners {
+		link(owner)
+		setExport(catalog.Modules[owner.Module].Exports, owner.Name, *classes[owner])
+	}
 }
 
 func canonicalContractType(typ types.Type, scope map[string]Binding, parameters []string) types.Type {

@@ -86,6 +86,44 @@ end
 	}, "42\n", "")
 }
 
+func TestInheritedCallsWithRepeatedClassNamesAcrossTargetsAndREPL(t *testing.T) {
+	runPortableExecutionFiles(t, map[string]string{
+		"first.trb": `class Base
+def left(): String
+return "left"
+end
+def self.title(): String
+return "first"
+end
+end
+class Child < Base
+end
+`,
+		"library.trb": `class Base
+def right(): String
+return "right"
+end
+def self.title(): String
+return "second"
+end
+end
+`,
+		"second.trb": `import { Base as Parent } from library
+class Child < Parent
+end
+`,
+		"main.trb": `import { Child as LeftChild } from first
+import { Child as RightChild } from second
+def main()
+puts(LeftChild.new().left())
+puts(RightChild.new().right())
+puts(LeftChild.title())
+puts(RightChild.title())
+end
+`,
+	}, "left\nright\nfirst\nsecond\n", "")
+}
+
 func TestQualifiedSuperclassThroughNamespaceImportAlias(t *testing.T) {
 	runPortableExecutionFiles(t, map[string]string{
 		"library/base.trb": `module Models

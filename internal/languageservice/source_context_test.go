@@ -49,6 +49,137 @@ module Greeter
 end
 `
 
+func TestCompletionInClassMethodBodies(t *testing.T) {
+	const header = `def greeting(): Integer
+	return 1
+end
+class Profile<T>
+	@name: String
+	@_values: Array<T>
+	def initialize(name: String, values: Array<T>)
+		@name = name
+		@_values = values
+	end
+	def _join(prefix: String): String
+		return prefix + @name
+	end
+	def greeting(): String
+		return _join("hello")
+	end
+`
+	const instance = header + "	def display(): String\n		return "
+	const class = header + "	def self.example(): String\n		return "
+	const tail = "\n	end\nend\n"
+	const outside = instance + "greeting()" + tail + "def main()\n	"
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			for _, tc := range []struct{ source, name, insert, reject string }{
+				{instance + "@na^", "@name", "@name", "name"},
+				{instance + "@^", "@_values", "@_values", "greeting"},
+				{instance + `"🍐 #{@na^me}"` + tail, "@name", "@name", "name"},
+				{instance + "@name.upc^", "upcase", "upcase()", "positive?"},
+				{instance + "@_values.ma^", "map", "map", "upcase"},
+				{instance + "self.^", "_join", "_join", "initialize"},
+				{instance + "self._v^", "_values", "_values", "@_values"},
+				{instance + "_join(\"x\").upc^", "upcase", "upcase()", "positive?"},
+				{instance + "self._join(\"x\").upc^", "upcase", "upcase()", "positive?"},
+				{instance + "gre^", "greeting", "greeting()", "initialize"},
+				{instance + "gre^eting()" + tail, "greeting", "greeting", "initialize"},
+				{instance + "greeting().upc^", "upcase", "upcase()", "positive?"},
+				{class + "self.^", "example", "example()", "greeting"},
+				{class + "self.ne^", "new", "new", "_join"},
+				{class + "@^", "", "", "@name"},
+				{class + "_jo^", "", "", "_join"},
+				{outside + "Profile<String>.new(\"Ada\", [\"a\"]).^", "greeting", "greeting()", "_join"},
+				{outside + "@na^", "", "", "@name"},
+				{outside + "_j^", "", "", "_join"},
+			} {
+				before, after, _ := strings.Cut(tc.source, "^")
+				items := languageservice.Complete(languageservice.CompletionRequest{Mode: mode, Source: before + after, Cursor: len(before)})
+				item, found := findCompletion(items, tc.name)
+				if _, bad := findCompletion(items, tc.reject); bad || tc.name != "" && (!found || item.InsertText != tc.insert) {
+					t.Errorf("completion near %q = %v, want %q (%q), reject %q", tc.source[len(header):], labels(items), tc.name, tc.insert, tc.reject)
+				}
+				if found && tc.name == "@name" {
+					start := strings.LastIndex(before, "@")
+					want := before[:start] + "@name" + strings.TrimPrefix(after, "me")
+					text := before + after
+					if got := text[:item.Replacement.Start] + item.InsertText + text[item.Replacement.End:]; got != want {
+						t.Errorf("field replacement produced %q, want %q", got, want)
+					}
+				}
+			}
+			for _, tc := range []struct{ expression, detail string }{
+				{"@na^me", "@name: String"}, {"self._va^lues", "_values: Array<T>"},
+				{"gr^eeting()", "greeting(): String"}, {`"#{@name.upc^ase()}"`, "upcase"},
+			} {
+				before, after, _ := strings.Cut(instance+tc.expression+tail, "^")
+				hover, ok := languageservice.Hover(languageservice.SemanticRequest{Source: before + after, Cursor: len(before), Mode: mode})
+				if !ok || !strings.Contains(hover.Detail, tc.detail) {
+					t.Errorf("hover over %s = %+v, want %s", tc.expression, hover, tc.detail)
+				}
+			}
+			for _, access := range []string{"", "self."} {
+				source := instance + access + "_join("
+				help, ok := languageservice.Signatures(languageservice.SemanticRequest{Source: source, Cursor: len(source), Mode: mode})
+				if !ok || help.Signatures[0].Label != "_join(prefix: String): String" {
+					t.Errorf("%ssignature: %+v", access, help)
+				}
+			}
+		})
+	}
+}
+
+func TestInheritedMemberCompletionTracksTheReceiverAndItsParents(t *testing.T) {
+	const source = `class Base
+	def greeting(): String
+		return "hello"
+	end
+	def _secret(): String
+		return "hidden"
+	end
+	def self.first(): String
+		return "base"
+	end
+end
+class Mid < Base
+end
+class Child < Mid
+	def hello(): String
+		return self.greeting()
+	end
+	def self.last(): String
+		return self.first()
+	end
+end
+def main()
+	puts(Child.new().hello())
+end
+`
+	artifact := compile(t, "go", source)
+	checked := languageservice.BuildContext([]*ir.Program{artifact.IR}, "repl")
+	for _, context := range []languageservice.Context{{}, checked} {
+		for _, tc := range []struct{ target, expression, want, reject string }{
+			{"self.greeting()", "self.^", "hello", "_secret"},
+			{"self.greeting()", "self.^", "greeting", "first"},
+			{"self.greeting()", "gr^", "greeting", "first"},
+			{"self.greeting()", "greeting().upc^", "upcase", "positive?"},
+			{"self.greeting()", "Base.^", "first", "hello"},
+			{"return self.first()", "return self.^", "first", "greeting"},
+			{"Child.new().hello()", "Child.^", "first", "greeting"},
+			{"Child.new().hello()", "Child.new().^", "greeting", "_secret"},
+		} {
+			before, after, _ := strings.Cut(strings.Replace(source, tc.target, tc.expression, 1), "^")
+			items := languageservice.Complete(languageservice.CompletionRequest{Mode: "go", Source: before + after, Cursor: len(before), Context: context})
+			_, want := findCompletion(items, tc.want)
+			_, bad := findCompletion(items, tc.reject)
+			if !want || bad {
+				t.Errorf("checked=%t, %s in %s = %v, want %s without %s", len(context.Symbols) > 0, tc.expression, tc.target, labels(items), tc.want, tc.reject)
+			}
+		}
+	}
+}
+
 func TestMemberCompletionBeforeFirstSuccessfulCheck(t *testing.T) {
 	for _, test := range []struct{ source, want, reject string }{
 		{"User.", "new", "name"},
