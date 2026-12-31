@@ -68,11 +68,9 @@ end
 
 	stdout.Reset()
 	stderr.Reset()
-	if status := command.Run([]string{"run", "--config", config.Path, "--", "serve", "public", "-p", "9007199254740992"}); status == 0 {
-		t.Fatalf("out-of-range Integer unexpectedly succeeded stdout=%s stderr=%s", stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stderr.String(), `invalid value "9007199254740992" for port`) {
-		t.Fatalf("unexpected out-of-range Integer error stdout=%q stderr=%q", stdout.String(), stderr.String())
+	if status := command.Run([]string{"run", "--config", config.Path, "--", "serve", "public", "-p", "9007199254740992"}); status != 2 ||
+		stdout.Len() != 0 || stderr.String() != "error: invalid value \"9007199254740992\" for port\n" {
+		t.Fatalf("out-of-range Integer status=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()
@@ -106,11 +104,9 @@ end
 
 	stdout.Reset()
 	stderr.Reset()
-	if status := command.Run([]string{"run", "--config", config.Path, "--", "--", "serve", "public"}); status == 0 {
-		t.Fatalf("argument after -- unexpectedly selected a command stdout=%s stderr=%s", stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stderr.String(), `unexpected argument "serve"`) {
-		t.Fatalf("unexpected -- error stdout=%q stderr=%q", stdout.String(), stderr.String())
+	if status := command.Run([]string{"run", "--config", config.Path, "--", "--", "serve", "public"}); status != 2 ||
+		stdout.Len() != 0 || stderr.String() != "error: unexpected argument \"serve\"\nTry 'demo --help' for more information.\n" {
+		t.Fatalf("argument after -- status=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
 	}
 }
 
@@ -263,6 +259,42 @@ end
 	renamed := outputPath + ".renamed"
 	if err := os.Rename(outputPath, renamed); err != nil {
 		t.Fatalf("file handle remained active after failure cleanup: %v", err)
+	}
+
+	standalone := filepath.Join(t.TempDir(), "application.trb")
+	if err := os.WriteFile(standalone, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if got := command.Run([]string{standalone, "--", "evaluation"}); got != 1 || stdout.String() != "before\n" || stderr.String() != "argument failed\n" {
+		t.Fatalf("file run status=%d stdout=%q stderr=%q", got, stdout.String(), stderr.String())
+	}
+
+	// A program can use fail without a generated argument parser. Its Go
+	// runtime panics must still use the ordinary run diagnostic path.
+	const failOnly = `import { fail } from trb/cli
+import trb/std/process
+
+def main()
+	if Process.argv().empty?()
+		fail("file error")
+	end
+	puts("value".replace_all("", "x"))
+end
+`
+	if err := os.WriteFile(standalone, []byte(failOnly), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if got := command.Run([]string{"run", standalone}); got != 1 || stdout.Len() != 0 || stderr.String() != "file error\n" {
+		t.Fatalf("fail-only status=%d stdout=%q stderr=%q", got, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if got := command.Run([]string{"run", standalone, "--", "panic"}); got != 1 || !strings.Contains(stderr.String(), "String replacement pattern is empty") {
+		t.Fatalf("panic status=%d stdout=%q stderr=%q", got, stdout.String(), stderr.String())
 	}
 }
 
