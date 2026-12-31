@@ -52,7 +52,7 @@ type Config struct {
 	Mode              string                        `json:"mode"`
 	SourceDir         string                        `json:"sourceDir,omitempty"`
 	OutDir            string                        `json:"outDir,omitempty"`
-	CopyFiles         *bool                         `json:"copyFiles,omitempty"`
+	CopyFiles         CopyPatterns                  `json:"copyFiles,omitempty"`
 	PackageManagement string                        `json:"packageManagement,omitempty"`
 	Packages          map[string]PackageRequirement `json:"packages,omitempty"`
 	Dependencies      map[string]string             `json:"dependencies,omitempty"`
@@ -248,14 +248,12 @@ func Load(path string) (*Config, error) {
 
 func New(root, mode string) *Config {
 	absolute, _ := filepath.Abs(root)
-	copyFiles := true
 	config := &Config{
 		Name:            filepath.Base(absolute),
 		Version:         "0.1.0",
 		Mode:            mode,
 		SourceDir:       ".",
 		OutDir:          "build",
-		CopyFiles:       &copyFiles,
 		Packages:        map[string]PackageRequirement{},
 		Dependencies:    map[string]string{},
 		DevDependencies: map[string]string{},
@@ -272,6 +270,11 @@ func New(root, mode string) *Config {
 }
 
 func (c *Config) Validate() error {
+	for _, pattern := range c.CopyFiles {
+		if err := validateCopyPattern(pattern); err != nil {
+			return err
+		}
+	}
 	if !target.IsDeclared(c.Mode) {
 		return fmt.Errorf("mode must be %s; got %q", target.DeclaredList(), c.Mode)
 	}
@@ -410,11 +413,8 @@ func (c *Config) Save() error {
 	return atomicWrite(c.Path, data, 0o644)
 }
 
-func (c *Config) SourcePath() string { return filepath.Join(c.Root, c.SourceDir) }
-func (c *Config) OutputPath() string { return filepath.Join(c.Root, c.OutDir) }
-func (c *Config) ShouldCopyFiles() bool {
-	return c.CopyFiles == nil || *c.CopyFiles
-}
+func (c *Config) SourcePath() string    { return filepath.Join(c.Root, c.SourceDir) }
+func (c *Config) OutputPath() string    { return filepath.Join(c.Root, c.OutDir) }
 func (c *Config) ManagesPackages() bool { return c.PackageManagement == ManagedPackages }
 
 func (c *Config) applyDefaults() {

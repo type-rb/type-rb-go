@@ -41,7 +41,7 @@ func compiledSupportFiles(config *project.Config, compiled map[string]*compiler.
 			}
 		}
 		// Native project files must not inject additional declarations into a
-		// compiler-owned package when --copy mirrors the project tree.
+		// compiler-owned package.
 		if _, err := os.Lstat(filepath.Join(config.Root, filepath.FromSlash(directory))); err == nil {
 			return nil, fmt.Errorf("project path %s collides with compiler support package", directory)
 		} else if !errors.Is(err, os.ErrNotExist) {

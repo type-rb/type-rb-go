@@ -22,8 +22,6 @@ func TestBuildUsesInstalledNativeTypeScriptPackageIndex(t *testing.T) {
 	config.PackageManagement = project.ExternalPackages
 	config.TypeScript.Runtime = project.TypeScriptRuntimeBrowser
 	config.Dependencies["react-spinners"] = "^0.17.0"
-	copyFiles := false
-	config.CopyFiles = &copyFiles
 	if err := config.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +69,6 @@ func TestBuildNarrowsNullableAliasThroughNativeDiscriminatedUnion(t *testing.T) 
 	config.PackageManagement = project.ExternalPackages
 	config.TypeScript.Runtime = project.TypeScriptRuntimeBrowser
 	config.Dependencies["query"] = "1.0.0"
-	copyFiles := false
-	config.CopyFiles = &copyFiles
 	if err := config.Save(); err != nil {
 		t.Fatal(err)
 	}

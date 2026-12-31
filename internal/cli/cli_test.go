@@ -4529,6 +4529,7 @@ func TestBuildCopiesRailsProjectAndTranspilesTRBTree(t *testing.T) {
 	}
 	config := project.New(root, "ruby")
 	config.Dependencies["rails"] = "~> 8.0"
+	config.CopyFiles = []string{"Gemfile"}
 	if err := config.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -4571,8 +4572,6 @@ func TestBuildRemovesOutputsForDeletedSources(t *testing.T) {
 	config := project.New(root, "ruby")
 	config.SourceDir = "src"
 	config.OutDir = "build"
-	copyFiles := false
-	config.CopyFiles = &copyFiles
 	if err := config.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -9087,8 +9086,6 @@ func TestBuildCanEmbedInExistingRailsProjectWithoutManagingGemfile(t *testing.T)
 	config.SourceDir = "type_rb"
 	config.OutDir = "type_rb_build"
 	config.PackageManagement = project.ExternalPackages
-	copyFiles := false
-	config.CopyFiles = &copyFiles
 	config.Ruby.Loader = "zeitwerk"
 	if err := config.Save(); err != nil {
 		t.Fatal(err)
@@ -9137,8 +9134,6 @@ func TestBuildEmitsCompilerOwnedResultRuntimeWhenSourceDirIsProjectRoot(t *testi
 	config := project.New(root, "ruby")
 	config.SourceDir = "."
 	config.OutDir = "build"
-	copyFiles := false
-	config.CopyFiles = &copyFiles
 	if err := config.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -9172,8 +9167,6 @@ func TestBuildEmitsOfficialPackageOutsideProjectSourceTree(t *testing.T) {
 	config := project.New(root, "ruby")
 	config.SourceDir = "."
 	config.OutDir = "build"
-	copyFiles := false
-	config.CopyFiles = &copyFiles
 	if err := config.Save(); err != nil {
 		t.Fatal(err)
 	}

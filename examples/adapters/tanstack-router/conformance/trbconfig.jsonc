@@ -4,7 +4,6 @@
   "mode": "typescript",
   "sourceDir": "src",
   "outDir": "build",
-  "copyFiles": true,
   "packageManagement": "managed",
   "packages": {
     "type-rb/tanstack-router": {

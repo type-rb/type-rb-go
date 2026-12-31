@@ -4,7 +4,7 @@
   "mode": "typescript",
   "sourceDir": "src",
   "outDir": "build",
-  "copyFiles": true,
+  "copyFiles": ["src/native/**"],
   "packageManagement": "managed",
   "dependencies": {
     "htmx.org": "4.0.0",
