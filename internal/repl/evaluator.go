@@ -3342,13 +3342,8 @@ func (e *Evaluator) jsonValue(raw any, path string, schema *ir.CodecSchema) (Val
 		arrayType := types.Type{Kind: types.Array, Name: "Array", Args: []types.Type{typ}}
 		return construct("Array", map[string]Value{"value": {Type: arrayType, Data: &arrayValue{Items: items}}}), nil
 	case map[string]any:
-		keys := make([]string, 0, len(value))
-		for key := range value {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
 		hash := &hashValue{}
-		for _, key := range keys {
+		for _, key := range jsonwire.ObjectKeys(value) {
 			escaped := strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
 			converted, err := e.jsonValue(value[key], path+"/"+escaped, jsonMemberSchema(schema, key))
 			if err != nil {

@@ -1823,7 +1823,14 @@ func rubyParseWithShape(argument string, comments bool, shape string) string {
 	    fields = {}
 	    members = target.is_a?(Hash) ? target : nil
 	    element = members&.[](:hash)
-	    value.each do |key, item|
+	    keys = value.keys
+	    if keys.all?(&:ascii_only?)
+	      keys.sort!
+	    else
+	      keys.sort_by! { |key| key.encode(Encoding::UTF_16BE) }
+	    end
+	    keys.each do |key|
+	      item = value.fetch(key)
 	      escaped = key.match?(%r{[~/]}) ? key.gsub("~", "~0").gsub("/", "~1") : key
 	      child = element || members&.[](key)
 	      fields[key] = convert.call(item, path + "/" + escaped, child)

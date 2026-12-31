@@ -3670,7 +3670,7 @@ func tsJSONReader(jsonValue string) string {
 			const members = target?.fields;
 			const element = target?.hash;
 			const object = value as Record<string, unknown>;
-			for (const key of Object.keys(object)) {
+			for (const key of Object.keys(object).sort()) {
 				const escaped = key.includes("~") || key.includes("/") ? key.replaceAll("~", "~0").replaceAll("/", "~1") : key;
 				const child = element ?? (members && Object.hasOwn(members, key) ? members[key] : undefined);
 				fields[key] = convert(object[key], path + "/" + escaped, child);

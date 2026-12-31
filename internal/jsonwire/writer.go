@@ -111,6 +111,16 @@ func (w *Writer[T]) Object(fields map[string]T) *Error {
 	return nil
 }
 
+// ObjectKeys orders decoded keys before converting any child or escaping its path.
+func ObjectKeys(fields map[string]any) []string {
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, compareNames)
+	return keys
+}
+
 // At the first differing UTF-8 byte, supplementary characters sort before
 // U+E000..U+FFFF in UTF-16. All other pairs of valid strings agree.
 func compareNames(a, b string) int {

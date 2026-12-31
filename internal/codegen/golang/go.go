@@ -2951,6 +2951,7 @@ func (g *generator) portableFloatString(value string) string {
 }
 
 func (g *generator) jsonParse(call *ir.Call, argument string, comments bool) string {
+	g.requireJSONWire()
 	g.requireImport("encoding/json", "stdjson")
 	g.requireImport("errors", "")
 	g.requireImport("io", "")
@@ -3014,7 +3015,8 @@ func (g *generator) jsonParse(call *ir.Call, argument string, comments bool) str
 			return $prefixNewJSONValueArray($items), nil
 		case map[string]any:
 			fields := make(map[string]$value, len(value))
-			for key, item := range value {
+			for _, key := range __trb_jsonwire.ObjectKeys(value) {
+				item := value[key]
 				var child *TrbFloatShape
 				if shape != nil {
 					child = shape.Hash
@@ -3040,12 +3042,16 @@ func (g *generator) jsonParse(call *ir.Call, argument string, comments bool) str
 	return "func(source string) " + resultType + " { " + shapeType + "; var shape *TrbFloatShape; " + body + " }(" + argument + ")"
 }
 
-func (g *generator) jsonStringify(call *ir.Call, argument string) string {
+func (g *generator) requireJSONWire() {
 	support := jsonwire.Path
 	if g.goModule != "" {
 		support = strings.TrimSuffix(g.goModule, "/") + "/" + support
 	}
 	g.requireImport(support, "__trb_jsonwire")
+}
+
+func (g *generator) jsonStringify(call *ir.Call, argument string) string {
+	g.requireJSONWire()
 	resultAlias := g.typeAliases["Result"]
 	if resultAlias == "" {
 		resultAlias = "__trb_result"
