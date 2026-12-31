@@ -53,44 +53,44 @@ func withSourceDeclarations(context Context, source string) Context {
 		return context
 	}
 	context.Symbols = slices.Clone(context.Symbols)
-	context.Types = maps.Clone(context.Types)
-	if context.Types == nil {
-		context.Types = make(map[string]TypeInfo)
-	}
-	context.TypeMembers = maps.Clone(context.TypeMembers)
-	if context.TypeMembers == nil {
-		context.TypeMembers = make(map[string][]Symbol)
-	}
 	for _, name := range slices.Sorted(maps.Keys(exports)) {
-		context.Symbols = append(context.Symbols, sourceDeclaration(&context, exports[name]))
+		symbol := standardExportSymbol(exports[name])
+		if symbol.Kind == CompletionType {
+			symbol.Detail += " " + name
+		}
+		context.Symbols = append(context.Symbols, symbol)
 	}
 	return context
 }
 
-func sourceDeclaration(context *Context, exported resolver.Export) Symbol {
-	symbol := standardExportSymbol(exported)
-	if symbol.Kind == CompletionType {
-		symbol.Detail += " " + exported.Name
-		info := TypeInfo{TypeParameters: exported.TypeParameters}
-		if exported.Kind == resolver.TypeAliasExport {
-			info.AliasTarget = &exported.AliasTarget
+// Resolve only a visible declaration, using its local spelling. Looking
+// up the last component alone can select an unrelated type of the same name.
+func visibleType(context Context, name string) Symbol {
+	symbols := context.Symbols
+	var declaration Symbol
+	for part := range strings.SplitSeq(name, "::") {
+		index := slices.IndexFunc(symbols, func(symbol Symbol) bool {
+			return symbol.Name == part && (symbol.Kind == CompletionType || symbol.Kind == CompletionModule)
+		})
+		if index < 0 {
+			return Symbol{}
 		}
-		context.Types[exported.Name] = info
+		declaration = symbols[index]
+		symbols = declaration.Members
 	}
-	var members []Symbol
-	for name, member := range exported.Members {
-		if member.Class || privateName(name) {
-			continue
-		}
-		item := standardExportMemberSymbol(name, member)
-		if item.Kind == CompletionConstant {
-			item.Kind = CompletionField
-		}
-		members = append(members, item)
-	}
-	if len(members) != 0 {
-		sortSymbols(members)
-		context.TypeMembers[exported.Name] = members
+	return declaration
+}
+
+// A source export can describe an imported or nested type before checked IR
+// exists. Keep instance members separate from the declaration's static API.
+type sourceType struct {
+	alias   *types.Type
+	members []Symbol
+}
+
+func addSourceConstructor(symbol *Symbol, exported resolver.Export) {
+	if member, exists := exported.Members["new"]; exists && member.Class {
+		return
 	}
 	switch exported.Kind {
 	case resolver.ClassExport:
@@ -110,8 +110,6 @@ func sourceDeclaration(context *Context, exported resolver.Export) Symbol {
 		symbol.Members = append(symbol.Members, Symbol{Name: "new", Kind: CompletionMethod, Type: exported.Type,
 			Detail: "new(" + strings.Join(labels, ", ") + "): " + exported.Name, Call: call})
 	}
-	sortSymbols(symbol.Members)
-	return symbol
 }
 
 func applyTypeArguments(symbol Symbol, arguments []types.Type, context Context) (Symbol, bool) {

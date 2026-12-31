@@ -121,3 +121,27 @@ end
 	}
 	checkTypeScriptArtifacts(t, artifacts, "record_namespaces")
 }
+
+func TestDottedRecordConstructionChecksFieldsAcrossModes(t *testing.T) {
+	const header = "import { Process as Runner } from trb/std/process\nmodule Local\n record Row\n  value: String\n end\n record Box<T>\n  data: T\n end\nend\n"
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		for _, tc := range []struct{ expr, message string }{
+			{"Runner.Output.new(status: 0)", "missing record field stdout"},
+			{"Runner.Output.new(extra: true)", "has no field extra"},
+			{"Runner.Output.new(0)", "uses keyword"},
+			{"Runner.Output", "cannot be used"},
+			{"Local.Row.new()", "missing record field value"},
+			{"Local.Row.new(value: 1)", "expected String"},
+			{"Local.Row.new(number: 1)", "has no field number"},
+			{"Local.Row", "cannot be used"},
+			{"Local.Box.new(data: 3)", "expects 1 type argument"},
+			{"Local.Box<Integer>.new(data: \"hi\")", "expected Integer"},
+		} {
+			source := header + "def main()\n _value := " + tc.expr + "\nend\n"
+			_, err := CompileWithOptions("main.trb", []byte(source), Options{Mode: mode, ModulePath: "main", AllowUnusedImports: true})
+			if err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Errorf("%s %s: got %v, want %q", mode, tc.expr, err, tc.message)
+			}
+		}
+	}
+}

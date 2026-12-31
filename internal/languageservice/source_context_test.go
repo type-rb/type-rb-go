@@ -249,3 +249,120 @@ func TestMemberCompletionUsesCheckedBodyTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestCompleteImportedAndNestedTypesBeforeChecking(t *testing.T) {
+	const process = "import { Process as Runner } from trb/std/process\n"
+	const date = "import { Date as Day } from trb/std/time\n"
+	const local = "module Net\n record Header<T>\n  value: T\n end\nend\n"
+	const both = "module Left\n record Item\n  first: String\n end\nend\nmodule Right\n record Item\n  other: Integer\n end\nend\n"
+	const clash = date + "record Date\n stamp: Integer\nend\n"
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			candidates := languageservice.StandardImportCandidates(mode)
+			for _, tc := range []struct{ header, body, want, edit string }{
+				{process, "Runner::Ou^", "Output", "Output"},
+				{process, "Runner.Output.ne^", "new", "new"},
+				{process, "Runner::Output.new(stdou^)", "stdout:", "stdout: "},
+				{process, "Runner::Output.new(status: 0, stdout: \"ok\", stderr: \"\", success: true).stdou^", "stdout", "stdout"},
+				{process + "def use(x: Runner::Output)\n x.stdout.upc^\nend\n", "", "upcase", "upcase()"},
+				{date, "Day.ne^", "new", "new"},
+				{"import { Path as Host } from trb/std/path\n", "Host.new(\"a\").join(leaf).to_^", "to_s", "to_s()"},
+				{clash, "Day.new(2025, 1, 2).add_days(1).ye^", "year", "year()"},
+				{date, "Day.new(2025, 1, 2).ye^", "year", "year()"},
+				{clash + "def use(x: Day)\n x.ye^\nend\n", "", "year", "year()"},
+				{clash, "Date.new(stamp: 1).sta^", "stamp", "stamp"},
+				{"import trb/std/path\n", `Path.new("a").jo^`, "join", "join"},
+				{"import trb/std/unit\n", "Unit.ne^", "new", "new()"},
+				{"import { IndexLookupError } from trb/std/errors\n", "IndexLookupError.new(ind^)", "index:", "index: "},
+				{local, "Net::He^", "Header", "Header"},
+				{local, "Net::Header<String>.ne^", "new", "new"},
+				{local, "Net::Header<String>.new(val^)", "value:", "value: "},
+				{local, `Net::Header<String>.new(value: "ok").value.upc^`, "upcase", "upcase()"},
+				{both + "def use(row: Right::Item)\n row.oth^\nend\n", "", "other", "other"},
+			} {
+				before, after, _ := strings.Cut(tc.header+"def main()\n "+tc.body+"\nend\n", "^")
+				items := languageservice.Complete(languageservice.CompletionRequest{Source: before + after, Cursor: len(before), Mode: mode, Candidates: candidates, RepairImports: true})
+				count := 0
+				for _, item := range items {
+					if item.Label == tc.want {
+						count++
+						if item.InsertText != tc.edit || len(item.AdditionalEdits) != 0 {
+							t.Errorf("%s: got %#v, want %q without another import", before, item, tc.edit)
+						}
+					}
+				}
+				if count != 1 {
+					t.Errorf("%q: want one %s, got %v", before, tc.want, labels(items))
+				}
+			}
+		})
+	}
+}
+
+func TestCompleteImportedTypesRespectsOwnership(t *testing.T) {
+	candidates := languageservice.StandardImportCandidates("go")
+	for _, tc := range []struct{ header, body, reject string }{
+		{"import trb/std/file\n", "File.ne", "new"},
+		{"import trb/std/process\n", "Process::Output.stdout.upc", "upcase"},
+		{"import { Date } from trb/std/time\n", "Date.year().po", "positive?"},
+		{"import { Date as Day } from trb/std/time\nrecord Date\n stamp: Integer\nend\n", "Day.new(2025, 1, 2).add_days(1).sta", "stamp"},
+		{"record Path\n label: String\nend\n", "Path.new(label: \"a\").jo", "join"},
+		{"import { File as Stream } from trb/std/file\n", "Stream.ne", "new"},
+		{"import trb/std/dir\n", "Dir.ne", "new"},
+		{"import { RelativePath } from trb/std/path\n", "RelativePath.ne", "new"},
+		{"import { Process as Runner } from trb/std/process\n", "Runner::Output.", "stdout"},
+		{"module Set\n record Entry\n  item: String\n end\nend\n", "Entry.ne", "new"},
+		{"record Date\n stamp: Integer\nend\n", "Date.new(stamp: 1).ye", "year"},
+	} {
+		source := tc.header + "def main()\n " + tc.body
+		items := languageservice.Complete(languageservice.CompletionRequest{Source: source + "\nend\n", Cursor: len(source), Mode: "go", Candidates: candidates, RepairImports: true})
+		if _, ok := findCompletion(items, tc.reject); ok {
+			t.Errorf("%q: unexpected %q in %v", source, tc.reject, labels(items))
+		}
+	}
+}
+
+func TestCompleteConstructorsInCheckedSessionImports(t *testing.T) {
+	for _, tc := range []struct{ header, source, want string }{
+		{"import trb/std/path", "Path.ne", "new"},
+		{"import trb/std/path as Host", "Host.ne", "new"},
+		{"import trb/std/path as Host", "Host.new(\"a\").jo", "join"},
+		{"import { Date as Day } from trb/std/time\nrecord Date\n stamp: Integer\nend", "Day.new(2025, 1, 2).add_days(1).ye", "year"},
+		{"import { Process as Runner } from trb/std/process", "Runner::Output.new(stdout: \"ok\", stde", "stderr:"},
+		{"import trb/std/path", `Path.new("a").jo`, "join"},
+		{"import { Date as Day } from trb/std/time", "Day.ne", "new"},
+		{"import trb/std/process", "Process::Output.ne", "new"},
+		{"import trb/std/process", "Process::Output.new(stdou", "stdout:"},
+		{"import { IndexLookupError } from trb/std/errors", "IndexLookupError.ne", "new"},
+	} {
+		a := compile(t, "go", tc.header+"\n")
+		service := languageservice.New("go")
+		service.SetCandidates(languageservice.StandardImportCandidates("go"))
+		service.Update([]*ir.Program{a.IR}, "repl")
+		items := service.Complete(tc.source, len(tc.source))
+		item, ok := findCompletion(items, tc.want)
+		if !ok || len(item.AdditionalEdits) != 0 {
+			t.Errorf("%q: got %v, want %s without an extra import", tc.source, labels(items), tc.want)
+		}
+	}
+}
+
+func TestConstructorCompletionPropagatesOnlyRequiredImport(t *testing.T) {
+	candidates := languageservice.StandardImportCandidates("go")
+	for _, tc := range []struct{ expr, want, addition string }{
+		{"Date.ne", "new", "import { Date } from trb/std/time\n"},
+		{"Date.new(2025, 1, 2).ye", "year", "import { Date } from trb/std/time\n"},
+		{"Date.new(2025, 1, 2).year().po", "positive?", "import { Date } from trb/std/time\n"},
+		{"Process::Output.new(stdou", "stdout:", "import trb/std/process\n"},
+		{"IndexLookupError.new(ind", "index:", "import { IndexLookupError } from trb/std/errors\n"},
+		{"Process.Output.ne", "new", "import trb/std/process\n"},
+	} {
+		for _, repair := range []bool{true, false} {
+			items := languageservice.Complete(languageservice.CompletionRequest{Source: tc.expr, Cursor: len(tc.expr), Mode: "go", Candidates: candidates, RepairImports: repair})
+			item, ok := findCompletion(items, tc.want)
+			if !ok || len(item.AdditionalEdits) != 1 || item.AdditionalEdits[0].NewText != tc.addition || item.AdditionalEdits[0].Range != (languageservice.OffsetRange{}) {
+				t.Errorf("Complete(%q, repair=%v): got %+v, want %s with %q", tc.expr, repair, item, tc.want, tc.addition)
+			}
+		}
+	}
+}

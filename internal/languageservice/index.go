@@ -547,8 +547,7 @@ func mergeSourceImports(current, candidates Context, source string, repair bool)
 	for _, symbol := range candidates.Symbols {
 		if name := imports.localName(symbol); name != "" {
 			if _, checked := byName[name]; !checked {
-				symbol.Name = name
-				byName[name] = withoutImport(symbol)
+				byName[name] = withoutImport(importedAs(symbol, name))
 			}
 		} else if repair && !visible[symbol.Name] {
 			byName[symbol.Name] = symbol
@@ -618,6 +617,44 @@ func sourceVisibility(source string) (map[string]bool, sourceImports) {
 		}
 	}
 	return visible, imports
+}
+
+func importedAs(symbol Symbol, name string) Symbol {
+	if symbol.Name != name && (symbol.Kind == CompletionType || symbol.Kind == CompletionModule) {
+		symbol = localizeOwner(symbol, symbol.Name, name)
+	}
+	symbol.Name = name
+	return symbol
+}
+
+// Keep the local owner on returned values, including through another call.
+// Candidates are shared by editors, so an alias must not mutate their types.
+func localizeOwner(symbol Symbol, from, to string) Symbol {
+	symbol.Type = localizeType(symbol.Type, from, to)
+	if symbol.sourceType != nil {
+		metadata := *symbol.sourceType
+		metadata.members = slices.Clone(metadata.members)
+		for i, member := range metadata.members {
+			metadata.members[i] = localizeOwner(member, from, to)
+		}
+		symbol.sourceType = &metadata
+	}
+	symbol.Members = slices.Clone(symbol.Members)
+	for i, member := range symbol.Members {
+		symbol.Members[i] = localizeOwner(member, from, to)
+	}
+	return symbol
+}
+
+func localizeType(t types.Type, from, to string) types.Type {
+	if t.Kind == types.Named && (t.Name == from || strings.HasPrefix(t.Name, from+"::")) {
+		t.Name = to + strings.TrimPrefix(t.Name, from)
+	}
+	t.Args = slices.Clone(t.Args)
+	for i, param := range t.Args {
+		t.Args[i] = localizeType(param, from, to)
+	}
+	return t
 }
 
 func withoutImport(symbol Symbol) Symbol {
@@ -795,8 +832,9 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 	if !standard {
 		definition, standard = stdlib.Lookup(strings.TrimSuffix(imported.Path, "/index"))
 	}
+	var sourceExports map[string]resolver.Export
 	if standard {
-		sourceExports := standardSourceExports(definition)
+		sourceExports = standardSourceExports(definition)
 		exports = append(slices.Clone(exports), standardSymbols(definition, sourceExports)...)
 		if definition.Root != "" {
 			exports = append(exports, standardPackageRootSymbol(definition, sourceExports))
@@ -816,6 +854,10 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 	}
 	for _, name := range imported.Symbols {
 		if _, exists := byName[name]; exists {
+			continue
+		}
+		if exported, exists := sourceExports[name]; exists {
+			byName[name] = standardExportSymbol(exported)
 			continue
 		}
 		kind := CompletionFunction
@@ -885,7 +927,10 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 		byName[name] = symbol
 	}
 
-	if imported.Namespace && imported.Alias != "" {
+	// Portable packages can use a backend namespace even for a bare
+	// source import. Only a user-visible namespace owns editor symbols.
+	runtimeAlias := standard && imported.Alias == definition.RuntimeAlias
+	if imported.Namespace && imported.Alias != "" && !runtimeAlias {
 		members := make([]Symbol, 0, len(byName))
 		if len(imported.Symbols) == 0 {
 			for _, symbol := range byName {
@@ -908,7 +953,7 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 			localName := name
 			if alias := imported.SymbolAliases[name]; alias != "" {
 				localName = alias
-				symbol.Name = alias
+				symbol = importedAs(symbol, alias)
 			}
 			visible[localName] = symbol
 		}
@@ -966,7 +1011,17 @@ func standardSourceExports(definition *stdlib.Package) map[string]resolver.Expor
 	if len(diagnostics) != 0 {
 		return nil
 	}
-	return resolver.CollectExports(program.Statements)
+	exports := resolver.CollectExports(program.Statements)
+	// Host methods such as Path#join are owned by a nominal declaration.
+	// A same-named type from the user's source must not acquire them.
+	owner := &resolver.Import{ModulePath: definition.ModulePath, Path: definition.Path}
+	for name, exported := range exports {
+		if exported.Type.Kind == types.Named && exported.Type.Name == name {
+			exported.Type.Declaration = (resolver.Binding{Import: owner, Export: &exported}).DeclarationIdentity()
+			exports[name] = exported
+		}
+	}
+	return exports
 }
 
 func standardPackageRootSymbol(definition *stdlib.Package, sourceExports map[string]resolver.Export) Symbol {
@@ -1081,11 +1136,27 @@ func standardExportSymbol(exported resolver.Export) Symbol {
 	if exported.Kind == resolver.FunctionExport {
 		result.Detail, result.Call = standardCallDetail(exported.Name, exported.TypeParameters, exported.Parameters, exported.Type)
 	}
+	if kind == CompletionType {
+		result.sourceType = &sourceType{}
+		if exported.Kind == resolver.TypeAliasExport {
+			result.sourceType.alias = &exported.AliasTarget
+		}
+		addSourceConstructor(&result, exported)
+	}
 	for name, member := range exported.Members {
-		if !member.Class {
+		if _, nested := exported.Nested[name]; nested || privateName(name) {
 			continue
 		}
 		item := standardExportMemberSymbol(name, member)
+		if !member.Class {
+			if result.sourceType != nil {
+				if item.Kind == CompletionConstant {
+					item.Kind = CompletionField
+				}
+				result.sourceType.members = append(result.sourceType.members, item)
+			}
+			continue
+		}
 		if exported.Kind == resolver.EnumExport && slices.Contains(exported.EnumMembers, name) {
 			item.Kind = CompletionEnumMember
 			if item.Call == nil {
