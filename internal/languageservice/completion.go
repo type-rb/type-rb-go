@@ -1439,9 +1439,37 @@ func completionItems(symbols []Symbol, replacement OffsetRange, source string) [
 	return result
 }
 
+// A newline inside parentheses or brackets is trivia. A brace block
+// starts its own statements, even when the block is inside a call.
+func insideCompletionGroup(tokens []token.Token) bool {
+	open := max(unclosedDelimiter(tokens, "(", ")"), unclosedDelimiter(tokens, "[", "]"))
+	return open >= 0 && open > unclosedDelimiter(tokens, "{", "}")
+}
+
+func completionCallFollows(source string, end int) bool {
+	suffix := strings.TrimLeft(source[end:], " \t")
+	if strings.HasPrefix(suffix, "(") {
+		return true
+	}
+	// Skip only trivia adjacent to the word. The next statement's
+	// opening parenthesis cannot supply this call's arguments.
+	for {
+		suffix = strings.TrimLeft(suffix, " \t\r\n")
+		if !strings.HasPrefix(suffix, "#") {
+			break
+		}
+		_, suffix, _ = strings.Cut(suffix, "\n")
+	}
+	if !strings.HasPrefix(suffix, "(") {
+		return false
+	}
+	before, _ := lexer.Lex([]byte(source[:end]))
+	return insideCompletionGroup(before)
+}
+
 func completionFromSymbol(symbol Symbol, replacement OffsetRange, source string) CompletionItem {
 	insertText := symbol.Name
-	if symbol.Call != nil && symbol.Call.iteration == "" && symbol.Call.ParameterCount == 0 && !symbol.Call.ExplicitTypeArguments && !strings.HasPrefix(source[replacement.End:], "(") {
+	if symbol.Call != nil && symbol.Call.iteration == "" && symbol.Call.ParameterCount == 0 && !symbol.Call.ExplicitTypeArguments && !completionCallFollows(source, replacement.End) {
 		insertText += "()"
 	}
 	item := CompletionItem{Label: symbol.Name, InsertText: insertText, Kind: symbol.Kind, Detail: symbol.Detail, Replacement: replacement}
@@ -1597,6 +1625,17 @@ func completionRune(value rune) bool {
 }
 
 func memberReceiver(source string, wordStart int) (string, string) {
+	// Ignore horizontal space around the access token for lookup only.
+	// The replacement itself still starts at the first character of the word.
+	wordStart = len(strings.TrimRight(source[:wordStart], " \t"))
+	if wordStart > 0 && source[wordStart-1] == '\n' {
+		raw, _ := lexer.Lex([]byte(source[:wordStart]))
+		tokens := completionTokens(raw)
+		if !insideCompletionGroup(tokens) {
+			return "", ""
+		}
+		wordStart = tokens[len(tokens)-1].Span.End.Offset
+	}
 	marker := ""
 	receiverEnd := wordStart
 	switch {
@@ -1625,6 +1664,26 @@ func receiverStart(source string, end int) int {
 	return items[receiverTokenStart(items)].Span.Start.Offset
 }
 
+// A spaced call or index is still part of the receiver. A grouping or
+// array literal after a control keyword starts a new expression.
+func hasPostfixReceiver(tokens []token.Token, start int) bool {
+	if start == 0 || tokens[start-1].Span.End.Line != tokens[start].Span.Start.Line {
+		return false
+	}
+	prev := tokens[start-1]
+	switch prev.Lexeme {
+	case ")", "]", "}", "self":
+		return true
+	case ">", ">>":
+		return !parser.ContinuesExpression(tokens[:start])
+	}
+	if prev.Kind != token.Identifier {
+		return false
+	}
+	_, keyword := keywordDetails[prev.Lexeme]
+	return !keyword || start > 1 && (tokens[start-2].Lexeme == "." || tokens[start-2].Lexeme == "&." || tokens[start-2].Lexeme == "::")
+}
+
 // Walk complete receiver tokens so whitespace, escapes and delimiters inside
 // quoted strings never split a receiver. Stop at the surrounding expression.
 func receiverTokenStart(tokens []token.Token) int {
@@ -1647,8 +1706,7 @@ func receiverTokenStart(tokens []token.Token) int {
 			if start > 0 && open == "{" && start+1 < len(tokens) && tokens[start+1].Lexeme == "|" {
 				continue
 			}
-			if start > 0 && tokens[start-1].Span.End.Offset == tokens[start].Span.Start.Offset &&
-				(tokens[start-1].Kind == token.Identifier || tokens[start-1].Lexeme == ")" || tokens[start-1].Lexeme == "]" || tokens[start-1].Lexeme == "}" || tokens[start-1].Lexeme == ">" || tokens[start-1].Lexeme == ">>") {
+			if hasPostfixReceiver(tokens, start) {
 				continue
 			}
 		case ">", ">>":

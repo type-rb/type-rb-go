@@ -180,6 +180,83 @@ end
 	}
 }
 
+func TestCompletionPreservesMemberSpacingAndArguments(t *testing.T) {
+	for _, tc := range []struct {
+		body, label, want string
+	}{
+		{"name. upc^", "upcase", "name. upcase()"},
+		{"puts(name.\n upc^)", "upcase", "puts(name.\n upcase())"},
+		{"puts(name. # keep .\r\n\tupc^ase ())", "upcase", "puts(name. # keep .\r\n\tupcase ())"},
+		{"puts([name.\n upc^][0])", "upcase", "puts([name.\n upcase()][0])"},
+		{"puts(maybe&.\n upc^)", "upcase", "puts(maybe&.\n upcase())"},
+		{"puts(name.upc^\n ())", "upcase", "puts(name.upcase\n ())"},
+		{"puts(name.upc^ # keep\n ())", "upcase", "puts(name.upcase # keep\n ())"},
+		{"puts(name.upc^ # comment ()\n )", "upcase", "puts(name.upcase() # comment ()\n )"},
+		{"case (name).upc^\n when \"ADA\"\n puts(name)\n end", "upcase", "case (name).upcase()\n when \"ADA\"\n puts(name)\n end"},
+		{"case [name][0].upc^", "upcase", "case [name][0].upcase()"},
+		{"return (name).upc^", "upcase", "return (name).upcase()"},
+		{"name .\tupc^ase ()", "upcase", "name .\tupcase ()"},
+		{"name.emp^ty?\t()", "empty?", "name.empty?\t()"},
+		{"[name] . first () . upc^  ()", "upcase", "[name] . first () . upcase  ()"},
+		{"[name] [0]. upc^", "upcase", "[name] [0]. upcase()"},
+		{"maybe &. upc^  ()", "upcase", "maybe &. upcase  ()"},
+		{"State:: Re^", "Ready", "State:: Ready"},
+		{"answer^   ()", "answer", "answer   ()"},
+		{"name.upc^\n  (name)", "upcase", "name.upcase()\n  (name)"},
+		{`puts("🍐 #{name . upc^ase ()}")`, "upcase", `puts("🍐 #{name . upcase ()}")`},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			head := editorDeclarations + "def answer(): String\n return \"Ada\"\nend\ndef main()\n name := \"Ada\"\n maybe: String? := name\n "
+			left, right, _ := strings.Cut(tc.body, "^")
+			source := head + left + right + "\nend\n"
+			items := languageservice.Complete(languageservice.CompletionRequest{Mode: "go", Source: source, Cursor: len(head) + len(left)})
+			item, ok := findCompletion(items, tc.label)
+			if !ok {
+				t.Fatalf("missing %q in %v", tc.label, labels(items))
+			}
+			edited := source[:item.Replacement.Start] + item.InsertText + source[item.Replacement.End:]
+			if edited != head+tc.want+"\nend\n" {
+				t.Fatalf("got %q, expected %q", edited[len(head):], tc.want)
+			}
+		})
+	}
+}
+
+func TestMemberCompletionStopsAtStatementBoundary(t *testing.T) {
+	for _, body := range []string{"name.\n upc", "name. # note\n upc", "name.\n # .\n upc", "[name].each { |word| word.\n upc"} {
+		prefix := "def main()\n name := \"Ada\"\n " + body
+		items := languageservice.Complete(languageservice.CompletionRequest{Mode: "go", Source: prefix, Cursor: len(prefix)})
+		if _, ok := findCompletion(items, "upcase"); ok {
+			t.Errorf("continued a separate statement in %q", body)
+		}
+	}
+}
+
+func TestDiscardedIterationParametersAreNotReadable(t *testing.T) {
+	for _, tc := range []struct {
+		body, label string
+		want        bool
+	}{
+		{`["Ada"].map { |_| ^ }`, "_", false},
+		{`["Ada"].map { |_| _^ }`, "_", false},
+		{`["Ada"].map { |_| _.upc^ }`, "upcase", false},
+		{`["Ada"].map { |_| _ }[0].upc^`, "upcase", false},
+		{`["Ada"].map { |_word| _^ }`, "_word", true},
+		{`["Ada"].map { |_word| _word }[0].upc^`, "upcase", true},
+		{`{"one" => "Ada"}.each { |_, word| word.upc^ }`, "upcase", true},
+		{`{"one" => 1}.each { |_, i| i.upc^ }`, "upcase", false},
+		{`["Ada"].each.with_index { |_, i| i.to_s^ }`, "to_s", true},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			left, right, _ := strings.Cut("def main()\n "+tc.body+"\nend\n", "^")
+			items := languageservice.Complete(languageservice.CompletionRequest{Mode: "go", Source: left + right, Cursor: len(left)})
+			if _, ok := findCompletion(items, tc.label); ok != tc.want {
+				t.Fatalf("completion %q present = %v, want %v", tc.label, ok, tc.want)
+			}
+		})
+	}
+}
+
 func TestMemberCompletionBeforeFirstSuccessfulCheck(t *testing.T) {
 	for _, test := range []struct{ source, want, reject string }{
 		{"User.", "new", "name"},

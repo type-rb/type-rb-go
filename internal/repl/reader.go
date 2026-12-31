@@ -64,6 +64,9 @@ func newTerminalReader(options Options, history []string) (*readline.Shell, erro
 		return colorTitle + "trb:" + options.Mode + "*  " + colorReset
 	})
 	terminal.AcceptMultiline = func(line []rune) bool { return Complete(string(line)) }
+	if err := configureTerminalEditing(terminal); err != nil {
+		return nil, err
+	}
 	if err := configureInteractiveFormatting(terminal); err != nil {
 		return nil, err
 	}

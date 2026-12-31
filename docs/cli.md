@@ -554,12 +554,19 @@ source. Enter reindents a multiline submission with a visual width of two
 spaces per level and indents the next line while a block or delimiter is open.
 The accepted input retains that visual width on screen, while the value used
 for evaluation and history storage is converted to canonical tab-based
-indentation. Terminals also provide
-cursor editing, Up/Down history, and Ctrl-R
-reverse search. Ctrl-B/F moves by
-character, Ctrl-A/E by line, Alt-B/F by word, and Ctrl-P/N moves vertically or
-through history. Ctrl-C cancels current input or evaluation without exiting;
-Ctrl-D exits.
+indentation.
+
+- Left/Right or Ctrl-B/F move by one visible character. Backspace and Delete
+  remove a whole grapheme, including a base letter with combining marks,
+  a flag or a joined emoji. This does not change string indexing in TypeRB.
+- Ctrl-A/E move to the start or end of the line. Alt-B/F move by word.
+  Up/Down or Ctrl-P/N move vertically or browse history. Return to the draft
+  to resume typing at the saved cursor position.
+- Ctrl-R searches history in reverse. Repeat Ctrl-R to see an older match.
+  Backspace edits the query. Enter accepts the match for editing. Ctrl-G
+  restores the draft and cursor.
+- Ctrl-C interrupts input or evaluation. Ctrl-D deletes the character under
+  the cursor and exits only on an empty buffer.
 
 The REPL imposes no fixed iteration-count limit on Range or `while` loops.
 Range `each` reads values incrementally, and `each_slice` materializes only the

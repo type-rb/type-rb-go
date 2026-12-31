@@ -97,6 +97,11 @@ func collectBlockParameters(tokens []token.Token, block int, symbols map[string]
 		if binding.Kind != token.Identifier {
 			return
 		}
+		// A discard consumes its position but cannot be read in the block.
+		if binding.Lexeme == "_" {
+			position++
+			continue
+		}
 		var typ types.Type
 		if position < len(parameters) {
 			typ = parameters[position]
@@ -155,7 +160,9 @@ func iterationResult(fn Symbol, body []token.Token, lookup func(string) (Symbol,
 			return Symbol{}, false
 		}
 		name := body[i].Lexeme
-		bindings[name] = Symbol{Name: name, Kind: CompletionParameter, Type: fn.Call.BlockParameters[argument]}
+		if name != "_" {
+			bindings[name] = Symbol{Name: name, Kind: CompletionParameter, Type: fn.Call.BlockParameters[argument]}
+		}
 		argument++
 		i++
 		if i < len(body) && body[i].Lexeme == "," {
