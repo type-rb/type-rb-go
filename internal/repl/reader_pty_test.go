@@ -289,7 +289,7 @@ func TestMemberCompletionEditsOnlyTheMethodToken(t *testing.T) {
 		{"interpolation", "\"answer #{42.pos\t}\"\r", `"answer #{42.positive?()}"`},
 		{"indexed receiver", "[\"Ada\"][0].upc\t\r", `["Ada"][0].upcase()`},
 		{"type query", ":type \"Ada\".upc\t\r", `:type "Ada".upcase()`},
-		{"type query candidate", ":type math.sq\t(9)\r", `:type math.sqrt(9)`},
+		{"type query excludes missing import", ":type math.sq\t(9)\r", `:type math.sq(9)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output := runCompletionPTY(t, tc.input)

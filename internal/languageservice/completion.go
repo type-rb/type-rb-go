@@ -305,20 +305,26 @@ func unclosedDelimiter(tokens []token.Token, opening, closing string) int {
 }
 
 func declarationParameterList(tokens []token.Token, open int) bool {
-	if open > 0 && tokens[open-1].Lexeme == "fn" {
+	name := open - 1
+	if name < 0 {
+		return false
+	}
+	if tokens[name].Lexeme == "fn" {
 		return true
 	}
-	if open >= 2 && tokens[open-1].Kind == token.Identifier && tokens[open-2].Lexeme == "def" {
-		return true
-	}
-	if open > 3 && tokens[open-1].Lexeme == ">" {
-		for index := open - 2; index >= 1; index-- {
-			if tokens[index].Lexeme == "<" {
-				return tokens[index-1].Kind == token.Identifier && index >= 2 && tokens[index-2].Lexeme == "def"
+	if tokens[name].Lexeme == ">" {
+		name--
+		for name > 0 && tokens[name].Lexeme != "<" {
+			if tokens[name].Kind != token.Identifier && tokens[name].Lexeme != "," {
+				return false
 			}
+			name--
 		}
+		name--
 	}
-	return false
+	return name >= 1 && tokens[name].Kind == token.Identifier &&
+		(tokens[name-1].Lexeme == "def" ||
+			name >= 3 && tokens[name-1].Lexeme == "." && tokens[name-2].Lexeme == "self" && tokens[name-3].Lexeme == "def")
 }
 
 func unclosedTypeArguments(tokens []token.Token) bool {
@@ -1594,8 +1600,12 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 					known[name.Lexeme] = Symbol{Name: name.Lexeme, Kind: CompletionFunction, Detail: "function"}
 				}
 				if inScope[index] {
-					collectTypeParameters(significant, index+2, known)
-					collectParameters(significant, index+2, known, locals)
+					start := index + 2
+					if name.Lexeme == "self" && start < len(significant) && significant[start].Lexeme == "." {
+						start += 2
+					}
+					collectTypeParameters(significant, start, known)
+					collectParameters(significant, start, known, locals)
 				}
 			}
 		case "fn":

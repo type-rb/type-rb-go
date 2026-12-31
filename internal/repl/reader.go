@@ -317,13 +317,14 @@ func completionSuggestions(service *languageservice.Service, input string, curso
 				if command[:separator] != ":type" || service == nil {
 					return nil
 				}
-				// A type query uses the normal expression environment without
-				// committing imports or moving the command from the first line.
-				items := service.Complete(input[start:], cursor-start)
+				// A :type query cannot commit a visible import. Discard
+				// candidates that require one so the result stays in scope.
+				items := slices.DeleteFunc(service.Complete(input[start:], cursor-start), func(item languageservice.CompletionItem) bool {
+					return len(item.AdditionalEdits) != 0
+				})
 				for i := range items {
 					items[i].Replacement.Start += start
 					items[i].Replacement.End += start
-					items[i].AdditionalEdits = nil
 				}
 				return items
 			}

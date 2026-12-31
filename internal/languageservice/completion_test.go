@@ -242,6 +242,9 @@ func TestCompletionOffersOnlyTypesAtTypePositions(t *testing.T) {
 		{source: "newtype UserName = Str", want: "String"},
 		{source: "record Box<T>\n\tvalue: T", want: "T"},
 		{source: "def identity<T>(value: T", want: "T"},
+		{source: "class Box\n def self.label(name: ", want: "String"},
+		{source: "class Box\n def self.wrap<Value>(item: ", want: "Value"},
+		{source: "def display(value: Integer | ", want: "String"},
 	} {
 		items := service.Complete(test.source, len(test.source))
 		if _, ok := findCompletion(items, test.want); !ok {
