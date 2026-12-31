@@ -116,6 +116,7 @@ type CallSignature struct {
 type Symbol struct {
 	// A candidate can be queried before it has a checked Context.Types entry.
 	typeParameters []string
+	sourceType     *sourceType
 	Name           string
 	Kind           CompletionKind
 	Detail         string
