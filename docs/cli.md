@@ -556,6 +556,12 @@ The accepted input retains that visual width on screen, while the value used
 for evaluation and history storage is converted to canonical tab-based
 indentation.
 
+The REPL keeps a quoted or delimited literal together across lines. A line
+inside the literal is never a separate command, even if the current mode
+rejects the literal. Press Ctrl-C to discard an unfinished submission.
+Tab offers code inside a double-quoted string's `#{...}` expression and
+leaves its surrounding text alone.
+
 - Left/Right or Ctrl-B/F move by one visible character. Backspace and Delete
   remove a whole grapheme, including a base letter with combining marks,
   a flag or a joined emoji. This does not change string indexing in TypeRB.

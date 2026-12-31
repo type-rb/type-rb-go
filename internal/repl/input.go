@@ -11,9 +11,16 @@ import (
 // Complete reports whether source is a complete REPL submission. It uses the
 // lossless lexer so keywords inside strings and comments do not affect nesting.
 func Complete(source string) bool {
+	// The query is an expression in its own right. Keeping the command in
+	// the token stream turns an initial regex into trailing division.
+	if expression, ok := strings.CutPrefix(strings.TrimSpace(source), ":type "); ok {
+		source = expression
+	}
 	tokens, diagnostics := lexer.Lex([]byte(source))
 	if len(diagnostics) > 0 {
-		return true
+		// A diagnostic for an open literal must not cause its next line
+		// to be submitted and evaluated as a separate statement.
+		return !lexer.ContextAtEnd([]byte(source)).ContinuesLiteral
 	}
 	var symbolNames map[int]bool
 	for index, item := range tokens {

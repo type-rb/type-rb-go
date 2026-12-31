@@ -18,6 +18,15 @@ loading the plugin. Use `./trb lsp` for a local build of this repository.
 The editor-specific guides are the authoritative source for installation,
 configuration, supported features, limitations, and updates.
 
+For a new TypeRB buffer, VS Code and Neovim use tabs to match the file
+formatter. In VS Code, set `"editor.formatOnType": true` inside `"[trb]"`
+to request indentation from the language server. Try pressing Enter after
+`def greet(`, then type a parameter on its own line. Enter and the leading
+closing delimiters `)`, `]` and `}` adjust only the current line's leading
+whitespace, using the document's active tab or space settings. Whole-file
+formatting still uses tabs. Use **Snippets: Insert Snippet** for `case`,
+`when`, `while`, `fn` and `interface` templates.
+
 ## Exploring collections
 
 Editor completion and the interactive REPL use the same language service.
