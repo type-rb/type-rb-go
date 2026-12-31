@@ -301,26 +301,29 @@ end
 		}
 	});
 
-	test("imports a qualified type through a quick fix in the unsaved document", async () => {
-		const source = "def display(out: Process::Output)\n\tputs(out.stdout)\nend\n\ndef main()\nend\n";
-		try {
-			await replaceDocument(document, source);
-			await waitFor(() => vscode.languages.getDiagnostics(sourceURI).some((item) =>
-				item.message.includes("Process::Output")), "missing qualified import");
-			const cursor = document.positionAt(source.indexOf("Output") + 3);
-			const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider",
-				sourceURI, new vscode.Range(cursor, cursor), vscode.CodeActionKind.QuickFix.value);
-			const fix = actions.find((item) => item.title === "Add import for Process");
-			assert.ok(fix?.edit);
-			assert.ok(await vscode.workspace.applyEdit(fix.edit));
-			assert.equal(document.getText(), "import trb/std/process\n" + source);
-			await waitFor(() => vscode.languages.getDiagnostics(sourceURI).length === 0, "resolved import");
-			assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
-		} finally {
-			await replaceDocument(document, originalSource);
-		}
-	});
-
+	for (const [owner, name, source, change] of [
+		["Process", "Output", "def display(out: Process::Output)\n\tputs(out.stdout)\nend\n\ndef main()\nend\n", "import trb/std/process\n"],
+		["Date", "Date", "def main()\n\tputs(Date.new(2025, 1, 2).year())\nend\n", "import { Date } from trb/std/time\n"],
+	]) {
+		test(`imports ${owner} through a quick fix in the unsaved document`, async () => {
+			try {
+				await replaceDocument(document, source);
+				await waitFor(() => vscode.languages.getDiagnostics(sourceURI).some((item) =>
+					item.message.includes(name)), "missing import for " + owner);
+				const cursor = document.positionAt(source.indexOf(name) + 2);
+				const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider",
+					sourceURI, new vscode.Range(cursor, cursor), vscode.CodeActionKind.QuickFix.value);
+				const fix = actions.find((item) => item.title === "Add import for " + owner);
+				assert.ok(fix?.edit);
+				assert.ok(await vscode.workspace.applyEdit(fix.edit));
+				assert.equal(document.getText(), change + source);
+				await waitFor(() => vscode.languages.getDiagnostics(sourceURI).length === 0, "resolved import");
+				assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
+			} finally {
+				await replaceDocument(document, originalSource);
+			}
+		});
+	}
 	test("publishes and clears diagnostics for unsaved standalone edits", async () => {
 		await replaceDocument(document, "def main()\n\tmissing()\n\treturn\nend\n");
 		await waitFor(

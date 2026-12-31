@@ -23,18 +23,6 @@ func WithoutSourceImports(candidates Context, source string) Context {
 	return candidates
 }
 
-// HasGenericImport reports whether the unambiguous candidate can take
-// type arguments. A generic application alone is not evidence that a
-// declaration with the same spelling would repair it.
-func (c Context) HasGenericImport(name string) bool {
-	for _, candidate := range c.Symbols {
-		if candidate.Name == name && candidate.Import != nil {
-			return len(candidate.typeParameters) > 0 || (candidate.Call != nil && len(candidate.Call.TypeParameters) > 0)
-		}
-	}
-	return false
-}
-
 // Explicit imports need plain spelling, never call parentheses or a second
 // import edit. Use tokens on both sides of the cursor because the path that
 // disambiguates a name often follows the text being edited.

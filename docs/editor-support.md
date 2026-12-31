@@ -72,10 +72,16 @@ For a class, enter `import { Date as Day } from trb/std/time` and try
 keeps the existing import. When an unambiguous declaration is still
 missing, accepting a method or field completion can add its import.
 
-When a name is already in the file, use **Quick Fix** on the missing name.
+Project imports include public declarations in unsaved files, even if the
+project has errors when first opened. When a name is already in the file,
+use **Quick Fix** on the missing name.
 For example, either part of `Process::Output` in a parameter annotation can
 offer **Add import for Process**. The edit changes only the import list.
-An unknown nested type or an ambiguous declaration has no automatic fix.
+The same action works for a missing `Date` in `Date.new(2025, 1, 2)` or
+inside a string interpolation. A reference such as `f := now` can also
+import the function. The server checks the edit on a temporary copy of
+the open documents. An unknown nested type, an invalid call or an
+ambiguous name has no automatic fix.
 
 ## Finding references and renaming
 

@@ -12,6 +12,47 @@ import (
 	"github.com/type-rb/type-rb-go/internal/languageservice"
 )
 
+func TestVerifyImportUsesOneUnsavedGeneration(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	unit := compiler.SourceUnit{Filename: filename, ModulePath: "main", Package: "main", Source: []byte("def main()\nend\n")}
+	service := New([]compiler.SourceUnit{unit}, compiler.Options{Mode: "go", GoModule: "example.com/editor"})
+	if service.Analyze().HasErrors() {
+		t.Fatal("invalid base program")
+	}
+	source := "def main()\n\tputs(Date.new(2025, 1, 2).year())\n\tmissing()\nend\n"
+	unit.Source = []byte(source)
+	service.SetDocument(unit)
+	snapshot := service.Analyze()
+	if !snapshot.Stale || !snapshot.HasErrors() {
+		t.Fatalf("expected unresolved names: %+v", snapshot.Diagnostics)
+	}
+	use := strings.Index(source, "Date")
+	edit := languageservice.TextEdit{NewText: "import { Date } from trb/std/time\n"}
+	if !service.VerifyImport(snapshot, filename, use, edit) {
+		t.Fatalf("unrelated diagnostics should not block a fix: %+v", snapshot.Diagnostics)
+	}
+	if service.VerifyImport(snapshot, filename, use, languageservice.TextEdit{NewText: "import trb/std/path\n"}) {
+		t.Fatal("accepted a change that leaves Date unresolved")
+	}
+	if service.VerifyImport(snapshot, filename, len(source), edit) || service.VerifyImport(snapshot, "absent.trb", use, edit) {
+		t.Fatal("accepted an edit outside the document")
+	}
+	replacement := edit
+	replacement.Range.End = 1
+	if service.VerifyImport(snapshot, filename, use, replacement) {
+		t.Fatal("accepted an edit that removes existing text")
+	}
+	after := service.Analyze()
+	if content, ok := after.Source(filename); !ok || string(content) != source || service.Generation() != snapshot.Version || len(after.Diagnostics) != len(snapshot.Diagnostics) {
+		t.Fatalf("import trial affected the live snapshot: %q, %+v", content, after.Diagnostics)
+	}
+	unit.Source = []byte(source + "# new overlay\n")
+	service.SetDocument(unit)
+	if service.VerifyImport(snapshot, filename, use, edit) {
+		t.Fatal("accepted a fix for an older generation")
+	}
+}
+
 func TestVerifyRenameUsesOneUnsavedGeneration(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "main.trb")
 	unit := compiler.SourceUnit{Filename: filename, ModulePath: "main", Package: "main", Source: []byte("def main()\nend\n")}
@@ -402,6 +443,65 @@ func TestSnapshotImportCandidatesStayLastGoodAndCached(t *testing.T) {
 	}
 	if !hasImportCandidate(stale.ImportCandidates("app/main"), "Unique", "models/user") {
 		t.Fatal("stale snapshot discarded last-good import candidates")
+	}
+}
+
+func TestImportCandidatesTrackCurrentExportsDuringErrors(t *testing.T) {
+	main := compiler.SourceUnit{Filename: "main.trb", ModulePath: "main", Source: []byte("def inspect(value: Missing)\nend\n")}
+	helper := compiler.SourceUnit{Filename: "lib/index.trb", ModulePath: "lib/index", Source: []byte("record Greeting\n\ttext: String\nend\n")}
+	service := New([]compiler.SourceUnit{main, helper}, compiler.Options{Mode: "typescript"})
+	first := service.Analyze()
+	if !first.HasErrors() || first.Stale || !hasImportCandidate(first.ImportCandidates("main"), "Greeting", "lib") {
+		t.Fatalf("missing initial export in an invalid project: %+v", first.Diagnostics)
+	}
+	if _, ok := first.Context("lib/index"); ok || hasImportCandidate(first.ImportCandidates("lib/index"), "Greeting", "") {
+		t.Fatal("a source export became a checked context or a self-import")
+	}
+	helper.Source = []byte("record Message\n\tbody: String\nend\n\ndef _hidden()\nend\n")
+	service.SetDocument(helper)
+	next := service.Analyze().ImportCandidates("main")
+	if !hasImportCandidate(next, "Message", "lib") || hasImportCandidate(next, "Greeting", "") || hasImportCandidate(next, "_hidden", "") {
+		t.Fatalf("wrong unsaved exports: %+v", next.Symbols)
+	}
+	if !hasImportCandidate(first.ImportCandidates("main"), "Greeting", "lib") {
+		t.Fatal("refresh mutated the earlier snapshot")
+	}
+	unit := compiler.SourceUnit{Filename: "lib.trb", ModulePath: "lib", Source: []byte("record Other\nend\n")}
+	service.SetDocument(unit)
+	shadowed := service.Analyze().ImportCandidates("main")
+	if !hasImportCandidate(shadowed, "Message", "lib/index") || !hasImportCandidate(shadowed, "Other", "lib") {
+		t.Fatalf("incorrect paths when lib.trb shadows lib/index.trb: %+v", shadowed.Symbols)
+	}
+	service.CloseDocument(unit.Filename)
+	service.CloseDocument(helper.Filename)
+	restored := service.Analyze().ImportCandidates("main")
+	if !hasImportCandidate(restored, "Greeting", "lib") || hasImportCandidate(restored, "Message", "") || hasImportCandidate(restored, "Other", "") {
+		t.Fatalf("stale exports after closing overlays: %+v", restored.Symbols)
+	}
+	service.RemoveWorkspaceDocument(helper.Filename)
+	if hasImportCandidate(service.Analyze().ImportCandidates("main"), "Greeting", "") {
+		t.Fatal("removed module retained its exports")
+	}
+}
+
+func TestIncompleteProjectExcludesNonProjectAndTestSources(t *testing.T) {
+	units := []compiler.SourceUnit{
+		{Filename: "main.trb", ModulePath: "main", Source: []byte("def inspect(value: Missing)\nend\n")},
+		{Filename: "public.trb", ModulePath: "public", Source: []byte("record Public\nend\n")},
+		{Filename: "generated.trb", ModulePath: "generated", CompilerOwned: true, Source: []byte("record Generated\nend\n")},
+		{Filename: "official.trb", ModulePath: "official", Official: true, Source: []byte("record Official\nend\n")},
+		{Filename: "external.trb", ModulePath: "external", ExternalPackage: true, Source: []byte("record External\nend\n")},
+		{Filename: "public_test.trb", ModulePath: "public_test", Source: []byte("record TestHelper\nend\n")},
+	}
+	snapshot := New(units, compiler.Options{Mode: "typescript"}).Analyze()
+	candidates := snapshot.ImportCandidates("main")
+	if !snapshot.HasErrors() || !hasImportCandidate(candidates, "Public", "public") {
+		t.Fatalf("missing ordinary export in invalid project: %+v", snapshot.Diagnostics)
+	}
+	for _, name := range []string{"Generated", "Official", "External", "TestHelper"} {
+		if hasImportCandidate(candidates, name, "") {
+			t.Fatalf("unexpected import candidate %s", name)
+		}
 	}
 }
 

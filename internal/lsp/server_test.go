@@ -846,6 +846,50 @@ func TestServerDiagnosesAndAutoImportsStandardTypes(t *testing.T) {
 	t.Fatalf("Result completion is missing: %#v", completions)
 }
 
+func TestServerAutoImportBeforeAnySuccessfulCheck(t *testing.T) {
+	helperName, mainName := cleanPath("helper.trb"), cleanPath("main.trb")
+	source := "def inspect(value: Greeting)\n\tputs(value.text)\nend\n"
+	uri := uriFromPath(mainName)
+	var output bytes.Buffer
+	s := New(Options{
+		Mode: "go", Input: bytes.NewReader(nil), Output: &output,
+		Units: []compiler.SourceUnit{
+			{Filename: helperName, ModulePath: "helper", Package: "helper", Source: []byte("record Previous\n\ttext: String\nend\n")},
+			{Filename: mainName, ModulePath: "main", Package: "main", Source: []byte(source)},
+		},
+		CompilerOptions: compiler.Options{Mode: "go", GoModule: "example.com/lsp"},
+	})
+	if err := s.open(textDocumentItem{URI: uri, LanguageID: "trb", Version: 1, Text: source}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.open(textDocumentItem{URI: uriFromPath(helperName), LanguageID: "trb", Version: 1, Text: "record Greeting\n\ttext: String\nend\n"}); err != nil {
+		t.Fatal(err)
+	}
+	doc := textDocumentIdentifier{URI: uri}
+	cursor := positionAt([]byte(source), strings.Index(source, "Greeting")+4)
+	if err := s.completion(message{ID: json.RawMessage("1"), Params: rawParams(t, documentPositionParams{TextDocument: doc, Position: cursor})}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.codeActions(message{ID: json.RawMessage("2"), Params: rawParams(t, codeActionParams{TextDocument: doc, Range: rangeValue{Start: cursor, End: cursor}})}); err != nil {
+		t.Fatal(err)
+	}
+	frames := decodeFrames(t, output.Bytes())
+	var completions completionList
+	var actions []codeAction
+	decodeResult(t, frames[len(frames)-2], &completions)
+	decodeResult(t, frames[len(frames)-1], &actions)
+	const want = "import { Greeting } from helper\n"
+	if len(actions) != 1 || actions[0].Title != "Add import for Greeting" || len(actions[0].Edit.Changes[uri]) != 1 || actions[0].Edit.Changes[uri][0].NewText != want {
+		t.Fatalf("missing quick fix for unsaved export: %+v (diagnostics %+v)", actions, s.snapshot.Diagnostics)
+	}
+	for _, item := range completions.Items {
+		if item.Label == "Greeting" && len(item.AdditionalTextEdits) == 1 && item.AdditionalTextEdits[0].NewText == want {
+			return
+		}
+	}
+	t.Fatalf("missing completion for unsaved export: %+v", completions.Items)
+}
+
 func TestServerAutoImportsAnUnambiguousProjectType(t *testing.T) {
 	userFilename := cleanPath("models/user.trb")
 	mainFilename := cleanPath("main.trb")
@@ -924,6 +968,11 @@ func TestServerOnlyOffersAutoImportForUndeclaredNameDiagnostics(t *testing.T) {
 	document := document{
 		unit:   compiler.SourceUnit{Filename: mainFilename, ModulePath: "main", Package: "main", Source: []byte(invalid)},
 		source: []byte(invalid), version: 2,
+	}
+	server.compiler.SetDocument(document.unit)
+	snapshot = server.compiler.Analyze()
+	if !snapshot.HasErrors() {
+		t.Fatal("missing import did not invalidate the checked document")
 	}
 
 	tests := []struct {
@@ -2398,11 +2447,43 @@ func TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis(t *testing.T) {
 }
 
 func TestServerImportQuickFixSelectionAndKinds(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			testImportQuickFixSelectionAndKinds(t, mode)
+		})
+	}
+}
+
+func testImportQuickFixSelectionAndKinds(t *testing.T, mode string) {
 	for _, tc := range []struct {
 		source        string
 		only          []string
 		owner, change string
 	}{
+		{"def main()\n\tno^w()\nend\n", nil, "now", "import { now } from trb/std/time\n"},
+		{"def main()\n\tf := no^w\n\tf()\nend\n", nil, "now", "import { now } from trb/std/time\n"},
+		{"def main()\n\tf := no^w\n\tf(123)\nend\n", nil, "", ""},
+		{"def main()\n\tno^w(123)\nend\n", nil, "", ""},
+		{"def main()\n\tf := unde^fined\n\tf()\nend\n", nil, "", ""},
+		{"def main()\n\tputs(\"Date 🌕 #{Da^te.new(2025, 1, 2).year().to_s()}\")\nend\n", nil, "Date", "import { Date } from trb/std/time\n"},
+		{"def main()\n\tputs(\"Da^te 🌕 #{Date.new(2025, 1, 2).year().to_s()}\")\nend\n", nil, "", ""},
+		{"def main()\n\tputs(\"🌕 #{Da^te.new(2025, 1, 2).year()}\")\nend\n", nil, "", ""},
+		{"def main()\n\tputs(\"#{Pa^th.new(\"file\").to_s()}\")\nend\n", nil, "Path", "import trb/std/path\n"},
+		{"def main()\n\tProcess::Out^put.new(stdout: \"ok\", stderr: \"\", status: 0, success: true)\nend\n", nil, "Process", "import trb/std/process\n"},
+		{"def main()\n\tProcess::Out^put.new(stdout: \"ok\", stderr: \"\", status: 0)\nend\n", nil, "", ""},
+		{"def inspect(days: Hash<String, Da^te>)\nend\n", nil, "Date", "import { Date } from trb/std/time\n"},
+		{"def inspect(days: Array<Process::Out^put>)\nend\n", nil, "Process", "import trb/std/process\n"},
+		{"def main()\n\tputs(Da^te.new(2025, 1, 2).year())\nend\n", nil, "Date", "import { Date } from trb/std/time\n"},
+		{"def main()\n\tputs(Ma^th.sqrt(4.0))\nend\n", nil, "Math", "import trb/std/math\n"},
+		{"def main()\n\tputs(Pa^th.new(\"docs\").to_s())\nend\n", nil, "Path", "import trb/std/path\n"},
+		{"def main()\n\tputs(Da^te.new(\"Ada\"))\nend\n", nil, "", ""},
+		{"def main()\n\tputs(Da^te.missing())\nend\n", nil, "", ""},
+		{"def main()\n\tputs(Da^te)\nend\n", nil, "", ""},
+		{"def main()\n\tPro^cess::Output.new(stdout: \"ok\", stderr: \"\", status: 0, success: true)\nend\n", nil, "Process", "import trb/std/process\n"},
+		{"def main()\n\tPro^cess::Output.new(stdout: \"ok\", stderr: \"\", status: 0)\nend\n", nil, "", ""},
+		{"def main()\n\tPro^cess::Missing.new()\nend\n", nil, "", ""},
+		{"def main()\n\tPro^cess.argv()\nend\n", nil, "Process", "import trb/std/process\n"},
+		{"def main()\n\tputs(Miss^ing.new())\nend\n", nil, "", ""},
 		{"def inspect(out: Process::Out^put)\nend\n", nil, "Process", "import trb/std/process\n"},
 		{"def inspect(out: Proc^ess::Output)\nend\n", []string{"quickfix"}, "Process", "import trb/std/process\n"},
 		{"def inspect(out: Process::No^Such)\nend\n", nil, "", ""},
@@ -2411,7 +2492,7 @@ func TestServerImportQuickFixSelectionAndKinds(t *testing.T) {
 		{"def inspect(out: Da^te)\nend\n", []string{}, "", ""},
 		{"def inspect(out: Da^te)\nend\n", []string{"quickfix.other"}, "", ""},
 		{"def inspect(out: Da^te)\nend\n", []string{"source", "quickfix"}, "Date", "import { Date } from trb/std/time\n"},
-		{"def main()\r\n\tRes^ult<Integer, String>::Ok(1)\r\nend\r\n", nil, "Result", "import trb/std/result\r\n"},
+		{"def main()\r\n\tputs(Res^ult<Integer, String>::Ok(1))\r\nend\r\n", nil, "Result", "import trb/std/result\r\n"},
 		{"def main()\n\tDa^te<Integer>.new(1)\nend\n", nil, "", ""},
 		{"import { Date as Day } from trb/std/time\ndef inspect(out: Da^te)\nend\n", nil, "", ""},
 		{"def inspect(out: NoSuch::Out^put)\nend\n", nil, "", ""},
@@ -2423,9 +2504,9 @@ func TestServerImportQuickFixSelectionAndKinds(t *testing.T) {
 			uri := uriFromPath(filename)
 			var output bytes.Buffer
 			s := New(Options{
-				Mode: "go", Input: bytes.NewReader(nil), Output: &output,
+				Mode: mode, Input: bytes.NewReader(nil), Output: &output,
 				Units:           []compiler.SourceUnit{{Filename: filename, ModulePath: "main", Package: "main", Source: []byte("def main()\nend\n")}},
-				CompilerOptions: compiler.Options{Mode: "go", GoModule: "example.com/lsp"},
+				CompilerOptions: compiler.Options{Mode: mode, GoModule: "example.com/lsp"},
 			})
 			if err := s.open(textDocumentItem{URI: uri, LanguageID: "trb", Version: 1, Text: string(source)}); err != nil {
 				t.Fatal(err)

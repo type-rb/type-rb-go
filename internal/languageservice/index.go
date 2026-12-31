@@ -1,6 +1,7 @@
 package languageservice
 
 import (
+	"bytes"
 	"slices"
 	"sort"
 	"strconv"
@@ -451,13 +452,53 @@ func BuildProjectImportCandidates(programs []*ir.Program) ProjectImportCandidate
 			if symbol.Name == "main" || privateName(symbol.Name) {
 				continue
 			}
-			if info, ok := metadata.Types[symbol.Name]; ok && symbol.Kind == CompletionType {
-				symbol.typeParameters = info.TypeParameters
-			}
 			byName[symbol.Name] = append(byName[symbol.Name], withImportFromModule(symbol, importPath, program.ModulePath))
 		}
 	}
 	return ProjectImportCandidates{byName: byName}
+}
+
+// WithSourceChanges refreshes importable names even if a project cannot be
+// checked yet. Retain checked signatures from unchanged files and collect
+// only exports from changed syntax. These never become checked contexts.
+func (c ProjectImportCandidates) WithSourceChanges(previous, current map[string][]byte) ProjectImportCandidates {
+	paths := make(map[string]bool, len(current))
+	unchanged := make(map[string]bool, len(current))
+	for path, source := range current {
+		paths[path] = true
+		prior, ok := previous[path]
+		unchanged[path] = ok && bytes.Equal(prior, source)
+	}
+	result := ProjectImportCandidates{byName: map[string][]Symbol{}}
+	for name, origins := range c.byName {
+		for _, symbol := range origins {
+			module := symbol.Import.ModulePath
+			if !unchanged[module] {
+				continue
+			}
+			// Adding or removing a sibling file can change the short
+			// import path for an unchanged directory index.
+			if path := projectImportPath(module, paths); path != symbol.Import.Path {
+				symbol = withImportFromModule(symbol, path, module)
+			}
+			result.byName[name] = append(result.byName[name], symbol)
+		}
+	}
+	for module, source := range current {
+		if unchanged[module] {
+			continue
+		}
+		program, _ := parser.Parse(source)
+		path := projectImportPath(module, paths)
+		for name, exported := range resolver.CollectExports(program.Statements) {
+			if name == "main" || privateName(name) {
+				continue
+			}
+			symbol := standardExportSymbol(exported)
+			result.byName[name] = append(result.byName[name], withImportFromModule(symbol, path, module))
+		}
+	}
+	return result
 }
 
 // ForModule excludes declarations owned by the requesting module. Only a

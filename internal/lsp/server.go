@@ -1389,24 +1389,48 @@ func (s *Server) codeActions(request message) error {
 	return s.stream.write(success(request.ID, actions))
 }
 
-func missingImportName(message string, candidates languageservice.Context) string {
+func missingImportName(message string) string {
+	if name, ok := strings.CutSuffix(message, " is not declared"); ok {
+		return name
+	}
+	// Ruby mode also emits this diagnostic for portable functions
+	// without an import. Only a checked, public candidate can fix it.
+	if function, ok := strings.CutPrefix(message, "Ruby function "); ok {
+		if name, ok := strings.CutSuffix(function, " requires an explicit platform import"); ok {
+			return name
+		}
+	}
 	if subject, ok := strings.CutSuffix(message, " is not declared or imported"); ok {
 		if space := strings.LastIndexByte(subject, ' '); space >= 0 {
 			return subject[space+1:]
 		}
 	}
-	if name, ok := strings.CutSuffix(message, " is not a generic declaration"); ok && candidates.HasGenericImport(name) {
+	if name, ok := strings.CutSuffix(message, " is not a generic declaration"); ok {
 		return name
 	}
 	return ""
 }
 
-// The checker reports the complete qualified name. Complete its final
-// component to verify the member exists before importing the root.
-func importTarget(tokens []token.Token, name string, span token.Span, start, end int) (token.Token, bool) {
+// Lex the compiler's diagnostic range independently. Its name can be
+// embedded in a string interpolation that is one token in the outer file.
+// Type errors identify a qualified type, while an expression can identify
+// just its missing root. Allow a selection on either part in both cases.
+func importTarget(source []byte, name string, span token.Span, start, end int) (languageservice.OffsetRange, bool) {
+	base, limit := span.Start.Offset, span.End.Offset
+	if base < 0 || limit <= base || limit > len(source) || end < base {
+		return languageservice.OffsetRange{}, false
+	}
+	if bytes.HasPrefix(source[limit:], []byte("::")) {
+		rest, _, _ := bytes.Cut(source[limit:], []byte("\n"))
+		limit += len(rest)
+	}
+	if start > limit {
+		return languageservice.OffsetRange{}, false
+	}
+	tokens, _ := lexer.Lex(source[base:limit])
 	parts := strings.Split(name, "::")
 	for i, first := range tokens {
-		if first.Kind != token.Identifier || first.Lexeme != parts[0] || first.Span.Start.Offset < span.Start.Offset {
+		if first.Kind != token.Identifier || first.Lexeme != parts[0] || base+first.Span.Start.Offset >= span.End.Offset {
 			continue
 		}
 		last := i
@@ -1416,40 +1440,45 @@ func importTarget(tokens []token.Token, name string, span token.Span, start, end
 			}
 			last += 2
 		}
-		if last == i+2*(len(parts)-1) && tokens[last].Span.End.Offset <= span.End.Offset &&
-			intersectsSelection(first.Span.Start.Offset, tokens[last].Span.End.Offset, start, end) {
-			return tokens[last], true
+		if last != i+2*(len(parts)-1) || base+tokens[last].Span.End.Offset > span.End.Offset {
+			continue
+		}
+		target := languageservice.OffsetRange{Start: base + tokens[last].Span.Start.Offset, End: base + tokens[last].Span.End.Offset}
+		for last+2 < len(tokens) && tokens[last+1].Lexeme == "::" && tokens[last+2].Kind == token.Identifier {
+			last += 2
+		}
+		if intersectsSelection(base+first.Span.Start.Offset, base+tokens[last].Span.End.Offset, start, end) {
+			return target, true
 		}
 	}
-	return token.Token{}, false
+	return languageservice.OffsetRange{}, false
 }
 
 func (s *Server) autoImportCodeActions(path string, document document, snapshot compilerservice.Snapshot, requestStart, requestEnd int) []codeAction {
-	tokens, _ := lexer.Lex(document.source)
 	context, _ := snapshot.Context(document.unit.ModulePath)
 	candidates := s.candidatesForCompletion(snapshot, document.unit.ModulePath)
 	seen := map[string]bool{}
 	actions := []codeAction{}
 	for _, item := range snapshot.Diagnostics {
-		if item.Code != diagnostic.TypeError || item.Severity != diagnostic.Error || cleanPath(item.Path) != path ||
-			!intersectsSelection(item.Span.Start.Offset, item.Span.End.Offset, requestStart, requestEnd) {
+		if item.Code != diagnostic.TypeError || item.Severity != diagnostic.Error || cleanPath(item.Path) != path {
 			continue
 		}
-		name := missingImportName(item.Message, candidates)
+		name := missingImportName(item.Message)
 		owner, _, _ := strings.Cut(name, "::")
 		if owner == "" || seen[owner] {
 			continue
 		}
-		identifier, found := importTarget(tokens, name, item.Span, requestStart, requestEnd)
+		identifier, found := importTarget(document.source, name, item.Span, requestStart, requestEnd)
 		if !found {
 			continue
 		}
 		completions := languageservice.Complete(languageservice.CompletionRequest{
-			Source: string(document.source), Cursor: identifier.Span.End.Offset, Mode: s.mode,
+			Source: string(document.source), Cursor: identifier.End, Mode: s.mode,
 			Context: context, Candidates: candidates, RepairImports: true,
 		})
 		for _, completion := range completions {
-			if completion.Label != identifier.Lexeme || len(completion.AdditionalEdits) == 0 {
+			if completion.Label != string(document.source[identifier.Start:identifier.End]) || len(completion.AdditionalEdits) != 1 ||
+				!s.compiler.VerifyImport(snapshot, path, item.Span.Start.Offset, completion.AdditionalEdits[0]) {
 				continue
 			}
 			edits := protocolTextEdits(document.source, completion.AdditionalEdits)

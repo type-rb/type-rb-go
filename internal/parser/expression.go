@@ -92,7 +92,10 @@ func (p *exprParser) parse(min int) ast.Expression {
 			}
 			name := p.tokens[p.pos+1]
 			base := ast.Base{SourceSpan: token.Span{Start: left.Span().Start, End: name.Span.End}}
-			left = &ast.MemberExpression{Base: base, Receiver: left, Name: name.Lexeme, Safe: tok.Lexeme == "&.", Namespace: tok.Lexeme == "::"}
+			left = &ast.MemberExpression{
+				Base: base, Receiver: left, Name: name.Lexeme, NameSpan: name.Span,
+				Safe: tok.Lexeme == "&.", Namespace: tok.Lexeme == "::",
+			}
 			p.pos += 2
 			continue
 		}
