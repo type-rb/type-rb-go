@@ -64,12 +64,12 @@ func Complete(request CompletionRequest) []CompletionItem {
 		// An unsubmitted REPL buffer may already contain an import added by
 		// another completion. Honor that binding along with checked submissions.
 		request.Context = WithVisibleImports(request.Context, request.Candidates, request.Source)
-		request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor)
+		request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor, request.Mode)
 		callRequest = withCallArgumentCandidate(request)
 		if items, ok := completeCallArgumentReferences(callRequest); ok {
 			return items
 		}
-		if items, ok := completeCallArgumentLiterals(callRequest); ok {
+		if items, ok := completeConstrainedArguments(callRequest); ok {
 			return items
 		}
 	}
@@ -418,17 +418,37 @@ func declarationParameterList(tokens []token.Token, open int) bool {
 }
 
 func unclosedTypeArguments(tokens []token.Token) bool {
-	depth := 0
+	depth, groups := 0, 0
 	for index := len(tokens) - 1; index >= 0; index-- {
-		switch tokens[index].Lexeme {
-		case ">":
-			depth++
+		op := tokens[index].Lexeme
+		switch op {
+		case ")", "]", "}":
+			groups++
+		case "(", "[", "{":
+			if groups == 0 {
+				return false
+			}
+			groups--
+			continue
+		}
+		if groups != 0 {
+			continue
+		}
+		switch op {
+		case ">", ">>":
+			depth += len(op)
 		case "<":
 			if depth > 0 {
 				depth--
 				continue
 			}
 			if index == 0 || tokens[index-1].Kind != token.Identifier {
+				return false
+			}
+			// A spaced comparison such as Limit < n at the start of a
+			// call argument leaves the following slot open for a value.
+			if index >= 2 && (tokens[index-2].Lexeme == "(" || tokens[index-2].Lexeme == ",") &&
+				tokens[index-1].Span.End.Offset < tokens[index].Span.Start.Offset {
 				return false
 			}
 			name := tokens[index-1].Lexeme
@@ -439,12 +459,16 @@ func unclosedTypeArguments(tokens []token.Token) bool {
 	return false
 }
 
-func completeCallArgumentLiterals(request CompletionRequest) ([]CompletionItem, bool) {
+func completeConstrainedArguments(request CompletionRequest) ([]CompletionItem, bool) {
 	tokens, _ := lexer.Lex([]byte(request.Source[:request.Cursor]))
 	significant := completionTokens(tokens)
 	open := innermostOpenCall(significant)
 	if open < 1 {
 		return nil, false
+	}
+	if patternCall(significant, open) {
+		replacement := completionRange(request.Source, request.Cursor)
+		return filterCompletions(argumentLabels(request, replacement), request.Source[replacement.Start:request.Cursor]), true
 	}
 	call, ok := completionCallSymbol(significant, open, request)
 	if !ok || call.Call == nil {
@@ -605,6 +629,9 @@ func innermostOpenCall(tokens []token.Token) int {
 }
 
 func completionCallSymbol(tokens []token.Token, open int, request CompletionRequest) (Symbol, bool) {
+	if patternCall(tokens, open) {
+		return patternVariant(tokens, open, request)
+	}
 	callee := tokens[open-1]
 	if callee.Lexeme == ">" || callee.Lexeme == ">>" {
 		start := receiverTokenStart(tokens[:open])
@@ -660,25 +687,7 @@ func checkedSymbolLookup(source string, cursor int, context Context) func(string
 }
 
 func splitCompletionArguments(tokens []token.Token) [][]token.Token {
-	result := [][]token.Token{{}}
-	depth := 0
-	for _, item := range tokens {
-		switch item.Lexeme {
-		case "(", "[", "{":
-			depth++
-		case ")", "]", "}":
-			if depth > 0 {
-				depth--
-			}
-		case ",":
-			if depth == 0 {
-				result = append(result, []token.Token{})
-				continue
-			}
-		}
-		result[len(result)-1] = append(result[len(result)-1], item)
-	}
-	return result
+	return parser.SplitArguments(tokens)
 }
 
 func completionKeywordArgument(tokens []token.Token) (string, []token.Token) {
@@ -815,11 +824,21 @@ func memberSymbols(receiver, marker string, request CompletionRequest, at int) [
 	lookup := checkedSymbolLookup(request.Source, request.Cursor, request.Context)
 
 	symbol, ok := resolveCompletionExpression(receiver, lookup, request.Context)
+	if ok && marker == "::" && symbol.Kind == CompletionType {
+		raw, _ := lexer.Lex([]byte(request.Source[:at]))
+		part := completionTokens(raw)
+		if len(part) > 1 && part[len(part)-1].Lexeme == "::" {
+			first := receiverTokenStart(part[:len(part)-1])
+			if selector := patternSelector(part, first-1); len(selector) > 0 {
+				symbol = specializePatternOwner(symbol, selector, lookup, request.Context)
+			}
+		}
+	}
 	compound := strings.HasPrefix(receiver, "(") && strings.ContainsAny(receiver, "?+-*/%<>=&|")
 	// A lexical pass cannot know the result of every control expression,
 	// anonymous function or access through self. Use the checked occurrence
 	// where it is available, just as for a narrowed nullable binding.
-	unresolved := !ok || symbol.Type.Kind == types.Any
+	unresolved := !ok || symbol.Type.Kind == "" || symbol.Type.Kind == types.Any
 	if (marker == "." || marker == "&.") && (unresolved || symbol.Type.Nullable || compound) {
 		if typ, found := checkedExpressionAt(request.Source, request.Mode, at, true); found {
 			symbol, ok = Symbol{Type: typ, Import: symbol.Import}, true
@@ -952,6 +971,11 @@ func resolveCompletionTokens(tokens []token.Token, lookup func(string) (Symbol, 
 			if next < 0 {
 				return current, true
 			}
+			if current.Call == nil && !current.Type.Nullable {
+				if _, result, callable := types.FunctionSignature(current.Type); callable {
+					current = Symbol{Type: result, Import: current.Import}
+				}
+			}
 			if current.Call != nil && current.Call.iteration == "reduce" {
 				current = specializeReduce(current, tokens[index+1:next], lookup, context)
 			}
@@ -969,6 +993,11 @@ func resolveCompletionTokens(tokens []token.Token, lookup func(string) (Symbol, 
 			}
 			index = next + 1
 			continue
+		}
+		if tokens[index].Lexeme == "?" {
+			// An unverified conditional has no result type yet. Do not
+			// offer the condition's methods for the entire expression.
+			return Symbol{}, false
 		}
 		if tokens[index].Lexeme != "." && tokens[index].Lexeme != "&." && tokens[index].Lexeme != "::" || index+1 >= len(tokens) || tokens[index+1].Kind != token.Identifier {
 			break
@@ -1052,6 +1081,25 @@ func splitCompletionTypeArguments(tokens []token.Token) [][]token.Token {
 func completionType(tokens []token.Token) (types.Type, bool) {
 	if len(tokens) == 0 {
 		return types.Type{}, false
+	}
+	if tokens[0].Lexeme == "(" {
+		close := completionMatchingClose(tokens, 0)
+		if close < 1 || close+2 >= len(tokens) || tokens[close+1].Lexeme != "->" {
+			return types.Type{}, false
+		}
+		var params []types.Type
+		if close > 1 {
+			parsed, ok := completionTypeArguments(tokens[1:close])
+			if !ok {
+				return types.Type{}, false
+			}
+			params = parsed
+		}
+		result, ok := completionType(tokens[close+2:])
+		if !ok {
+			return types.Type{}, false
+		}
+		return types.FunctionOf(params, result), true
 	}
 	nullable := tokens[len(tokens)-1].Lexeme == "?"
 	if nullable {
@@ -1196,6 +1244,7 @@ func receiverMembersSeen(receiver types.Type, context Context, seen map[string]b
 	if target, ok := aliasTarget(receiver, context); ok {
 		return receiverMembersSeen(target, context, seen)
 	}
+	receiver = completionScalar(receiver)
 	if receiver.Kind == types.Union {
 		return commonReceiverMembers(receiver.Args, context, seen)
 	}
@@ -1246,13 +1295,27 @@ func directReceiverMembers(receiver types.Type, context Context) []Symbol {
 	return result
 }
 
+// Match the checker: literal alternatives with the same base can call
+// scalar methods. Other unions expose data shared across the alternatives.
+func completionScalar(receiver types.Type) types.Type {
+	if base, ok := types.LiteralBase(receiver); ok {
+		return base
+	}
+	if base, ok := types.LiteralUnionBase(receiver); ok {
+		return base
+	}
+	return receiver
+}
+
 func commonReceiverMembers(alternatives []types.Type, context Context, seen map[string]bool) []Symbol {
 	if len(alternatives) == 0 {
 		return nil
 	}
 	common := map[string]Symbol{}
 	for _, member := range receiverMembersSeen(alternatives[0], context, seen) {
-		common[member.Name] = member
+		if member.Kind == CompletionField {
+			common[member.Name] = member
+		}
 	}
 	for _, alternative := range alternatives[1:] {
 		current := map[string]Symbol{}
@@ -1261,7 +1324,7 @@ func commonReceiverMembers(alternatives []types.Type, context Context, seen map[
 		}
 		for name, member := range common {
 			candidate, ok := current[name]
-			if !ok {
+			if !ok || candidate.Kind != CompletionField {
 				delete(common, name)
 				continue
 			}
@@ -1289,12 +1352,13 @@ func resolveReceiverMember(receiver types.Type, name string, context Context, se
 	if target, ok := aliasTarget(receiver, context); ok {
 		return resolveReceiverMember(target, name, context, seen)
 	}
+	receiver = completionScalar(receiver)
 	if receiver.Kind == types.Union {
 		var result Symbol
 		found := false
 		for _, alternative := range receiver.Args {
 			member, ok := resolveReceiverMember(alternative, name, context, seen)
-			if !ok {
+			if !ok || member.Kind != CompletionField {
 				continue
 			}
 			if found {
@@ -1350,6 +1414,7 @@ func instantiateSymbol(symbol Symbol, parameters []string, arguments []types.Typ
 		call.Parameters = slices.Clone(symbol.Call.Parameters)
 		for index, parameter := range call.Parameters {
 			call.Parameters[index].Label = specializeDetail(parameter.Label, substitutions)
+			call.Parameters[index].valueType = substituteCompletionType(parameter.valueType, substitutions)
 		}
 		call.BlockParameters = make([]types.Type, len(symbol.Call.BlockParameters))
 		for index, parameter := range symbol.Call.BlockParameters {
@@ -1771,6 +1836,7 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 	closedUntil, nextScope := 0, 1
 	inScope := make([]bool, 0, len(tokens))
 	visibleOwner := make([]bool, 0, len(tokens))
+	patterns := map[int]*lexicalPattern{}
 	for _, item := range tokens {
 		start := item.Span.Start.Offset
 		if start >= cursor || item.Kind == token.Comment || item.Kind == token.Newline || item.Kind == token.EOF {
@@ -1782,6 +1848,9 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 		if nextScope < len(scopes) && scopes[nextScope].Start == start {
 			scope := scopes[nextScope]
 			nextScope++
+			if scope.Pattern != nil {
+				patterns[len(significant)] = scope.Pattern
+			}
 			if scope.Closed && scope.End <= cursor {
 				closedUntil = max(closedUntil, scope.End)
 			}
@@ -1798,7 +1867,7 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 		if !visibleOwner[index] {
 			continue
 		}
-		if inScope[index] && (item.Lexeme == "{" || item.Lexeme == "do") {
+		if inScope[index] && (item.Lexeme == "{" || item.Lexeme == "do" || item.Lexeme == "catch") {
 			collectBlockParameters(significant, index, known, context, locals)
 			continue
 		}
@@ -1806,6 +1875,10 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 			continue
 		}
 		switch item.Lexeme {
+		case "when":
+			if pattern := patterns[index]; inScope[index] && pattern != nil {
+				pattern.collect(cursor, known, context, locals)
+			}
 		case "class", "record", "enum", "interface", "alias", "newtype":
 			if name, ok := tokenAt(significant, index+1); ok && name.Kind == token.Identifier {
 				if known[name.Lexeme].Kind != CompletionType {
@@ -1889,36 +1962,69 @@ func collectTypeParameters(tokens []token.Token, start int, symbols map[string]S
 	}
 }
 
+// A parameter annotation can contain commas and parentheses of its own.
+// Advance one complete type before looking for the next parameter or :=.
 func annotatedType(tokens []token.Token, start int) (types.Type, int) {
-	end := start + 1
-	for end+1 < len(tokens) && tokens[end].Lexeme == "::" && tokens[end+1].Kind == token.Identifier {
-		end += 2
-	}
-	if end < len(tokens) && tokens[end].Lexeme == "<" {
-		if close := completionMatchingTypeClose(tokens, end); close > 0 {
-			end = close + 1
+	end := start
+	for end < len(tokens) {
+		if tokens[end].Lexeme == "(" {
+			close := completionMatchingClose(tokens, end)
+			if close < 0 || close+1 >= len(tokens) || tokens[close+1].Lexeme != "->" {
+				return types.Type{}, start
+			}
+			end = close + 2
+			continue
 		}
-	}
-	if end < len(tokens) && tokens[end].Lexeme == "?" {
+		if tokens[end].Kind != token.Identifier && tokens[end].Kind != token.String && tokens[end].Kind != token.Number {
+			return types.Type{}, start
+		}
+		end++
+		for end+1 < len(tokens) && tokens[end].Lexeme == "::" && tokens[end+1].Kind == token.Identifier {
+			end += 2
+		}
+		if end < len(tokens) && tokens[end].Lexeme == "<" {
+			if close := completionMatchingTypeClose(tokens, end); close > 0 {
+				end = close + 1
+			}
+		}
+		if end < len(tokens) && tokens[end].Lexeme == "?" {
+			end++
+		}
+		if end >= len(tokens) || tokens[end].Lexeme != "|" {
+			break
+		}
 		end++
 	}
 	if typ, ok := completionType(parser.ExpandGenericClosers(tokens[start:end])); ok {
 		return typ, end
 	}
-	return types.FromName(tokens[start].Lexeme), start + 1
+	return types.Type{}, start
 }
 
 func collectParameters(tokens []token.Token, start int, symbols map[string]Symbol, locals map[string]bool) {
-	for index := start; index+2 < len(tokens); index++ {
-		if tokens[index].Lexeme == ")" {
+	if start < len(tokens) && tokens[start].Lexeme == "<" {
+		close := completionMatchingTypeClose(tokens, start)
+		if close < 0 {
 			return
 		}
-		if tokens[index].Kind != token.Identifier || tokens[index+1].Lexeme != ":" || tokens[index+2].Kind != token.Identifier {
+		start = close + 1
+	}
+	if start >= len(tokens) || tokens[start].Lexeme != "(" {
+		return
+	}
+	finish := completionMatchingClose(tokens, start)
+	if finish < 0 {
+		finish = len(tokens)
+	}
+	for _, part := range parser.SplitParameters(tokens[start+1 : finish]) {
+		if len(part) > 0 && part[0].Lexeme == "mut" {
+			part = part[1:]
+		}
+		name, annotation := completionKeywordArgument(part)
+		if name == "" || name == "_" || len(annotation) == 0 {
 			continue
 		}
-		name := tokens[index].Lexeme
-		typ, end := annotatedType(tokens, index+2)
-		index = end - 1
+		typ, _ := annotatedType(annotation, 0)
 		symbols[name] = Symbol{Name: name, Kind: CompletionParameter, Detail: displayType(typ), Type: typ}
 		locals[name] = true
 	}
@@ -1950,19 +2056,26 @@ func collectImportedNames(tokens []token.Token, start int, symbols map[string]Sy
 
 func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol, context Context, locals map[string]bool) {
 	name := tokens[index].Lexeme
-	if _, keyword := keywordDetails[name]; keyword || index > 0 && tokens[index-1].Lexeme == "def" {
+	if _, keyword := keywordDetails[name]; keyword || name == "_" || index > 0 && tokens[index-1].Lexeme == "def" {
 		return
 	}
 	declaration := index + 1
 	var typ types.Type
-	if declaration+1 < len(tokens) && tokens[declaration].Lexeme == ":" && tokens[declaration+1].Kind == token.Identifier {
+	if declaration+1 < len(tokens) && tokens[declaration].Lexeme == ":" {
 		typ, declaration = annotatedType(tokens, declaration+1)
 	}
 	if declaration >= len(tokens) || tokens[declaration].Lexeme != ":=" {
 		return
 	}
 	if typ.Kind == "" {
-		typ = inferLexicalValue(tokens, declaration+1, symbols, context)
+		statement := index
+		if statement > 0 && tokens[statement-1].Lexeme == "mut" {
+			statement--
+		}
+		typ = context.variables[tokens[statement].Span.Start.Offset]
+		if typ.Kind == "" {
+			typ = inferLexicalValue(tokens, declaration+1, symbols, context)
+		}
 	}
 	kind := CompletionVariable
 	if isConstantName(name) {

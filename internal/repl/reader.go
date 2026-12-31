@@ -58,7 +58,14 @@ func newSubmissionReader(options Options) (submissionReader, error) {
 func newTerminalReader(options Options, history []string) (*readline.Shell, error) {
 	terminal := readline.NewShell(inputrc.WithApp("trb"))
 	terminal.Prompt.Primary(func() string {
-		return colorTitle + "trb:" + options.Mode + "> " + colorReset
+		prompt := colorTitle + "trb:" + options.Mode + "> " + colorReset
+		// Repainting a shorter, highlighted line can leave its old suffix in
+		// the middle of a multiline input. Clear only the area after the
+		// prompt before readline renders the new frame.
+		if slices.Contains(*terminal.Line(), '\n') {
+			return prompt + "\x1b[J"
+		}
+		return prompt
 	})
 	terminal.Prompt.Secondary(func() string {
 		return colorTitle + "trb:" + options.Mode + "*  " + colorReset

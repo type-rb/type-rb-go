@@ -34,6 +34,19 @@ two bindings in `Hash#each`. An inner binding shadows the outer name until
 its block closes. While a buffer is incomplete, the language service can
 use nearby annotations and literals without executing the expression.
 
+In a `case` over `value: Integer | String`, type `when String(text)` and
+then `text.upc` on the next line. You can complete `text.upcase()` before
+writing the other branches. Each arm has its own bindings. For a generic
+enum, the selector supplies the type arguments. For example,
+`when Result::Ok(value)` binds `value` as `Integer` for a
+`Result<Integer, String>`. With the same result, `catch |problem|` binds
+`problem` as `String`. Hover over a binding or function parameter to see
+its type. A discard (`_`) stays out of the list.
+
+For a local such as `name := ready ? "Ada" : "Grace"`, the editor
+uses the type of the entire expression. Hover over `name` to see
+`String` or type `name.upc` on the next line to complete the call.
+
 Completion also works inside a double-quoted string interpolation. For
 example, request it after the `upc` in `"hello #{names[0].upc}"`.
 Member edits preserve an existing argument list. When an unfinished file
@@ -51,7 +64,9 @@ their class, with or without `self.`. In a class method such as
 At the start of an argument, completion offers the remaining keyword
 parameters and record fields. For example, with a `name: String` field,
 `User.new(na` completes to `User.new(name: `. If the colon is already present,
-the edit replaces just the name.
+the edit replaces just the name. In a declaration such as
+`def greet(ok: Boolean = 1 < 2, *, name: String)`, the comparison in the
+default leaves `name` available for completion and signature help.
 
 When a parameter needs a qualified type such as `Process::Output`, request
 completion after `Proc` or after `Process::`. The type list uses the local
@@ -120,10 +135,16 @@ For example, renaming the field in `entry.title` can also update
 `Entry.new(title: "sample")`, `entries[0].title` and the expression in
 `"title: #{entry.title}"`. The literal text before the interpolation remains
 unchanged. Named arguments follow their parameter, and instance methods have
-a separate identity from top-level functions. Renaming an instance field
-keeps the `@` in its declaration and updates checked reads such as
-`profile.name`. For an inherited member, navigation follows the parent
-class in its declaring module, even through an import alias.
+a separate identity from top-level functions. In a pattern such as
+`when Entry::Named(id, text: label)`, rename `text` to update the enum
+declaration, constructions and matching patterns. Rename `label` to update
+only the binding in this branch and its uses. The two operations stay
+separate even when the source reads `text: text`.
+
+Renaming an instance field keeps the `@` in its declaration and updates
+checked reads such as `profile.name`. For an inherited member, navigation
+follows the parent class in its declaring module, even through an import
+alias.
 
 The language server checks proposed edits against an isolated copy of the
 current project, including unsaved documents. It withholds edits when the

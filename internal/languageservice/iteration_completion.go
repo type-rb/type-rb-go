@@ -85,7 +85,7 @@ func collectBlockParameters(tokens []token.Token, block int, symbols map[string]
 	if block+2 >= len(tokens) || tokens[block+1].Lexeme != "|" {
 		return
 	}
-	parameters := blockParameters(tokens[:block], symbols, context)
+	parameters := blockParameters(tokens[:block], symbols, context, tokens[block].Lexeme == "catch")
 	position := 0
 	for _, binding := range tokens[block+2:] {
 		if binding.Lexeme == "|" {
@@ -115,7 +115,7 @@ func collectBlockParameters(tokens []token.Token, block int, symbols map[string]
 	}
 }
 
-func blockParameters(tokens []token.Token, symbols map[string]Symbol, context Context) []types.Type {
+func blockParameters(tokens []token.Token, symbols map[string]Symbol, context Context, handler bool) []types.Type {
 	lookup := func(name string) (Symbol, bool) {
 		s, ok := symbols[name]
 		return s, ok
@@ -124,7 +124,17 @@ func blockParameters(tokens []token.Token, symbols map[string]Symbol, context Co
 		return nil
 	}
 	callee := tokens[receiverTokenStart(tokens):]
-	if fn, ok := resolveCompletionTokens(callee, lookup, context); ok && fn.Call != nil {
+	fn, ok := resolveCompletionTokens(callee, lookup, context)
+	if !ok {
+		return nil
+	}
+	if handler {
+		if errorType, ok := caughtErrorType(fn.Type, context); ok {
+			return []types.Type{errorType}
+		}
+		return nil
+	}
+	if fn.Call != nil {
 		return fn.Call.BlockParameters
 	}
 	return nil

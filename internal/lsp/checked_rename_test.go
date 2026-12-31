@@ -232,6 +232,112 @@ end
 	}
 }
 
+func TestRenameSeparatesPatternLabelsBindingsAndGenericArguments(t *testing.T) {
+	const source = `enum Entry<T>
+	Named(id: Integer, *, text: T, old: String)
+	Missing(*, text: String)
+end
+
+def decorate<T>(id: T, ok: Boolean = 1 < 2, *, text: String): String
+	puts(id)
+	if ok
+		return text.upcase()
+	end
+	return text
+end
+
+def show(entry: Entry<String>): String
+	case entry
+	when Entry::Named(id, old: previous, text: text)
+		return decorate<Integer>(id, text: text) + previous
+	when Entry::Missing(text: text)
+		return text
+	end
+end
+
+def main()
+	puts(show(Entry<String>::Named(1, old: "!", text: "Ada")))
+	puts(show(Entry<String>::Missing(text: "Grace")))
+end
+`
+	unit := compiler.SourceUnit{Filename: filepath.Join(t.TempDir(), "main.trb"), ModulePath: "main", Package: "main", Source: []byte(source)}
+	before := renameOutput(t, unit)
+	for _, tc := range []struct {
+		title, at, replacement string
+		matches                []string
+	}{
+		{"variant", "Named(id,", "Titled", []string{"Named(id:", "Named(id,", "Named(1,"}},
+		{"label from pattern", "text: text)\n\t\treturn decorate", "title", []string{"text: T", "text: text)\n\t\treturn decorate", "text: \"Ada\""}},
+		{"label from construction", "text: \"Grace\"", "reason", []string{"text: String)\nend", "text: text)\n\t\treturn text", "text: \"Grace\""}},
+		{"local binding", "text)\n\t\treturn decorate", "current", []string{"text)\n\t\treturn decorate", "text) + previous"}},
+		{"generic parameter", "text: text) + previous", "value", []string{"text: String):", "text.upcase()", "text\nend\n\ndef show", "text: text) + previous"}},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			units := []compiler.SourceUnit{unit}
+			start := strings.Index(source, tc.at)
+			if start < 0 {
+				t.Fatal("missing cursor")
+			}
+			refs, prepare, edit := renameAt(t, units, unit.Filename, start+1, tc.replacement)
+			changes := edit.Changes[uriFromPath(unit.Filename)]
+			if len(refs) != len(tc.matches) || len(changes) != len(refs) || prepare.Placeholder == "" {
+				t.Fatalf("expected %d occurrences, got %v and %v", len(tc.matches), refs, changes)
+			}
+			for i, marker := range tc.matches {
+				offset := strings.Index(source, marker)
+				if offset < 0 || refs[i].Range != offsetRange(unit.Source, offset, offset+len(prepare.Placeholder)) || changes[i].Range != refs[i].Range {
+					t.Fatalf("wrong edit for %q: %v", marker, changes[i])
+				}
+			}
+			if got := renameOutput(t, applyRename(t, units, edit)[0]); got != before {
+				t.Fatalf("rename changed output from %q to %q", before, got)
+			}
+		})
+	}
+}
+
+func TestRenameImportedVariantAndPayload(t *testing.T) {
+	root := t.TempDir()
+	model := compiler.SourceUnit{Filename: filepath.Join(root, "model.trb"), ModulePath: "model", Package: "main", Source: []byte(`enum Entry<T>
+	Named(id: Integer, *, text: T, old: String)
+	Missing(*, text: String)
+end
+
+`)}
+	main := compiler.SourceUnit{Filename: filepath.Join(root, "main.trb"), ModulePath: "main", Package: "main", Source: []byte(`import { Entry as Item } from model
+def show(row: Item<String>): String
+ case row
+ when Item::Named(id, old: prev, text: label)
+  return label.upcase() + prev + id.to_s()
+ when Item::Missing(text: label)
+  return label
+ end
+end
+def main()
+ puts(show(Item<String>::Named(1, old: "!", text: "Ada")))
+end
+`)}
+	units := []compiler.SourceUnit{model, main}
+	for _, tc := range []struct{ at, name string }{
+		{"Named(id", "Titled"}, {"text: label", "title"}, {"text: \"Ada\"", "summary"},
+	} {
+		t.Run(tc.at, func(t *testing.T) {
+			cursor := strings.Index(string(main.Source), tc.at)
+			if cursor < 0 {
+				t.Fatal("missing cursor")
+			}
+			refs, _, edit := renameAt(t, units, main.Filename, cursor+1, tc.name)
+			if len(refs) != 3 || len(edit.Changes[uriFromPath(model.Filename)]) != 1 || len(edit.Changes[uriFromPath(main.Filename)]) != 2 {
+				t.Fatalf("expected changes in both modules for %q: %v, edits %v", tc.at, refs, edit)
+			}
+			updated := applyRename(t, units, edit)
+			if !strings.Contains(string(updated[1].Source), "Missing(text: label)") || !strings.Contains(string(updated[1].Source), "label.upcase()") {
+				t.Fatalf("unrelated edits:\n%s", updated[1].Source)
+			}
+		})
+	}
+}
+
 func TestRenameRejectsInvalidOrCapturingEdits(t *testing.T) {
 	for _, tc := range []struct{ name, source, at, replacement string }{
 		{"duplicate binding", "def main()\n x := 1\n y := 2\n puts(x + y)\nend\n", "x :=", "y"},

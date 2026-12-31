@@ -88,6 +88,8 @@ type CallInfo struct {
 }
 
 type CallParameter struct {
+	// Keep the payload type for pattern bindings independently of its display label.
+	valueType            types.Type
 	Name                 string
 	Label                string
 	NamedOnly            bool
@@ -139,6 +141,7 @@ type TypeInfo struct {
 // REPL contexts are rebuilt from typed IR after every accepted submission.
 type Context struct {
 	checked             *checkedSource
+	variables           map[int]types.Type
 	enclosingClass      *sourceClassScope
 	iterationParameters map[int]ir.IterationBinding
 	Symbols             []Symbol
