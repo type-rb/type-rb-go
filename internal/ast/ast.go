@@ -607,9 +607,10 @@ type LambdaExpression struct {
 func (*LambdaExpression) expressionNode() {}
 
 type CallArgument struct {
-	Name  string
-	Value Expression
-	Splat string
+	NameSpan token.Span
+	Name     string
+	Value    Expression
+	Splat    string
 }
 
 type CallExpression struct {

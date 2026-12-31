@@ -1182,7 +1182,7 @@ func (s *Server) prepareRename(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	snapshot, current := s.currentAnalyzedSnapshot()
-	if !current {
+	if !current || snapshot.Stale || snapshot.HasErrors() {
 		return s.stream.write(success(request.ID, nil))
 	}
 	context, _ := snapshot.Context(document.unit.ModulePath)
@@ -1193,13 +1193,15 @@ func (s *Server) prepareRename(request message) error {
 	if !ok || len(items) == 0 {
 		return s.stream.write(success(request.ID, nil))
 	}
-	tokens, _ := lexer.Lex(document.source)
-	item, ok := semanticTokenAtOffset(tokens, cursor)
-	if !ok {
-		return s.stream.write(success(request.ID, nil))
+	for _, item := range items {
+		atMarker := cursor >= 0 && cursor < len(document.source) && document.source[cursor] == '@' && cursor+1 == item.Range.Start
+		if item.Path == path && (atMarker || item.Range.Start <= cursor && cursor <= item.Range.End) {
+			r := offsetRange(document.source, item.Range.Start, item.Range.End)
+			placeholder := string(document.source[item.Range.Start:item.Range.End])
+			return s.stream.write(success(request.ID, prepareRenameResult{Range: r, Placeholder: placeholder}))
+		}
 	}
-	range_ := identifierProtocolRange(document.source, item)
-	return s.stream.write(success(request.ID, prepareRenameResult{Range: range_, Placeholder: strings.TrimPrefix(item.Lexeme, "@")}))
+	return s.stream.write(success(request.ID, nil))
 }
 
 func (s *Server) rename(request message) error {
@@ -1219,7 +1221,7 @@ func (s *Server) rename(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	snapshot, current := s.currentAnalyzedSnapshot()
-	if !current {
+	if !current || snapshot.Stale || snapshot.HasErrors() {
 		return s.stream.write(success(request.ID, nil))
 	}
 	context, _ := snapshot.Context(document.unit.ModulePath)
@@ -1229,11 +1231,14 @@ func (s *Server) rename(request message) error {
 	if !ok || len(items) == 0 {
 		return s.stream.write(success(request.ID, nil))
 	}
+	if !s.compiler.VerifyRename(snapshot, items, params.NewName) {
+		return s.stream.write(success(request.ID, nil))
+	}
 	changes := map[string][]textEdit{}
 	for _, item := range items {
 		source, exists := s.source(item.Path)
 		if !exists {
-			continue
+			return s.stream.write(success(request.ID, nil))
 		}
 		uri := uriFromPath(item.Path)
 		changes[uri] = append(changes[uri], textEdit{Range: offsetRange(source, item.Range.Start, item.Range.End), NewText: params.NewName})
@@ -1758,20 +1763,6 @@ func refineDefinitionRange(source []byte, info languageservice.DefinitionInfo) r
 		}
 	}
 	return offsetRange(source, start, end)
-}
-
-func semanticTokenAtOffset(tokens []token.Token, cursor int) (token.Token, bool) {
-	for _, item := range tokens {
-		if item.Kind == token.Identifier && item.Span.Start.Offset <= cursor && cursor < item.Span.End.Offset {
-			return item, true
-		}
-	}
-	for _, item := range tokens {
-		if item.Kind == token.Identifier && item.Span.End.Offset == cursor {
-			return item, true
-		}
-	}
-	return token.Token{}, false
 }
 
 func identifierProtocolRange(source []byte, item token.Token) rangeValue {

@@ -14,6 +14,21 @@ before configuring an editor.
 The editor-specific guides are the authoritative source for installation,
 configuration, supported features, limitations, and updates.
 
+## Finding references and renaming
+
+Use **Find All References** or **Rename Symbol** on a declaration or a use.
+For example, renaming the field in `entry.title` can also update
+`Entry.new(title: "sample")`, `entries[0].title` and the expression in
+`"title: #{entry.title}"`. The literal text before the interpolation remains
+unchanged. Named arguments follow their parameter, and instance methods have
+a separate identity from top-level functions.
+
+The language server checks proposed edits against an isolated copy of the
+current project, including unsaved documents. It withholds edits when the
+current analysis is incomplete, the edited project fails checking or the
+new name would resolve to a different set of references. Resolve outstanding
+diagnostics and choose an unambiguous name before retrying.
+
 ## Portable syntax highlighting
 
 TypeRB also publishes a canonical TextMate grammar for compatible editors and
