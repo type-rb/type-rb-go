@@ -219,7 +219,7 @@ func (s *Server) handle(request message) (bool, error) {
 		return false, s.stream.write(success(request.ID, initializeResult{
 			Capabilities: serverCapabilities{
 				TextDocumentSync:          textDocumentSyncOptions{OpenClose: true, Change: textDocumentSyncIncremental, Save: true},
-				CompletionProvider:        completionOptions{TriggerCharacters: []string{".", ":", "/"}},
+				CompletionProvider:        completionOptions{TriggerCharacters: []string{".", ":", "/", "@"}},
 				HoverProvider:             true,
 				SignatureHelpProvider:     signatureOptions{TriggerCharacters: []string{"(", ","}},
 				DefinitionProvider:        true,

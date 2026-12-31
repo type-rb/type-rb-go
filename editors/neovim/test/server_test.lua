@@ -48,7 +48,7 @@ local function check_terminal(buf, file)
 	assert(#vim.fn.readfile(file) == 2, "opening the REPL saved the file")
 end
 
-local function check_import_completion(buf, client)
+local function check_buffer_completions(buf, client)
 	local saved = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
 	local function accept(line, prefix, label)
 		local response, err = client:request_sync("textDocument/completion", {
@@ -77,6 +77,11 @@ local function check_import_completion(buf, client)
 	vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "import { Da } from trb/std/time" })
 	accept(0, "import { Da", "Date")
 	assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == header)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+		"class Profile", '\treadonly @name: String := "Ada"', "\tdef label(): String", "\t\treturn @na", "\tend", "end",
+	})
+	accept(3, "\t\treturn @na", "@name")
+	assert(vim.api.nvim_buf_get_lines(buf, 3, 4, false)[1] == "\t\treturn @name")
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, saved)
 end
 
@@ -159,7 +164,7 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
-	check_import_completion(buf, client)
+	check_buffer_completions(buf, client)
 	check_import_action(buf, client)
 	check_implementation(buf, client)
 	assert(#vim.fn.readfile(file) == 2, "completion wrote the file")

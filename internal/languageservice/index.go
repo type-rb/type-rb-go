@@ -102,16 +102,30 @@ func buildProjectIndex(programs []*ir.Program) projectIndex {
 	return index
 }
 
+func projectSymbols(programs []*ir.Program, metadata *Context) map[string][]Symbol {
+	exports := make(map[string][]Symbol, len(programs))
+	for _, program := range programs {
+		if program != nil {
+			exports[program.ModulePath] = collectSymbols(program.Statements, "", program, metadata)
+		}
+	}
+	for _, symbols := range exports {
+		linkClassMembers(symbols, func(parent identity.Declaration) Symbol {
+			return visibleType(Context{Symbols: exports[parent.Module]}, parent.Name)
+		})
+	}
+	return exports
+}
+
 func buildProjectMetadata(programs []*ir.Program) projectIndex {
 	metadata := emptyContext()
 	programsByPath := make(map[string]*ir.Program, len(programs))
-	exportsByPath := make(map[string][]Symbol, len(programs))
+	exportsByPath := projectSymbols(programs, &metadata)
 	for _, program := range programs {
 		if program == nil {
 			continue
 		}
 		programsByPath[program.ModulePath] = program
-		exportsByPath[program.ModulePath] = collectSymbols(program.Statements, "", program, &metadata)
 	}
 	for _, program := range programs {
 		if program == nil {
@@ -139,6 +153,9 @@ func (index projectIndex) withSession(session *ir.Program, programs []*ir.Progra
 		exportsByPath[path] = exports
 	}
 	exportsByPath[session.ModulePath] = collectSymbols(session.Statements, "", session, &metadata)
+	linkClassMembers(exportsByPath[session.ModulePath], func(parent identity.Declaration) Symbol {
+		return visibleType(Context{Symbols: exportsByPath[parent.Module]}, parent.Name)
+	})
 	addDeclarationMembers(&metadata, session.Declarations)
 	for _, statement := range session.Statements {
 		if imported, ok := statement.(*ir.Import); ok && !imported.Implicit {
@@ -462,13 +479,14 @@ func BuildProjectImportCandidates(programs []*ir.Program) ProjectImportCandidate
 			modulePaths[program.ModulePath] = true
 		}
 	}
+	metadata := emptyContext()
+	exports := projectSymbols(programs, &metadata)
 	for _, program := range programs {
 		if program == nil {
 			continue
 		}
 		importPath := projectImportPath(program.ModulePath, modulePaths)
-		metadata := emptyContext()
-		for _, symbol := range collectSymbols(program.Statements, "", program, &metadata) {
+		for _, symbol := range exports[program.ModulePath] {
 			if symbol.Name == "main" || privateName(symbol.Name) {
 				continue
 			}
@@ -1210,6 +1228,9 @@ func standardExportSymbol(exported resolver.Export) Symbol {
 	}
 	if kind == CompletionType {
 		result.sourceType = &sourceType{}
+		if exported.Superclass != "" {
+			result.sourceType.parent = identity.Declaration{Name: exported.Superclass, Kind: identity.Class}
+		}
 		if exported.Kind == resolver.TypeAliasExport {
 			result.sourceType.alias = &exported.AliasTarget
 		}
@@ -1299,7 +1320,7 @@ func collectSymbols(statements []ir.Statement, owner string, program *ir.Program
 	// Keep each declaration's members with its export, including generated
 	// properties. A shared lookup by name cannot distinguish two modules
 	// defining the same type or resolve a local import alias.
-	addType := func(symbol Symbol, info TypeInfo, instance []Symbol) {
+	addType := func(symbol Symbol, info TypeInfo, instance []Symbol) *sourceType {
 		qualified := qualify(owner, symbol.Name)
 		if catalog := program.Declarations; catalog != nil {
 			declared := catalog.Types[qualified]
@@ -1320,6 +1341,7 @@ func collectSymbols(statements []ir.Statement, owner string, program *ir.Program
 			context.Types[symbol.Name] = info
 			context.TypeMembers[symbol.Name] = append(context.TypeMembers[symbol.Name], instance...)
 		}
+		return symbol.sourceType
 	}
 	for _, statement := range statements {
 		switch node := statement.(type) {
@@ -1341,7 +1363,10 @@ func collectSymbols(statements []ir.Statement, owner string, program *ir.Program
 			qualified := qualify(owner, node.Name)
 			definition := sourceDefinition(sourcePath, node.Name, node.SourceSpan())
 			instance, namespace := classMembers(node.Body, qualified, program, definition, context)
-			addType(Symbol{Name: node.Name, Detail: "class " + qualified, Members: namespace, Definition: definition}, TypeInfo{TypeParameters: node.TypeParameters}, instance)
+			class := addType(Symbol{Name: node.Name, Detail: "class " + qualified, Members: namespace, Definition: definition}, TypeInfo{TypeParameters: node.TypeParameters}, instance)
+			if node.Superclass != nil {
+				class.parent = node.Superclass.ExprType().Declaration
+			}
 		case *ir.Record:
 			qualified := qualify(owner, node.Name)
 			definition := sourceDefinition(sourcePath, node.Name, node.SourceSpan())

@@ -7,7 +7,7 @@ source baseline is `type-rb/type-rb` at
 contracts; the proposed 1.0 capability roadmap is not the denominator.
 The generated [feature view](../../docs/v0.5-feature-contract.md) explains the
 91 release rows. The machine-readable catalog retains all 694 discovered
-owners and their 4,220 declarations, fields, flags and owning test names.
+owners and their 4,228 declarations, fields, flags and owning test names.
 Those counts describe inventory structure, **not supported features or percent
 completion**. A test name is not a scenario, and a package signature is not
 proof of its semantics.

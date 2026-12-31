@@ -37,6 +37,14 @@ func TestZeroArgumentCompletionInsertsParentheses(t *testing.T) {
 	}
 }
 
+func TestClassCompletionUsesThePendingMultilineDeclaration(t *testing.T) {
+	input := "class Profile\r@name: String\rdef _suffix(): String\rreturn \"!\"\rend\rdef label(): String\rreturn @na\t + self._su\t + _su\t\rend\rend\r"
+	output := bytes.ReplaceAll(runCompletionPTY(t, input), []byte("\r"), nil)
+	if !bytes.Contains(output, []byte("return @name + self._suffix() + _suffix()\n\tend\nend]")) {
+		t.Fatalf("incomplete class members: %q", output)
+	}
+}
+
 func TestRangeLiteralCompletionInsertsToArray(t *testing.T) {
 	output := runCompletionPTY(t, "(1..10).to\t\r")
 	if !bytes.Contains(output, []byte("[LINE:(1..10).to_a()]")) {

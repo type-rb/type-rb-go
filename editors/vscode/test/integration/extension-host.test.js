@@ -269,18 +269,19 @@ end
 		}
 	});
 
-	test("completes import paths, names and missing imports in an unsaved buffer", async () => {
+	test("completes imports and class members in an unsaved buffer", async () => {
 		const suffix = "\n\ndef main()\n\tputs(Date.new(2025, 1, 2).year())\nend\n";
 		const dateImport = "import { Date } from trb/std/time";
-		for (const [marked, label, expected] of [
-			["import { Date } from trb/std/^ime" + suffix, "trb/std/time", dateImport + suffix],
+		const profile = 'class Profile\n\treadonly @name: String := "Ada"\n\tdef label(): String\n\t\treturn "🍐 #{@name}"\n\tend\nend\n';
+		for (const [marked, label, expected, trigger] of [
+			[profile.replace("#{@name}", "#{@^na}"), "@name", profile, "@"],
+			["import { Date } from trb/std/^ime" + suffix, "trb/std/time", dateImport + suffix, "/"],
 			["import { Da^ } from trb/std/time" + suffix, "Date", dateImport + suffix],
 			["def main()\n\tputs(Date.new(2025, 1, 2).ye^)\nend\n", "year", dateImport + suffix.slice(1)],
 		]) {
 			try {
 				await replaceDocument(document, marked.replace("^", ""));
 				const cursor = document.positionAt(marked.indexOf("^"));
-				const trigger = marked.includes("/^") ? "/" : undefined;
 				let item;
 				await waitFor(async () => {
 					const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", sourceURI, cursor, trigger);

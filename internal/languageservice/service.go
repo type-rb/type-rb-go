@@ -139,6 +139,7 @@ type TypeInfo struct {
 // REPL contexts are rebuilt from typed IR after every accepted submission.
 type Context struct {
 	checked             *checkedSource
+	enclosingClass      *sourceClassScope
 	iterationParameters map[int]ir.IterationBinding
 	Symbols             []Symbol
 	// ExplicitImports retains ambiguous candidates. Only a matching written

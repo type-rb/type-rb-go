@@ -53,6 +53,171 @@ func TestVerifyImportUsesOneUnsavedGeneration(t *testing.T) {
 	}
 }
 
+func TestCheckedClassFieldsAndMethodsKeepSeparateReferences(t *testing.T) {
+	source := `class Person
+	@name: String
+	def initialize(name: String)
+		@name = name
+	end
+	def self.name(): String
+		return "person"
+	end
+	def label(): String
+		return "🍐 #{@name}" + self.name + Person.name()
+	end
+end
+
+def main()
+	person := Person.new("Ada")
+	puts(person.name)
+	puts(Person.name())
+end
+`
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "main.trb")
+			unit := compiler.SourceUnit{Filename: filename, ModulePath: "main", Package: "main", Source: []byte(source)}
+			service := New([]compiler.SourceUnit{unit}, compiler.Options{Mode: mode, GoModule: "example.com/editor"})
+			snapshot := service.Analyze()
+			if snapshot.HasErrors() {
+				t.Fatalf("unexpected diagnostics: %+v", snapshot.Diagnostics)
+			}
+			context, _ := snapshot.Context(unit.ModulePath)
+			doc := languageservice.SemanticDocument{Path: filename, Source: source, Mode: mode, Context: context}
+			for _, uses := range [][]string{
+				{"@name:", "@name =", "@name}", "self.name +", "person.name)"},
+				{"def self.name()", "+ Person.name()", "puts(Person.name()"},
+				{"(name:", "= name"},
+			} {
+				for _, use := range uses {
+					if !strings.Contains(source, use) {
+						t.Fatalf("missing test marker %q", use)
+					}
+					offset := strings.Index(source, use) + strings.Index(use, "name")
+					request := languageservice.SemanticRequest{Path: filename, Source: source, Cursor: offset + 1, Mode: mode, Context: context}
+					refs, ok := languageservice.References(request, []languageservice.SemanticDocument{doc}, true)
+					if !ok || len(refs) != len(uses) {
+						t.Fatalf("%q references = %+v, want %v", use, refs, uses)
+					}
+					for i, ref := range refs {
+						want := strings.Index(source, uses[i]) + strings.Index(uses[i], "name")
+						if ref.Range.Start != want || ref.Range.End != want+len("name") {
+							t.Fatalf("%q reference %d = %+v, want %q at %d", use, i, ref, uses[i], want)
+						}
+					}
+					if use == uses[0] && !service.VerifyRename(snapshot, refs, "display_name") {
+						t.Fatalf("could not rename %q independently", use)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestCheckedInheritedFieldBelongsToItsDeclaringClass(t *testing.T) {
+	source := `class Root
+	readonly @label: String := "ok"
+end
+class Middle < Root
+end
+class Leaf < Middle
+	def text(): String
+		return self.label
+	end
+end
+class Other
+	readonly @label: String := "other"
+end
+
+def main()
+	puts(Leaf.new().label)
+	puts(Other.new().label)
+end
+`
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	unit := compiler.SourceUnit{Filename: filename, ModulePath: "main", Package: "main", Source: []byte(source)}
+	service := New([]compiler.SourceUnit{unit}, compiler.Options{Mode: "go", GoModule: "example.com/editor"})
+	snapshot := service.Analyze()
+	if snapshot.HasErrors() {
+		t.Fatalf("unexpected diagnostics: %+v", snapshot.Diagnostics)
+	}
+	context, _ := snapshot.Context(unit.ModulePath)
+	request := languageservice.SemanticRequest{Path: filename, Source: source, Cursor: strings.Index(source, "self.label") + len("self.la"), Mode: "go", Context: context}
+	document := languageservice.SemanticDocument{Path: filename, Source: source, Mode: "go", Context: context}
+	refs, ok := languageservice.References(request, []languageservice.SemanticDocument{document}, true)
+	if !ok || len(refs) != 3 || refs[0].Range.Start != strings.Index(source, "@label")+1 || refs[2].Range.Start != strings.Index(source, "Leaf.new().label")+len("Leaf.new().") || !service.VerifyRename(snapshot, refs, "title") {
+		t.Fatalf("expected the inherited field and its two reads, got %+v", refs)
+	}
+}
+
+func TestImportedInheritedMembersRetainTheirDeclaringModule(t *testing.T) {
+	root := t.TempDir()
+	unit := func(module, source string) compiler.SourceUnit {
+		return compiler.SourceUnit{Filename: filepath.Join(root, module+".trb"), ModulePath: module, Source: []byte(source), Package: "main"}
+	}
+	base := func(member string) string {
+		return "class Base\n	def " + member + "(): String\n		return \"hello\"\n	end\n	def self.root(): String\n		return \"base\"\n	end\nend\n"
+	}
+	child := "class Child < Base\nend\n"
+	source := `import { Child as One } from first
+import { Child as Two } from second
+
+def main()
+	one := One.new()
+	two := Two.new()
+	puts(one.first_text())
+	puts(two.other_text())
+	puts(One.root())
+	puts(Two.root())
+end
+`
+	units := []compiler.SourceUnit{
+		unit("main", source), unit("first", base("first_text")+child),
+		unit("second", "import { Base as Parent } from parents\n\nclass Child < Parent\nend\n"), unit("parents", base("other_text")),
+	}
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			service := New(units, compiler.Options{Mode: mode, ModulePath: "main", Package: "main", GoModule: "example.com/members"})
+			snapshot := service.Analyze()
+			if snapshot.HasErrors() {
+				t.Fatalf("unexpected diagnostics: %+v", snapshot.Diagnostics)
+			}
+			var documents []languageservice.SemanticDocument
+			for _, unit := range units {
+				context, _ := snapshot.Context(unit.ModulePath)
+				documents = append(documents, languageservice.SemanticDocument{Path: unit.Filename, Source: string(unit.Source), Mode: mode, Context: context})
+			}
+			context := documents[0].Context
+			for _, tc := range []struct{ prefix, name, wrong, owner string }{
+				{"one.", "first_text", "other_text", "first"}, {"two.", "other_text", "first_text", "parents"},
+				{"One.", "root", "first_text", "first"}, {"Two.", "root", "other_text", "parents"},
+			} {
+				at := strings.Index(source, tc.prefix+tc.name) + len(tc.prefix)
+				items := languageservice.Complete(languageservice.CompletionRequest{Source: source, Cursor: at, Context: context, Mode: mode})
+				found := false
+				for _, item := range items {
+					if item.Label == tc.wrong {
+						t.Errorf("unexpected %s%s", tc.prefix, item.Label)
+					}
+					found = found || item.Label == tc.name
+				}
+				if !found {
+					t.Errorf("missing %s%s", tc.prefix, tc.name)
+				}
+				request := languageservice.SemanticRequest{Path: units[0].Filename, Source: source, Cursor: at + 1, Context: context, Mode: mode}
+				definition, ok := languageservice.Definition(request)
+				if !ok || definition.Path != filepath.Join(root, tc.owner+".trb") {
+					t.Errorf("%s%s definition = %+v, want %s", tc.prefix, tc.name, definition, tc.owner)
+				}
+				refs, ok := languageservice.References(request, documents, true)
+				if !ok || len(refs) != 2 || !service.VerifyRename(snapshot, refs, "title") {
+					t.Errorf("%s%s references = %+v", tc.prefix, tc.name, refs)
+				}
+			}
+		})
+	}
+}
+
 func TestVerifyRenameUsesOneUnsavedGeneration(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "main.trb")
 	unit := compiler.SourceUnit{Filename: filename, ModulePath: "main", Package: "main", Source: []byte("def main()\nend\n")}
