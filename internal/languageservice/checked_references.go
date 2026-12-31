@@ -1,0 +1,213 @@
+package languageservice
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/type-rb/type-rb-go/internal/ast"
+	"github.com/type-rb/type-rb-go/internal/checker"
+	"github.com/type-rb/type-rb-go/internal/identity"
+	"github.com/type-rb/type-rb-go/internal/token"
+)
+
+// CheckedFile pairs the authored text with the result for the same snapshot.
+// The editor index retains locations, not ASTs or checker maps.
+type CheckedFile struct {
+	Path, Source string
+	Result       checker.Result
+}
+
+type checkedSource struct {
+	path, text string
+	names      map[int]checkedOccurrence
+	starts     []int
+}
+
+type checkedOccurrence struct {
+	name   string
+	target *DefinitionLocation
+}
+
+// A dispatch distinguishes class and instance members, including inherited
+// methods. A function uses its own declaration with no member name.
+type checkedTarget struct {
+	call      identity.Dispatch
+	parameter string
+}
+
+// IndexCheckedSources binds source positions in two passes so references
+// across modules are independent of file order.
+func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFile) {
+	definitions := map[checkedTarget]*DefinitionLocation{}
+	for module, file := range files {
+		context := contexts[module]
+		source := &checkedSource{path: file.Path, text: file.Source, names: map[int]checkedOccurrence{}}
+		context.checked = source
+		contexts[module] = context
+		checked := file.Result
+		declare := func(symbol identity.Dispatch, name string, span token.Span) {
+			definitions[checkedTarget{call: symbol}] = source.declare(checked.Program.Tokens, name, span, false)
+		}
+		method := func(node *ast.MethodStatement, dispatch identity.Dispatch) {
+			declare(dispatch, node.Name, node.Span())
+			for _, param := range node.Parameters {
+				definitions[checkedTarget{dispatch, param.Name}] = source.declare(checked.Program.Tokens, param.Name, param.Span(), true)
+			}
+		}
+		for statement, declaration := range checked.Declarations {
+			switch node := statement.(type) {
+			case *ast.MethodStatement:
+				method(node, identity.Dispatch{Owner: declaration})
+			case *ast.ClassStatement:
+				for _, element := range node.Body {
+					if field, ok := element.(*ast.FieldStatement); ok {
+						declare(identity.Dispatch{Owner: declaration, Name: strings.TrimPrefix(field.Name, "@")}, field.Name, field.Span())
+					}
+				}
+			case *ast.RecordStatement:
+				for _, element := range node.Body {
+					if field, ok := element.(*ast.RecordFieldStatement); ok {
+						declare(identity.Dispatch{Owner: declaration, Name: field.Name}, field.Name, field.Span())
+					}
+				}
+			case *ast.VariableStatement:
+				declare(identity.Dispatch{Owner: declaration}, node.Name, node.Span())
+			}
+		}
+		for node, dispatch := range checked.MethodDispatches {
+			method(node, dispatch)
+		}
+	}
+	for module, file := range files {
+		source := contexts[module].checked
+		checked := file.Result
+		for identifier, span := range checked.BindingSpans {
+			target := source.declare(checked.Program.Tokens, identifier.Name, span, true)
+			source.add(identifier.Span().Start.Offset, identifier.Name, target)
+		}
+		// A call's callee may resolve directly to a declaration without a
+		// separate value expression in the checked program.
+		for expr, dispatch := range checked.ExpressionDispatches {
+			source.addExpression(expr, definitions[checkedTarget{call: dispatch}])
+		}
+		for expr, declaration := range checked.ExpressionDeclarations {
+			if declaration.Kind == identity.Function || declaration.Kind == identity.Value {
+				source.addExpression(expr, definitions[checkedTarget{call: identity.Dispatch{Owner: declaration}}])
+			}
+		}
+		for expr := range checked.Expressions {
+			switch node := expr.(type) {
+			case *ast.MemberExpression:
+				// The final token belongs to the member, even for an arbitrary
+				// checked receiver such as entries[0] or build().
+				receiver := checked.Expressions[node.Receiver].Declaration
+				if receiver.Kind == identity.Record || receiver.Kind == identity.Class {
+					member := identity.Dispatch{Owner: receiver, Name: node.Name}
+					source.addExpression(node, definitions[checkedTarget{call: member}])
+				}
+			case *ast.CallExpression:
+				call := checkedDispatch(checked, node.Callee)
+				for _, arg := range node.Arguments {
+					if arg.Name == "" || arg.NameSpan.End.Offset == 0 {
+						continue
+					}
+					key := checkedTarget{call: call, parameter: arg.Name}
+					if record, ok := checked.RecordConstructions[node]; ok {
+						key = checkedTarget{call: identity.Dispatch{Owner: record.Declaration, Name: arg.Name}}
+					} else if class, ok := checked.ClassConstructions[node]; ok {
+						key.call = identity.Dispatch{Owner: class.ResolvedType.Declaration, Name: "initialize"}
+					}
+					source.add(arg.NameSpan.Start.Offset, arg.Name, definitions[key])
+				}
+			}
+		}
+		sort.Ints(source.starts)
+	}
+}
+
+func (s *checkedSource) addExpression(expr ast.Expression, target *DefinitionLocation) {
+	switch node := expr.(type) {
+	case *ast.Identifier:
+		s.add(node.Span().Start.Offset, node.Name, target)
+	case *ast.MemberExpression:
+		s.add(node.Span().End.Offset-len(node.Name), node.Name, target)
+	}
+}
+
+func checkedDispatch(checked checker.Result, expr ast.Expression) identity.Dispatch {
+	if dispatch := checked.ExpressionDispatches[expr]; !dispatch.Empty() {
+		return dispatch
+	}
+	// Direct construction binds its labels to initialize. ClassConstructions
+	// holds the resolved target for aliases rather than ordinary Class.new.
+	if member, ok := expr.(*ast.MemberExpression); ok && member.Name == "new" {
+		if owner := checked.Expressions[member.Receiver].Declaration; owner.Kind == identity.Class {
+			return identity.Dispatch{Owner: owner, Name: "initialize"}
+		}
+	}
+	return identity.Dispatch{Owner: checked.ExpressionDeclarations[expr]}
+}
+
+// A declaration span may include modifiers or a complete block parameter
+// list. Select the exact name token before assigning a lexical identity.
+func (s *checkedSource) declare(tokens []token.Token, name string, span token.Span, lexical bool) *DefinitionLocation {
+	i := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Offset >= span.Start.Offset })
+	for ; i < len(tokens) && tokens[i].Span.End.Offset <= span.End.Offset; i++ {
+		t := tokens[i]
+		if t.Kind != token.Identifier || t.Lexeme != name {
+			continue
+		}
+		start := t.Span.Start.Offset
+		if existing, ok := s.names[start]; ok {
+			return existing.target
+		}
+		if lexical {
+			span = t.Span
+		}
+		target := sourceDefinition(s.path, strings.TrimPrefix(name, "@"), span)
+		s.add(start, name, target)
+		return target
+	}
+	return nil
+}
+
+func (s *checkedSource) add(start int, name string, target *DefinitionLocation) {
+	if target == nil || !sameDefinitionName(name, target.Name) || name == "_" || start < 0 || start+len(name) > len(s.text) || s.text[start:start+len(name)] != name {
+		return
+	}
+	if _, ok := s.names[start]; ok {
+		return
+	}
+	s.starts = append(s.starts, start)
+	s.names[start] = checkedOccurrence{name: name, target: target}
+}
+
+func (s *checkedSource) matches(path, source string) bool {
+	return s != nil && s.path == path && s.text == source
+}
+
+func checkedAt(request SemanticRequest) (*DefinitionLocation, OffsetRange, bool) {
+	s := request.Context.checked
+	if !s.matches(request.Path, request.Source) {
+		return nil, OffsetRange{}, false
+	}
+	index := sort.Search(len(s.starts), func(i int) bool { return s.starts[i] > request.Cursor }) - 1
+	if index < 0 {
+		return nil, OffsetRange{}, false
+	}
+	start := s.starts[index]
+	use := s.names[start]
+	end := start + len(use.name)
+	if request.Cursor > end {
+		return nil, OffsetRange{}, false
+	}
+	return use.target, use.rangeAt(start), true
+}
+
+func (use checkedOccurrence) rangeAt(start int) OffsetRange {
+	end := start + len(use.name)
+	if strings.HasPrefix(use.name, "@") {
+		start++
+	}
+	return OffsetRange{Start: start, End: end}
+}

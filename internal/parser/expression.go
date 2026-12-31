@@ -551,6 +551,7 @@ func (p *exprParser) parseCall(callee ast.Expression) ast.Expression {
 		}
 		if p.pos+1 < len(p.tokens) && p.tokens[p.pos].Kind == token.Identifier && p.tokens[p.pos+1].Lexeme == ":" {
 			arg.Name = p.tokens[p.pos].Lexeme
+			arg.NameSpan = p.tokens[p.pos].Span
 			p.pos += 2
 		}
 		arg.Value = p.parse(0)

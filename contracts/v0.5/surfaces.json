@@ -881,6 +881,14 @@
     ]
   },
   {
+    "id": "document:docs/editor-support.md#finding-references-and-renaming",
+    "kind": "documented contract",
+    "source": "docs/editor-support.md",
+    "members": [
+      "Finding references and renaming"
+    ]
+  },
+  {
     "id": "document:docs/editor-support.md#portable-syntax-highlighting",
     "kind": "documented contract",
     "source": "docs/editor-support.md",
@@ -7992,7 +8000,8 @@
       "TestServiceKeepsLastGoodContextAcrossInvalidOverlay (internal/compilerservice/service_test.go)",
       "TestServiceTracksWorkspaceDocumentsBeneathOpenOverlays (internal/compilerservice/service_test.go)",
       "TestSnapshotImportCandidatesStayLastGoodAndCached (internal/compilerservice/service_test.go)",
-      "TestSnapshotSourceIsNormalizedImmutableAndCached (internal/compilerservice/service_test.go)"
+      "TestSnapshotSourceIsNormalizedImmutableAndCached (internal/compilerservice/service_test.go)",
+      "TestVerifyRenameUsesOneUnsavedGeneration (internal/compilerservice/service_test.go)"
     ]
   },
   {
@@ -8289,7 +8298,11 @@
       "TestFileRootServerRebuildsOnHelperCreateAndDelete (internal/lsp/server_test.go)",
       "TestProtocolPositionsUseUTF16CharactersAndByteOffsets (internal/lsp/server_test.go)",
       "TestRPCStreamSerializesConcurrentFrames (internal/lsp/protocol_test.go)",
+      "TestRenameCheckedOccurrencesPreservesBehavior (internal/lsp/checked_rename_test.go)",
       "TestRenameIdentifierValidationRejectsKeywordsAndPunctuation (internal/lsp/server_test.go)",
+      "TestRenameRejectsInvalidOrCapturingEdits (internal/lsp/checked_rename_test.go)",
+      "TestRenameSeparatesConstructorLabelFieldAndReader (internal/lsp/checked_rename_test.go)",
+      "TestRenameUsesImportedParameterAndRecordIdentity (internal/lsp/checked_rename_test.go)",
       "TestSemanticTokenDataSplitsMultilineSpans (internal/lsp/server_test.go)",
       "TestServerAppliesOrderedIncrementalDocumentChanges (internal/lsp/server_test.go)",
       "TestServerAutoImportsAnUnambiguousProjectType (internal/lsp/server_test.go)",

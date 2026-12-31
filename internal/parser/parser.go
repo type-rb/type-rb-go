@@ -1243,6 +1243,7 @@ func (p *Parser) parseAttributes(tokens []token.Token) ([]ast.Attribute, bool) {
 				argument := ast.CallArgument{}
 				if len(part) > 2 && part[0].Kind == token.Identifier && part[1].Lexeme == ":" {
 					argument.Name = part[0].Lexeme
+					argument.NameSpan = part[0].Span
 					part = part[2:]
 				}
 				argument.Value, _ = p.parseExpression(part)
