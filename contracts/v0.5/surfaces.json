@@ -889,6 +889,14 @@
     ]
   },
   {
+    "id": "document:docs/editor-support.md#finding-implementations",
+    "kind": "documented contract",
+    "source": "docs/editor-support.md",
+    "members": [
+      "Finding implementations"
+    ]
+  },
+  {
     "id": "document:docs/editor-support.md#finding-references-and-renaming",
     "kind": "documented contract",
     "source": "docs/editor-support.md",
@@ -8216,6 +8224,7 @@
       "TestBlockCompletionUsesTypedParametersAndCursorScope (internal/languageservice/iteration_completion_test.go)",
       "TestBlockHoverAndCompletionRespectTextAfterCursor (internal/languageservice/iteration_completion_test.go)",
       "TestBuildContextMatchesBuildContexts (internal/languageservice/completion_test.go)",
+      "TestCheckedMembersStayWithImportedDeclaration (internal/languageservice/semantic_test.go)",
       "TestCompilerBlockParameterInferenceDoesNotEscapeClosedScope (internal/languageservice/filesystem_block_internal_test.go)",
       "TestCompilerBlockParameterInferenceTypesScopedFileBinding (internal/languageservice/filesystem_block_internal_test.go)",
       "TestCompleteConstructorsInCheckedSessionImports (internal/languageservice/source_context_test.go)",
@@ -8273,6 +8282,7 @@
       "TestHoverUsesCheckedIteratorParameterAcrossShadowing (internal/languageservice/semantic_test.go)",
       "TestImplementationsResolveImportedInterfaceMethods (internal/languageservice/semantic_test.go)",
       "TestImplementationsResolveInterfaceTypesAndMethods (internal/languageservice/semantic_test.go)",
+      "TestImplementationsUseCheckedContractsAcrossImportsAndAliases (internal/languageservice/semantic_test.go)",
       "TestImportPathDisambiguatesProjectDeclarations (internal/languageservice/import_completion_test.go)",
       "TestImportedCompletionRespectsLocalName (internal/languageservice/source_context_test.go)",
       "TestIterationCompletionInSessionAndEditor (internal/languageservice/iteration_completion_test.go)",

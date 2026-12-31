@@ -306,6 +306,114 @@ func TestImplementationsResolveImportedInterfaceMethods(t *testing.T) {
 	}
 }
 
+func TestImplementationsUseCheckedContractsAcrossImportsAndAliases(t *testing.T) {
+	const contract = "interface Labeler\n\tlabel(input: String): String\nend\n"
+	const use = "import { Labeler as Source } from a\n\ndef show(value: Source): String\n\treturn value.label(\"x\")\nend\n\ndef main()\nend\n"
+	implementation := func(imports, name, target string) string {
+		return imports + "\nclass " + name + " implements " + target +
+			"\n\tdef label(input: String): String\n\t\treturn input\n\tend\nend\n"
+	}
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			options := compiler.Options{Mode: mode, ModulePath: "main"}
+			if mode == "go" {
+				options.Package, options.GoModule = "main", "example.com/labels"
+			}
+			unit := func(module, source string) compiler.SourceUnit {
+				return compiler.SourceUnit{Filename: filepath.Join(root, module+".trb"), ModulePath: module, Source: []byte(source), Package: options.Package}
+			}
+			artifacts, err := compiler.CompileProject([]compiler.SourceUnit{
+				unit("main", use),
+				unit("a", contract),
+				unit("b", contract),
+				unit("first", implementation("import { Labeler as Source } from a\n", "First", "Source")),
+				unit("second", implementation("import { Labeler } from a\nalias Name = Labeler\n", "Second", "Name")),
+				unit("third", implementation("import { Labeler } from b\n", "Third", "Labeler")),
+			}, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			programs := make([]*ir.Program, 0, len(artifacts))
+			for _, item := range artifacts {
+				programs = append(programs, item.IR)
+			}
+			service := languageservice.New(mode)
+			check := func(module, source, marker string, expected ...string) {
+				t.Helper()
+				service.Update(programs, module)
+				path := filepath.Join(root, module+".trb")
+				cursor := strings.Index(source, marker) + len(marker) - 1
+				found, ok := service.Implementations(path, source, cursor)
+				if !ok || len(found) != len(expected) {
+					definition, defined := service.Definition(path, source, cursor)
+					t.Fatalf("%s %s definition=(%+v, %v) implementations=%v, want %v", module, marker, definition, defined, found, expected)
+				}
+				for i, want := range expected {
+					if got := filepath.Base(found[i].Path) + ":" + found[i].Name; got != want {
+						t.Fatalf("%s %s implementation %d=%s, want %s", module, marker, i, got, want)
+					}
+				}
+			}
+			check("a", contract, "Labeler", "first.trb:First", "second.trb:Second")
+			check("a", contract, "label", "first.trb:label", "second.trb:label")
+			check("b", contract, "Labeler", "third.trb:Third")
+			check("b", contract, "label", "third.trb:label")
+			check("main", use, "value: Source", "first.trb:First", "second.trb:Second")
+			check("main", use, "value.label", "first.trb:label", "second.trb:label")
+		})
+	}
+}
+
+func TestCheckedMembersStayWithImportedDeclaration(t *testing.T) {
+	for _, test := range []struct{ kind, body, call string }{
+		{"record", "\tname: String\n", ""},
+		{"class", "\tdef name(): String\n\t\treturn \"label\"\n\tend\n", "()"},
+		{"interface", "\tname(): String\n", "()"},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			root := t.TempDir()
+			unit := func(module, source string) compiler.SourceUnit {
+				return compiler.SourceUnit{Filename: filepath.Join(root, module+".trb"), ModulePath: module, Source: []byte(source), Package: "main"}
+			}
+			label := func(name string) string {
+				return test.kind + " Label\n" + strings.ReplaceAll(test.body, "name", name) + "end\n"
+			}
+			use := func(alias, spelling string) string {
+				return "import { Label" + alias + " } from first\n\ndef show(value: " + spelling + "): String\n\treturn value.first_text" + test.call + "\nend\n\ndef main()\nend\n"
+			}
+			for _, source := range []string{use("", "Label"), use(" as Caption", "Caption")} {
+				artifacts, err := compiler.CompileProject([]compiler.SourceUnit{
+					unit("main", source),
+					unit("first", label("first_text")),
+					unit("other", label("other_text")),
+					unit("unrelated", "alias Caption = String\n"),
+				}, compiler.Options{Mode: "go", ModulePath: "main", Package: "main", GoModule: "example.com/labels"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var programs []*ir.Program
+				for _, item := range artifacts {
+					programs = append(programs, item.IR)
+				}
+				service := languageservice.New("go")
+				service.Update(programs, "main")
+				start := strings.Index(source, "first_text")
+				got := service.Complete(source, start)
+				_, first := findCompletion(got, "first_text")
+				_, other := findCompletion(got, "other_text")
+				if !first || other {
+					t.Errorf("%s completion = %v", source[:strings.IndexByte(source, '\n')], labels(got))
+				}
+				def, ok := service.Definition(filepath.Join(root, "main.trb"), source, start+2)
+				if !ok || def.Path != filepath.Join(root, "first.trb") || def.Name != "first_text" {
+					t.Errorf("%s definition = (%#v,%v)", source[:strings.IndexByte(source, '\n')], def, ok)
+				}
+			}
+		})
+	}
+}
+
 func TestReferencesUseCheckedIdentityAcrossProjectFiles(t *testing.T) {
 	root := t.TempDir()
 	modelPath := filepath.Join(root, "models", "user.trb")

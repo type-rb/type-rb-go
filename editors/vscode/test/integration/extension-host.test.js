@@ -401,6 +401,29 @@ end
 		);
 		assert.ok(implementations?.some((item) => item.uri.fsPath.endsWith(path.join("apps", "api", "src", "adapter.trb"))), "interface methods should navigate to nested project implementations");
 
+		const adapterURI = vscode.Uri.file(path.join(workspaceRoot, "apps", "api", "src", "adapter.trb"));
+		const adapter = await vscode.workspace.openTextDocument(adapterURI);
+		const adapterSource = adapter.getText();
+		try {
+			const aliased = adapterSource
+				.replace("{ MessageRenderer }", "{ MessageRenderer as Renderer }")
+				.replace("implements MessageRenderer", "implements Renderer")
+				+ "\ndef display(value: Renderer): String\n\treturn value.render(\"hello\")\nend\n";
+			await replaceDocument(adapter, aliased);
+			await waitFor(async () => {
+				const implementations = await vscode.commands.executeCommand(
+					"vscode.executeImplementationProvider",
+					adapterURI,
+					adapter.positionAt(aliased.indexOf("value.render") + "value.re".length)
+				);
+				return implementations?.length === 1
+					&& implementations[0].uri.toString() === adapterURI.toString()
+					&& adapter.getText(implementations[0].range) === "render";
+			}, "unsaved interface call through an import alias");
+		} finally {
+			await replaceDocument(adapter, adapterSource);
+		}
+
 		const editorSettings = vscode.workspace.getConfiguration("editor", {
 			uri: apiURI,
 			languageId: "trb",

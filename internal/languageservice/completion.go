@@ -1315,8 +1315,8 @@ func resolveReceiverMember(receiver types.Type, name string, context Context, se
 }
 
 func aliasTarget(receiver types.Type, context Context) (types.Type, bool) {
-	info, known := context.Types[receiver.Name]
-	if !known && receiver.Kind == types.Named {
+	info := context.Types[receiver.Name]
+	if receiver.Kind == types.Named {
 		declaration := visibleType(context, receiver.Name)
 		if declaration.sourceType != nil {
 			info = TypeInfo{TypeParameters: declaration.typeParameters, AliasTarget: declaration.sourceType.alias}

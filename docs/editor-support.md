@@ -87,6 +87,15 @@ import the function. The server checks the edit on a temporary copy of
 the open documents. An unknown nested type, an invalid call or an
 ambiguous name has no automatic fix.
 
+## Finding implementations
+
+Use **Go to Implementation** on an interface to list the classes that
+implement it. On an interface method or a call through an interface,
+the same command opens the corresponding methods. For example, if
+`Plain` implements `Labeler` imported as `Source`, the method in
+`value.label()` on a `Source` parameter leads to `Plain.label`. An
+unrelated interface named `Labeler` in a second module has its own results.
+
 ## Finding references and renaming
 
 Use **Find All References** or **Rename Symbol** on a declaration or a use.
