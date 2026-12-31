@@ -6,12 +6,14 @@ package compilerservice
 import (
 	"bytes"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/type-rb/type-rb-go/internal/compiler"
 	"github.com/type-rb/type-rb-go/internal/diagnostic"
 	"github.com/type-rb/type-rb-go/internal/ir"
 	"github.com/type-rb/type-rb-go/internal/languageservice"
+	"github.com/type-rb/type-rb-go/internal/testsuite"
 )
 
 type Snapshot struct {
@@ -57,16 +59,17 @@ func (s Snapshot) Source(path string) ([]byte, bool) {
 // Service maintains immutable snapshots over project inputs and unsaved
 // document overlays. Any input change invalidates the current analysis.
 type Service struct {
-	mu         sync.Mutex
-	base       []compiler.SourceUnit
-	options    compiler.Options
-	overlays   map[string]compiler.SourceUnit
-	generation uint64
-	snapshot   *Snapshot
-	lastGood   []*compiler.Artifact
-	contexts   map[string]languageservice.Context
-	imports    languageservice.ProjectImportCandidates
-	analyze    func([]compiler.SourceUnit, compiler.Options) (compiler.CheckedProject, error)
+	mu            sync.Mutex
+	base          []compiler.SourceUnit
+	options       compiler.Options
+	overlays      map[string]compiler.SourceUnit
+	generation    uint64
+	snapshot      *Snapshot
+	lastGood      []*compiler.Artifact
+	contexts      map[string]languageservice.Context
+	imports       languageservice.ProjectImportCandidates
+	importSources map[string][]byte
+	analyze       func([]compiler.SourceUnit, compiler.Options) (compiler.CheckedProject, error)
 }
 
 func New(units []compiler.SourceUnit, options compiler.Options) *Service {
@@ -220,7 +223,7 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 	options := s.options
 	lastGood := append([]*compiler.Artifact(nil), s.lastGood...)
 	lastContexts := s.contexts
-	lastImports := s.imports
+	lastImports, lastSources := s.imports, s.importSources
 	analyze := s.analyze
 	s.mu.Unlock()
 
@@ -235,7 +238,8 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 
 	diagnostics := diagnosticsFor(err)
 	contexts := lastContexts
-	imports := lastImports
+	sources := projectImportSources(units)
+	var imports languageservice.ProjectImportCandidates
 	stale := err != nil && len(lastGood) > 0
 	visibleArtifacts := lastGood
 	if err == nil {
@@ -244,6 +248,9 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 		indexCheckedSources(contexts, project, units)
 		imports = buildProjectImportCandidates(artifacts)
 		stale = false
+	} else {
+		removeConflictingImportRoots(sources)
+		imports = lastImports.WithSourceChanges(lastSources, sources)
 	}
 	result = Snapshot{
 		Version: generation, Diagnostics: diagnostics,
@@ -259,14 +266,51 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 	if err == nil {
 		s.lastGood = append([]*compiler.Artifact(nil), artifacts...)
 		s.contexts = contexts
-		s.imports = imports
 	}
+	s.imports, s.importSources = imports, sources
 	s.snapshot = &result
 	return result, true
 }
 
+func projectImportSources(units []compiler.SourceUnit) map[string][]byte {
+	sources := make(map[string][]byte, len(units))
+	for _, unit := range units {
+		if !unit.CompilerOwned && !unit.Official && !unit.ExternalPackage && !testsuite.IsTestFile(unit.Filename) {
+			sources[unit.ModulePath] = unit.Source
+		}
+	}
+	return sources
+}
+
+// A file and its directory index cannot share an import root. Keep both
+// out of the fallback index (including its source snapshot) so that an
+// unchanged peer will be reindexed when the conflict disappears.
+func removeConflictingImportRoots(sources map[string][]byte) {
+	var conflicts []string
+	for path := range sources {
+		if root, ok := strings.CutSuffix(path, "/index"); ok {
+			if _, exists := sources[root]; exists {
+				conflicts = append(conflicts, root, path)
+			}
+		}
+	}
+	for _, path := range conflicts {
+		delete(sources, path)
+	}
+}
+
 func (s *Service) currentUnitsLocked() []compiler.SourceUnit {
-	units := cloneUnits(s.base)
+	units := s.currentUnitViewsLocked()
+	for i, unit := range units {
+		units[i] = cloneUnit(unit)
+	}
+	return units
+}
+
+// Source buffers and aliases are copied on entry and replaced, never mutated.
+// Import indexing can read them without copying the whole workspace per edit.
+func (s *Service) currentUnitViewsLocked() []compiler.SourceUnit {
+	units := append([]compiler.SourceUnit(nil), s.base...)
 	indexes := make(map[string]int, len(units))
 	for index := range units {
 		units[index].Filename = cleanPath(units[index].Filename)
@@ -274,9 +318,9 @@ func (s *Service) currentUnitsLocked() []compiler.SourceUnit {
 	}
 	for filename, overlay := range s.overlays {
 		if index, exists := indexes[filename]; exists {
-			units[index] = cloneUnit(overlay)
+			units[index] = overlay
 		} else {
-			units = append(units, cloneUnit(overlay))
+			units = append(units, overlay)
 		}
 	}
 	return units
@@ -317,7 +361,7 @@ func indexCheckedSources(contexts map[string]languageservice.Context, project co
 func buildProjectImportCandidates(artifacts []*compiler.Artifact) languageservice.ProjectImportCandidates {
 	programs := make([]*ir.Program, 0, len(artifacts))
 	for _, artifact := range artifacts {
-		if artifact == nil || artifact.IR == nil || artifact.CompilerOwned || artifact.Official || artifact.ExternalPackage {
+		if artifact == nil || artifact.IR == nil || artifact.CompilerOwned || artifact.Official || artifact.ExternalPackage || testsuite.IsTestFile(artifact.Filename) {
 			continue
 		}
 		programs = append(programs, artifact.IR)

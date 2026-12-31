@@ -63,6 +63,24 @@ func withSourceDeclarations(context Context, source string) Context {
 	return context
 }
 
+func withoutHiddenTypes(context Context, hidden map[string]bool) Context {
+	if len(hidden) == 0 {
+		return context
+	}
+	context.Symbols = slices.DeleteFunc(slices.Clone(context.Symbols), func(symbol Symbol) bool {
+		return hidden[symbol.Name] && (symbol.Kind == CompletionType || symbol.Kind == CompletionModule)
+	})
+	blocked := func(name string) bool {
+		root, _, _ := strings.Cut(name, "::")
+		return hidden[root]
+	}
+	context.TypeMembers = maps.Clone(context.TypeMembers)
+	context.Types = maps.Clone(context.Types)
+	maps.DeleteFunc(context.TypeMembers, func(name string, _ []Symbol) bool { return blocked(name) })
+	maps.DeleteFunc(context.Types, func(name string, _ TypeInfo) bool { return blocked(name) })
+	return context
+}
+
 // Resolve only a visible declaration, using its local spelling. Looking
 // up the last component alone can select an unrelated type of the same name.
 func visibleType(context Context, name string) Symbol {

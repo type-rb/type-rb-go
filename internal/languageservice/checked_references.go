@@ -130,7 +130,7 @@ func (s *checkedSource) addExpression(expr ast.Expression, target *DefinitionLoc
 	case *ast.Identifier:
 		s.add(node.Span().Start.Offset, node.Name, target)
 	case *ast.MemberExpression:
-		s.add(node.Span().End.Offset-len(node.Name), node.Name, target)
+		s.add(node.NameSpan.Start.Offset, node.Name, target)
 	}
 }
 

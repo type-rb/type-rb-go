@@ -141,9 +141,12 @@ type Context struct {
 	checked             *checkedSource
 	iterationParameters map[int]ir.IterationBinding
 	Symbols             []Symbol
-	TypeMembers         map[string][]Symbol
-	Types               map[string]TypeInfo
-	Implementations     map[SymbolID][]DefinitionLocation
+	// ExplicitImports retains ambiguous candidates. Only a matching written
+	// import can make them visible or select a particular origin.
+	ExplicitImports []Symbol
+	TypeMembers     map[string][]Symbol
+	Types           map[string]TypeInfo
+	Implementations map[SymbolID][]DefinitionLocation
 	// ModulePaths maps an authored import path to its resolved source filename.
 	ModulePaths map[string]string
 }
@@ -158,6 +161,9 @@ type CompletionRequest struct {
 	// declared or imported by the current editor source. LSP adapters use this
 	// while retaining a last-good checked context across invalid edits.
 	RepairImports bool
+	// ImportPathOnly limits automatic slash triggers to paths, excluding
+	// division operators and ordinary string contents.
+	ImportPathOnly bool
 }
 
 // SemanticRequest identifies a source position using the same checked context

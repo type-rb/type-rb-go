@@ -93,6 +93,31 @@ func TestBareUniqueCompletionBackspaceCancels(t *testing.T) {
 	}
 }
 
+func TestImportAwareTerminalCompletion(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"import trb/std/ma\t\r", "import trb/std/math"},
+		{"import { Da\t } from trb/std/ti\t\r", "import { Date } from trb/std/time"},
+		{"Dat\t.new(2025, 1, 2)\r", "import { Date } from trb/std/time\nDate.new(2025, 1, 2)"},
+	} {
+		output := bytes.ReplaceAll(runCompletionPTY(t, tc.input), []byte("\r"), nil)
+		if !bytes.Contains(output, []byte("[LINE:"+tc.want+"]")) {
+			t.Fatalf("input %q: expected %q, got %q", tc.input, tc.want, output)
+		}
+	}
+	for _, tc := range []struct{ first, want string }{
+		{"  Dat\t\r", "import { Date } from trb/std/time"},
+		{"Dat\t\x7f", "Dat"},
+	} {
+		output := bytes.ReplaceAll(runCompletionPTYSteps(t,
+			ptyInputStep{input: tc.first, waitAfter: 100 * time.Millisecond},
+			ptyInputStep{input: "\r"},
+		), []byte("\r"), nil)
+		if !bytes.Contains(output, []byte("[LINE:"+tc.want+"]")) {
+			t.Fatalf("input %q: expected %q, got %q", tc.first, tc.want, output)
+		}
+	}
+}
+
 func TestBareModuleCompletionDotContinuesImportedExpression(t *testing.T) {
 	output := bytes.ReplaceAll(runCompletionPTY(t, "mat\t.sqrt(9)\r"), []byte("\r"), nil)
 	if !bytes.Contains(output, []byte("[LINE:import trb/std/math\nmath.sqrt(9)]")) {
@@ -251,6 +276,10 @@ func TestCompletionPTYChild(t *testing.T) {
 				{Name: "Output", Kind: languageservice.CompletionType},
 				{Name: "run", Kind: languageservice.CompletionMethod},
 			},
+		},
+		{
+			Name: "Date", Kind: languageservice.CompletionType, Detail: "class Date",
+			Import: &languageservice.Import{Path: "trb/std/time", Symbol: "Date"},
 		},
 		{
 			Name: "math", Kind: languageservice.CompletionModule, Detail: "trb/std/math", Import: packageImport,

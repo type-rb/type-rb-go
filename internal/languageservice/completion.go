@@ -59,16 +59,19 @@ func Complete(request CompletionRequest) []CompletionItem {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return nil
 	}
-	if request.RepairImports {
+	var callRequest CompletionRequest
+	if !request.ImportPathOnly {
+		// An unsubmitted REPL buffer may already contain an import added by
+		// another completion. Honor that binding along with checked submissions.
 		request.Context = WithVisibleImports(request.Context, request.Candidates, request.Source)
-	}
-	request.Context = withSourceDeclarations(request.Context, request.Source)
-	callRequest := withCallArgumentCandidate(request)
-	if items, ok := completeCallArgumentReferences(callRequest); ok {
-		return items
-	}
-	if items, ok := completeCallArgumentLiterals(callRequest); ok {
-		return items
+		request.Context = withSourceDeclarations(request.Context, request.Source)
+		callRequest = withCallArgumentCandidate(request)
+		if items, ok := completeCallArgumentReferences(callRequest); ok {
+			return items
+		}
+		if items, ok := completeCallArgumentLiterals(callRequest); ok {
+			return items
+		}
 	}
 	// Literal and reference arguments have their own completion rules above.
 	// For general suggestions, preserve cursor offsets while exposing only
@@ -79,6 +82,9 @@ func Complete(request CompletionRequest) []CompletionItem {
 		return nil
 	}
 	replacement := completionRange(request.Source, request.Cursor)
+	if items, active := completeExplicitImport(request, replacement); active || request.ImportPathOnly {
+		return items
+	}
 	prefix := request.Source[replacement.Start:request.Cursor]
 	typePosition := typeCompletionPosition(request.Source, replacement.Start)
 
@@ -86,7 +92,7 @@ func Complete(request CompletionRequest) []CompletionItem {
 		if typePosition && marker != "::" {
 			return nil
 		}
-		request.Context = memberCandidateContext(request.Context, request.Candidates, request.Source, receiver, request.RepairImports)
+		request.Context = memberCandidateContext(request, receiver)
 		members := completeMembers(receiver, marker, request, replacement)
 		if typePosition {
 			members = slices.DeleteFunc(members, func(item CompletionItem) bool {
@@ -234,7 +240,8 @@ func withCallArgumentCandidate(request CompletionRequest) CompletionRequest {
 	return request
 }
 
-func memberCandidateContext(current, candidates Context, source, receiver string, repairImports bool) Context {
+func memberCandidateContext(request CompletionRequest, receiver string) Context {
+	current, candidates, source := request.Context, request.Candidates, request.Source
 	tokens, _ := lexer.Lex([]byte(receiver))
 	name := ""
 	for _, item := range tokens {
@@ -246,15 +253,58 @@ func memberCandidateContext(current, candidates Context, source, receiver string
 	if name == "" {
 		return current
 	}
-	for _, candidate := range candidates.Symbols {
-		if candidate.Name == name {
-			if !repairImports {
-				return MergeContexts(current, Context{Symbols: []Symbol{candidate}})
-			}
-			return MergeImportCandidates(current, Context{Symbols: []Symbol{candidate}}, source)
+	// A parameter, earlier assignment or block binding can get its type
+	// from a different name. Only admit declarations actually spelled in
+	// the source. A return type hidden inside another package needs no edit.
+	names := map[string]bool{}
+	raw, _ := lexer.Lex([]byte(source))
+	for _, item := range raw {
+		if item.Kind == token.Identifier {
+			names[item.Lexeme] = true
 		}
 	}
-	return current
+	var relevant Context
+	for _, candidate := range candidates.Symbols {
+		if candidate.Name == name || names[candidate.Name] && (candidate.Kind == CompletionType || candidate.Kind == CompletionModule) {
+			relevant.Symbols = append(relevant.Symbols, candidate)
+		}
+	}
+	// The checked project table also contains types from other modules.
+	// An alias, two competing origins or a lexical type parameter must
+	// never leak those members through an unbound spelling.
+	hidden := map[string]bool{}
+	if len(relevant.Symbols)+len(candidates.ExplicitImports) > 0 {
+		visible, imports := sourceVisibility(source)
+		if request.RepairImports {
+			current = mergeImportBindings(current, relevant, visible, imports, true)
+		} else {
+			current = MergeContexts(current, mergeImportBindings(Context{}, relevant, visible, imports, true))
+		}
+		for _, symbol := range relevant.Symbols {
+			if local := imports.localName(symbol); local != "" && local != symbol.Name && !visible[symbol.Name] {
+				hidden[symbol.Name] = true
+			}
+		}
+		for _, symbol := range candidates.ExplicitImports {
+			if imports.localName(symbol) == symbol.Name {
+				visible[symbol.Name] = true
+			}
+		}
+		for _, symbol := range candidates.ExplicitImports {
+			if names[symbol.Name] && !visible[symbol.Name] && (request.RepairImports || visibleType(current, symbol.Name).Name == "") {
+				hidden[symbol.Name] = true
+			}
+		}
+	}
+	if strings.Contains(source, "<") {
+		lexical, locals := lexicalSymbolsWithLocals(source, request.Cursor, current)
+		for _, symbol := range lexical {
+			if symbol.Kind == CompletionType && locals[symbol.Name] {
+				hidden[symbol.Name] = true
+			}
+		}
+	}
+	return withoutHiddenTypes(current, hidden)
 }
 
 func typeCompletionPosition(source string, wordStart int) bool {
@@ -772,7 +822,10 @@ func memberSymbols(receiver, marker string, request CompletionRequest, at int) [
 	unresolved := !ok || symbol.Type.Kind == types.Any
 	if (marker == "." || marker == "&.") && (unresolved || symbol.Type.Nullable || compound) {
 		if typ, found := checkedExpressionAt(request.Source, request.Mode, at, true); found {
-			symbol, ok = Symbol{Type: typ}, true
+			symbol, ok = Symbol{Type: typ, Import: symbol.Import}, true
+			if symbol.Import == nil {
+				symbol.Import = receiverImport(typ, request.Context)
+			}
 		}
 	}
 	if ok {
@@ -844,6 +897,9 @@ func resolveCompletionTokens(tokens []token.Token, lookup func(string) (Symbol, 
 		current, ok = Symbol{Name: first.Lexeme, Type: scalar}, true
 	} else if first.Kind == token.Identifier {
 		current, ok = lookup(first.Lexeme)
+		if ok && current.Import == nil && current.Kind != CompletionType && current.Kind != CompletionModule {
+			current.Import = receiverImport(current.Type, context)
+		}
 	}
 	if !ok {
 		return Symbol{}, false
@@ -859,6 +915,7 @@ func resolveCompletionTokens(tokens []token.Token, lookup func(string) (Symbol, 
 			if close < 0 || current.Type.Nullable {
 				return Symbol{}, false
 			}
+			required := current.Import
 			switch t := current.Type; {
 			case t.Kind == types.Array && len(t.Args) == 1:
 				current = Symbol{Type: t.Args[0]}
@@ -869,6 +926,7 @@ func resolveCompletionTokens(tokens []token.Token, lookup func(string) (Symbol, 
 			default:
 				return Symbol{}, false
 			}
+			current.Import = required
 			index = close + 1
 			continue
 		}
@@ -1088,11 +1146,47 @@ func completionMember(receiver Symbol, name string, context Context) (Symbol, bo
 	return Symbol{}, false
 }
 
+// Carry one unambiguous import along a resolved receiver chain. Unrelated
+// declarations in the same buffer must not contribute additional edits.
+func receiverImport(receiver types.Type, context Context) *Import {
+	var required *Import
+	seen := map[string]bool{}
+	var visit func(types.Type) bool
+	visit = func(typ types.Type) bool {
+		if typ.Kind == types.Named && !seen[typ.Name] {
+			if candidate := visibleType(context, typ.Name).Import; candidate != nil {
+				if required != nil && *required != *candidate {
+					return false
+				}
+				required = candidate
+			} else if target, ok := aliasTarget(typ, context); ok {
+				seen[typ.Name] = true
+				if !visit(target) {
+					return false
+				}
+			}
+		}
+		for _, arg := range typ.Args {
+			if !visit(arg) {
+				return false
+			}
+		}
+		return true
+	}
+	if visit(receiver) {
+		return required
+	}
+	return nil
+}
+
 func receiverMembers(receiver types.Type, context Context) []Symbol {
 	return receiverMembersSeen(receiver, context, map[string]bool{})
 }
 
 func receiverMembersSeen(receiver types.Type, context Context, seen map[string]bool) []Symbol {
+	if receiver.Nullable {
+		return nil
+	}
 	key := receiver.String()
 	if seen[key] {
 		return nil
@@ -1118,7 +1212,7 @@ func directReceiverMembers(receiver types.Type, context Context) []Symbol {
 		if receiver.Declaration.Empty() {
 			receiver.Declaration = declaration.Type.Declaration
 		}
-		if len(members) == 0 && declaration.sourceType != nil {
+		if declaration.sourceType != nil {
 			members = declaration.sourceType.members
 			info.TypeParameters = declaration.typeParameters
 		}
@@ -1183,6 +1277,9 @@ func commonReceiverMembers(alternatives []types.Type, context Context, seen map[
 }
 
 func resolveReceiverMember(receiver types.Type, name string, context Context, seen map[string]bool) (Symbol, bool) {
+	if receiver.Nullable {
+		return Symbol{}, false
+	}
 	key := receiver.String() + "." + name
 	if seen[key] {
 		return Symbol{}, false
@@ -1363,7 +1460,12 @@ func importEdits(source string, required *Import) []TextEdit {
 
 func autoImportEdit(source string, required Import) (TextEdit, bool) {
 	program, _ := parser.Parse([]byte(source))
+	newline := "\n"
+	if strings.Contains(source, "\r\n") {
+		newline = "\r\n"
+	}
 	lastImportEnd := -1
+	var merge *ast.ImportStatement
 	for _, statement := range program.Statements {
 		imported, ok := statement.(*ast.ImportStatement)
 		if !ok {
@@ -1380,16 +1482,17 @@ func autoImportEdit(source string, required Import) (TextEdit, bool) {
 		span := imported.Span()
 		lastImportEnd = lineEnd(source, span.End.Offset)
 		if required.Symbol != "" && imported.Path == required.Path && len(imported.Symbols) > 0 {
-			line := source[span.Start.Offset:span.End.Offset]
-			if close := strings.LastIndex(line, "}"); close >= 0 {
-				offset := span.Start.Offset + close
-				return TextEdit{Range: OffsetRange{Start: offset, End: offset}, NewText: ", " + required.Symbol}, true
-			}
+			merge = imported
 		}
 	}
-	text := "import " + required.Path + "\n"
+	if merge != nil {
+		if edit, ok := appendImportName(source, merge, required.Symbol, newline); ok {
+			return edit, true
+		}
+	}
+	text := "import " + required.Path + newline
 	if required.Symbol != "" {
-		text = "import { " + required.Symbol + " } from " + required.Path + "\n"
+		text = "import { " + required.Symbol + " } from " + required.Path + newline
 	}
 	if lastImportEnd >= 0 {
 		return TextEdit{Range: OffsetRange{Start: lastImportEnd, End: lastImportEnd}, NewText: text}, true
@@ -1400,7 +1503,7 @@ func autoImportEdit(source string, required Import) (TextEdit, bool) {
 		case *ast.CommentStatement, *ast.BlankStatement:
 			continue
 		default:
-			insertion = statement.Span().Start.Offset
+			insertion = strings.LastIndexByte(source[:statement.Span().Start.Offset], '\n') + 1
 		}
 		break
 	}
@@ -1651,7 +1754,7 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 					known[name.Lexeme] = Symbol{Name: name.Lexeme, Kind: CompletionType, Detail: item.Lexeme, Type: types.FromName(name.Lexeme)}
 				}
 				if inScope[index] && (item.Lexeme != "alias" && item.Lexeme != "newtype" || item.Span.Start.Line == significant[len(significant)-1].Span.Start.Line) {
-					collectTypeParameters(significant, index+2, known)
+					collectTypeParameters(significant, index+2, known, locals)
 				}
 			}
 		case "module":
@@ -1670,7 +1773,7 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 					if name.Lexeme == "self" && start < len(significant) && significant[start].Lexeme == "." {
 						start += 2
 					}
-					collectTypeParameters(significant, start, known)
+					collectTypeParameters(significant, start, known, locals)
 					collectParameters(significant, start, known, locals)
 				}
 			}
@@ -1710,7 +1813,7 @@ func matchingCallOpen(tokens []token.Token, close int) int {
 	return -1
 }
 
-func collectTypeParameters(tokens []token.Token, start int, symbols map[string]Symbol) {
+func collectTypeParameters(tokens []token.Token, start int, symbols map[string]Symbol, locals map[string]bool) {
 	if start >= len(tokens) || tokens[start].Lexeme != "<" {
 		return
 	}
@@ -1720,6 +1823,7 @@ func collectTypeParameters(tokens []token.Token, start int, symbols map[string]S
 		}
 		name := tokens[index].Lexeme
 		symbols[name] = Symbol{Name: name, Kind: CompletionType, Detail: "type parameter", Type: types.FromName(name)}
+		locals[name] = true
 	}
 }
 

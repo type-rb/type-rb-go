@@ -4355,6 +4355,7 @@
     "kind": "structured contract",
     "source": "internal/lsp/types.go",
     "members": [
+      "context: struct {\n\tOnly []string `json:\"only\"`\n}",
       "range: rangeValue",
       "textDocument: textDocumentIdentifier"
     ]
@@ -4413,6 +4414,14 @@
     "source": "internal/lsp/types.go",
     "members": [
       "triggerCharacters: []string"
+    ]
+  },
+  {
+    "id": "protocol:internal/lsp/types.go:completionParams",
+    "kind": "structured contract",
+    "source": "internal/lsp/types.go",
+    "members": [
+      "context: struct {\n\tTriggerKind      int    `json:\"triggerKind\"`\n\tTriggerCharacter string `json:\"triggerCharacter\"`\n}"
     ]
   },
   {
@@ -6927,6 +6936,7 @@
       "TestReplMarksDirectMutableBindingResultsAcrossModes (internal/cli/cli_test.go)",
       "TestReplModeFlagOverridesProjectMode (internal/cli/cli_test.go)",
       "TestReplModeFlagWorksWithoutProjectConfiguration (internal/cli/cli_test.go)",
+      "TestReplNamedAliasesReserveStandardBindings (internal/cli/cli_test.go)",
       "TestReplNarrowsNullableBindingsAcrossModes (internal/cli/cli_test.go)",
       "TestReplORMConformanceAcrossModesAndDatabases (internal/cli/orm_repl_conformance_test.go)",
       "TestReplORMNullableAssociationsDoNotMatchNullKeys (internal/cli/orm_association_write_test.go)",
@@ -7586,6 +7596,7 @@
       "TestLocalGenericAliasReapplicationFollowsImportedTypeArgumentInRubyAndTypeScript (internal/compiler/effect_identity_test.go)",
       "TestLocalInterfaceAliasSharesEffectABIAcrossBackends (internal/compiler/effect_identity_test.go)",
       "TestMatchingRangeElementsCompileAcrossModes (internal/compiler/range_type_test.go)",
+      "TestMissingMemberHighlightsOnlyTheAuthoredName (internal/compiler/compiler_test.go)",
       "TestModeAloneNeverRelaxesPortableLanguageRules (internal/compiler/compiler_test.go)",
       "TestModuleCallKeepsDispatchIdentityWhenTypeAliasUsesSameName (internal/compiler/declaration_identity_test.go)",
       "TestModuleLeafDoesNotHideNestedClassReceiverInRubyAndTypeScript (internal/compiler/effect_identity_test.go)",
@@ -7966,12 +7977,14 @@
       "TestTypedJSONRecordCodecsLowerAcrossBackends (internal/compiler/imports_test.go)",
       "TestTypedJSONRecordCodecsReportDiagnosticsAcrossBackends (internal/compiler/imports_test.go)",
       "TestTypedJSONUsesNewtypeRepresentationsAcrossBackends (internal/compiler/newtype_test.go)",
+      "TestUnboundDeclarationRootsAreDiagnosedAtTheirUse (internal/compiler/compiler_test.go)",
       "TestUndeclaredValueIdentifiersAreReportedBeforeDependentOperatorsAcrossModes (internal/compiler/compiler_test.go)",
       "TestUnicodePackageDiagnosticsAreModeIndependent (internal/compiler/imports_test.go)",
       "TestUnionDataMemberUsesSafeCommonTypeAcrossModes (internal/compiler/compiler_test.go)",
       "TestUnionIndexRequiresNarrowingAcrossModes (internal/compiler/union_index_test.go)",
       "TestUnionPrivateFieldsAreCheckedBeforeMemberProjection (internal/compiler/union_member_visibility_test.go)",
       "TestUnionTypesInferAndNarrowAcrossBackends (internal/compiler/compiler_test.go)",
+      "TestUnknownModuleMembersAreReportedAcrossModes (internal/compiler/compiler_test.go)",
       "TestUnknownTypeNamesAreRejectedAcrossModes (internal/compiler/type_names_test.go)",
       "TestUnrelatedFileAndDirClassesRemainValidSuperclassesAcrossPortableBackends (internal/compiler/opaque_inheritance_test.go)",
       "TestUnrelatedFileDoesNotReceiveScopedFileMethods (internal/compiler/filesystem_scoped_test.go)",
@@ -7998,6 +8011,10 @@
     "source": "internal/compilerservice",
     "members": [
       "TestEquivalentPackageAliasesRequireTheSameKeys (internal/compilerservice/service_test.go)",
+      "TestImportCandidatesTrackCurrentExportsDuringErrors (internal/compilerservice/service_test.go)",
+      "TestIncompleteProjectExcludesNonProjectAndTestSources (internal/compilerservice/service_test.go)",
+      "TestMemberImportsUseCurrentProjectTypesAndAliases (internal/compilerservice/service_test.go)",
+      "TestPendingImportsFollowRequestingModuleAndRootConflicts (internal/compilerservice/service_test.go)",
       "TestProjectImportCandidatesExcludeNonProjectArtifacts (internal/compilerservice/service_test.go)",
       "TestServiceAddsAndRemovesNewDocumentOverlays (internal/compilerservice/service_test.go)",
       "TestServiceAnalyzeOnceRejectsObsoleteGeneration (internal/compilerservice/service_test.go)",
@@ -8012,6 +8029,7 @@
       "TestServiceTracksWorkspaceDocumentsBeneathOpenOverlays (internal/compilerservice/service_test.go)",
       "TestSnapshotImportCandidatesStayLastGoodAndCached (internal/compilerservice/service_test.go)",
       "TestSnapshotSourceIsNormalizedImmutableAndCached (internal/compilerservice/service_test.go)",
+      "TestVerifyImportUsesOneUnsavedGeneration (internal/compilerservice/service_test.go)",
       "TestVerifyRenameUsesOneUnsavedGeneration (internal/compilerservice/service_test.go)"
     ]
   },
@@ -8203,6 +8221,7 @@
       "TestCompleteConstructorsInCheckedSessionImports (internal/languageservice/source_context_test.go)",
       "TestCompleteImportedAndNestedTypesBeforeChecking (internal/languageservice/source_context_test.go)",
       "TestCompleteImportedTypesRespectsOwnership (internal/languageservice/source_context_test.go)",
+      "TestCompleteWithinExplicitImport (internal/languageservice/import_completion_test.go)",
       "TestCompletionAddsCanonicalStandardImport (internal/languageservice/completion_test.go)",
       "TestCompletionAddsPackageImport (internal/languageservice/completion_test.go)",
       "TestCompletionCandidateRepairsAStaleCheckedImport (internal/languageservice/completion_test.go)",
@@ -8254,6 +8273,7 @@
       "TestHoverUsesCheckedIteratorParameterAcrossShadowing (internal/languageservice/semantic_test.go)",
       "TestImplementationsResolveImportedInterfaceMethods (internal/languageservice/semantic_test.go)",
       "TestImplementationsResolveInterfaceTypesAndMethods (internal/languageservice/semantic_test.go)",
+      "TestImportPathDisambiguatesProjectDeclarations (internal/languageservice/import_completion_test.go)",
       "TestImportedCompletionRespectsLocalName (internal/languageservice/source_context_test.go)",
       "TestIterationCompletionInSessionAndEditor (internal/languageservice/iteration_completion_test.go)",
       "TestIterationSignatureHelp (internal/languageservice/iteration_completion_test.go)",
@@ -8261,6 +8281,8 @@
       "TestMemberCompletionFollowsIndexedAndGenericResults (internal/languageservice/source_context_test.go)",
       "TestMemberCompletionUsesCheckedBodyTypes (internal/languageservice/source_context_test.go)",
       "TestMemberCompletionUsesFlowAtTheReceiver (internal/languageservice/iteration_completion_test.go)",
+      "TestMemberImportsThroughReceiverBindings (internal/languageservice/import_completion_test.go)",
+      "TestMissingImportEditPreservesSyntax (internal/languageservice/import_completion_test.go)",
       "TestNamedOnlyBoundaryAppearsInEnumMemberSignatures (internal/languageservice/named_only_test.go)",
       "TestNamedOnlyBoundaryAppearsInSourceSignatures (internal/languageservice/named_only_test.go)",
       "TestORMModelReferencesCompleteWithoutImports (internal/languageservice/orm_reference_test.go)",
@@ -8337,10 +8359,13 @@
       "TestRenameUsesImportedParameterAndRecordIdentity (internal/lsp/checked_rename_test.go)",
       "TestSemanticTokenDataSplitsMultilineSpans (internal/lsp/server_test.go)",
       "TestServerAppliesOrderedIncrementalDocumentChanges (internal/lsp/server_test.go)",
+      "TestServerAutoImportBeforeAnySuccessfulCheck (internal/lsp/server_test.go)",
       "TestServerAutoImportsAnUnambiguousProjectType (internal/lsp/server_test.go)",
       "TestServerBoundsCompletionCandidatesToTheMostRecentModule (internal/lsp/server_test.go)",
       "TestServerClearsStaleDiagnosticsBeforeDeferredAnalysis (internal/lsp/server_test.go)",
       "TestServerCoalescesBackgroundDiagnostics (internal/lsp/server_test.go)",
+      "TestServerCompletesExplicitImports (internal/lsp/server_test.go)",
+      "TestServerCompletesProjectImportsWhileDiagnosticsArePending (internal/lsp/server_test.go)",
       "TestServerDiagnosesAndAutoImportsStandardTypes (internal/lsp/server_test.go)",
       "TestServerDiagnosesUnknownTypesAndCompletesCanonicalNames (internal/lsp/server_test.go)",
       "TestServerDiscoversTestsAndReturnsTestCodeLens (internal/lsp/server_test.go)",
@@ -8350,6 +8375,7 @@
       "TestServerFormattingCanonicalizesOnlyEquivalentIndexImports (internal/lsp/server_test.go)",
       "TestServerHighlightsCheckedReferencesInTheCurrentDocument (internal/lsp/server_test.go)",
       "TestServerIgnoresOpenDocumentsOutsideSourceRoot (internal/lsp/server_test.go)",
+      "TestServerImportQuickFixSelectionAndKinds (internal/lsp/server_test.go)",
       "TestServerNavigatesFromJSXUseToImportedComponentDefinition (internal/lsp/server_test.go)",
       "TestServerNavigatesToImportedTypeAndMemberDefinitions (internal/lsp/server_test.go)",
       "TestServerOffersDiagnosticFixesAsCodeActions (internal/lsp/server_test.go)",
@@ -8756,6 +8782,7 @@
       "TestCompletionAppliesVisibleImportEdit (internal/repl/reader_pty_test.go)",
       "TestCompletionCommitCharactersAreLimitedToExpressionContinuations (internal/repl/input_test.go)",
       "TestCompletionCyclesMethodsAfterDot (internal/repl/reader_pty_test.go)",
+      "TestCompletionImportsRespectAcceptedAliases (internal/repl/input_test.go)",
       "TestCompletionPTYChild (internal/repl/reader_pty_test.go)",
       "TestCompletionRemainsCommittedBeforeTrailingInput (internal/repl/reader_pty_test.go)",
       "TestDisplayReplPath (internal/repl/repl_test.go)",
@@ -8812,6 +8839,7 @@
       "TestHistoryRoundTripsMultilineSubmissions (internal/repl/input_test.go)",
       "TestImplicitMethodDispatchDoesNotExposePrivateMembers (internal/repl/implicit_class_method_test.go)",
       "TestImplicitMethodReceiverSurvivesCaptureAndReplay (internal/repl/implicit_class_method_test.go)",
+      "TestImportAwareTerminalCompletion (internal/repl/reader_pty_test.go)",
       "TestImportedGenericEnumPatternsInTypedIREvaluator (internal/repl/generic_enum_import_test.go)",
       "TestInitializationRetryDoesNotRepeatCompletedSideEffects (internal/repl/module_cycles_test.go)",
       "TestInteractiveAliasedStringBuilderAcrossModes (internal/repl/string_builder_test.go)",

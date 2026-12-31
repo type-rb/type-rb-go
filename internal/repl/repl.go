@@ -46,6 +46,13 @@ type Options struct {
 	language    *languageservice.Service
 }
 
+func (options Options) updateLanguage(compilation *Compilation, source string) {
+	// Only accepted authored input owns imports. The compiler's hidden
+	// prelude and a failed submission must not reserve a user's alias.
+	options.language.SetCandidates(languageservice.WithoutSourceImports(options.Candidates, source))
+	options.language.Update(compilation.Programs, compilation.Session.IR.ModulePath)
+}
+
 func Run(options Options) error {
 	if options.Compile == nil {
 		return errors.New("REPL compiler is not configured")
@@ -65,8 +72,7 @@ func Run(options Options) error {
 		return err
 	}
 	options.language = languageservice.New(options.Mode)
-	options.language.SetCandidates(options.Candidates)
-	options.language.Update(compilation.Programs, compilation.Session.IR.ModulePath)
+	options.updateLanguage(compilation, "")
 
 	if options.Interactive {
 		fmt.Fprintf(options.Stdout, "%s %s\n%s %s\n%s %s\n\n",
@@ -131,7 +137,7 @@ func Run(options Options) error {
 				statementCount = len(authoredStatements(compilation.Session))
 				_ = evaluator.Close()
 				evaluator = nextEvaluator
-				options.language.Update(compilation.Programs, compilation.Session.IR.ModulePath)
+				options.updateLanguage(compilation, source)
 			}
 			continue
 		}
@@ -175,7 +181,7 @@ func Run(options Options) error {
 		source = candidate
 		statementCount = len(authored)
 		compilation = next
-		options.language.Update(compilation.Programs, compilation.Session.IR.ModulePath)
+		options.updateLanguage(compilation, source)
 		if result.Display && result.Value.Type.Kind != types.Void {
 			mutable := ""
 			if result.MutableBinding {

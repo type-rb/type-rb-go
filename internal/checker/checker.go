@@ -6249,6 +6249,11 @@ func (c *Checker) constructorType(typ types.Type) bool {
 	return false
 }
 
+func (c *Checker) invalidMember(member *ast.MemberExpression, message string) types.Type {
+	c.error(member.NameSpan, message)
+	return invalidType()
+}
+
 func (c *Checker) memberKindMismatch(span token.Span, className, memberName string, class bool) {
 	if class {
 		c.error(span, fmt.Sprintf("class %s has no class member %s; %s is an instance member", className, memberName, memberName))
@@ -6452,6 +6457,22 @@ func (c *Checker) unresolvedValueIdentifier(identifier *ast.Identifier, sc *scop
 		return false
 	}
 	return c.resolution.Packages[identifier.Name] == nil
+}
+
+// A capitalized spelling is not enough to obtain a receiver or constant
+// from the target runtime. Transparent aliases can be valid receivers
+// without carrying a nominal declaration of their own.
+func (c *Checker) unresolvedConstant(id *ast.Identifier, sc *scope, typ types.Type) bool {
+	if typ.Kind != types.Named || !typ.Declaration.Empty() || c.generatedSpan(id.Span()) || c.activeTypeParameters[id.Name] > 0 {
+		return false
+	}
+	if _, local := c.localTypeDeclaration(id.Name); local {
+		return false
+	}
+	if _, imported := c.importedTypeAt(id.Name, id.Span()); imported {
+		return false
+	}
+	return c.unresolvedValueIdentifier(id, sc)
 }
 
 func (c *Checker) authoredTypeInScope(name string, sc *scope) (string, bool) {
@@ -6697,6 +6718,9 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				resultPattern := c.enumPattern > 0 && n.Name == "Result" && c.isStandardResult(c.enumPatternType)
 				if (exists && declared.SourceModule != "") || (unboundEnum && !resultPattern) {
 					c.error(n.Span(), fmt.Sprintf("type %s is not declared or imported", n.Name))
+					typ = invalidType()
+				} else if !resultPattern && c.unresolvedConstant(n, sc, typ) {
+					c.error(n.Span(), fmt.Sprintf("name %s is not declared or imported", n.Name))
 					typ = invalidType()
 				}
 			}
@@ -7168,6 +7192,10 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 		c.declarationOwnerReceiver = n.Receiver
 		receiverType := c.checkExpression(n.Receiver, sc)
 		c.declarationOwnerReceiver = previousDeclarationOwnerReceiver
+		if receiverType.Kind == types.Invalid {
+			typ = receiverType
+			break
+		}
 		application, ok := c.resolveGenericApplication(n, sc)
 		if !ok {
 			typ = receiverType
@@ -7240,8 +7268,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 			c.checkMemberVisibility(n, sc)
 			memberType, alternatives, classField, found := c.unionDataMember(dataReceiverType, n.Name)
 			if !found {
-				c.error(n.Span(), fmt.Sprintf("union type %s has no common data member %s", receiverType, n.Name))
-				typ = invalidType()
+				typ = c.invalidMember(n, fmt.Sprintf("union type %s has no common data member %s", receiverType, n.Name))
 			} else {
 				typ = memberType
 				c.result.UnionMemberAccesses[n] = alternatives
@@ -7340,8 +7367,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					typ = c.resolvedBindingType(binding)
 					c.recordReference(n, binding)
 				} else {
-					c.error(n.Span(), fmt.Sprintf("native component %s has no member %s", identifier.Name, n.Name))
-					typ = invalidType()
+					typ = c.invalidMember(n, fmt.Sprintf("native component %s has no member %s", identifier.Name, n.Name))
 				}
 				break
 			}
@@ -7371,7 +7397,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 			}
 			variant, found := enumVariantNamed(variants, n.Name)
 			if !found {
-				c.error(n.Span(), fmt.Sprintf("enum %s has no member %s", receiverType.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("enum %s has no member %s", receiverType.Name, n.Name))
 				break
 			}
 			if variant.Reference != nil {
@@ -7479,46 +7505,52 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				typ = c.resolvedBindingType(binding)
 				c.result.ClassFieldAccesses[n] = exported.Kind == resolver.ClassExport && member.Kind == resolver.ValueExport
 			} else if n.Name != "new" {
-				c.error(n.Span(), fmt.Sprintf("type %s has no member %s", receiverType.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("type %s has no member %s", receiverType.Name, n.Name))
 			}
 		} else if n.Name == "new" && classAccess && c.constructorType(receiverType) {
 			// Constructors are validated against their initialize method or record
 			// fields when the surrounding call expression is checked.
 		} else {
 			if _, exists := c.localMember(receiverType, n.Name, !classAccess, map[string]bool{}); exists {
-				c.memberKindMismatch(n.Span(), receiverType.Name, n.Name, classAccess)
+				c.memberKindMismatch(n.NameSpan, receiverType.Name, n.Name, classAccess)
 			} else if _, exists := c.importedAncestorMember(receiverType.Name, n.Name, !classAccess, map[string]bool{}); exists {
-				c.memberKindMismatch(n.Span(), receiverType.Name, n.Name, classAccess)
+				c.memberKindMismatch(n.NameSpan, receiverType.Name, n.Name, classAccess)
 			} else if _, exists := c.declarationMember(receiverType.Name, n.Name, !classAccess, map[string]bool{}); exists {
-				c.memberKindMismatch(n.Span(), receiverType.Name, n.Name, classAccess)
+				c.memberKindMismatch(n.NameSpan, receiverType.Name, n.Name, classAccess)
+			} else if receiverType.Declaration.Kind == identity.Module && !c.rubyNativeSyntax() {
+				owner := receiverType.Name
+				if root, ok := n.Receiver.(*ast.Identifier); ok {
+					owner = root.Name
+				}
+				typ = c.invalidMember(n, fmt.Sprintf("module %s has no member %s", owner, n.Name))
 			} else if receiverType.Declaration.Kind == identity.Record {
-				c.error(n.Span(), fmt.Sprintf("record %s has no member %s", receiverType.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("record %s has no member %s", receiverType.Name, n.Name))
 			} else if c.enums[receiverType.Name] != nil {
-				c.error(n.Span(), fmt.Sprintf("enum %s has no member %s", receiverType.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("enum %s has no member %s", receiverType.Name, n.Name))
 			} else if c.classes[receiverType.Name] != nil {
 				kind := "instance"
 				if classAccess {
 					kind = "class"
 				}
-				c.error(n.Span(), fmt.Sprintf("class %s has no %s member %s", receiverType.Name, kind, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("class %s has no %s member %s", receiverType.Name, kind, n.Name))
 			} else if imported, exists := c.resolution.ImportedType(receiverType.Name); exists {
 				c.markImportUsed(imported)
 				if imported.Export != nil && imported.Export.UnsupportedFields[n.Name] != "" {
 					c.error(n.Span(), fmt.Sprintf("member %s from native type %s cannot be represented safely: %s; use a TypeRB provider for this package", n.Name, receiverType.Name, imported.Export.UnsupportedFields[n.Name]))
 				} else {
-					c.error(n.Span(), fmt.Sprintf("type %s imported from %s has no member %s", receiverType.Name, imported.Import.Path, n.Name))
+					typ = c.invalidMember(n, fmt.Sprintf("type %s imported from %s has no member %s", receiverType.Name, imported.Import.Path, n.Name))
 				}
 			} else if inferred, exists := c.resolution.InferredType(receiverType.Name); exists {
 				c.markImportUsed(inferred)
 				if inferred.Export != nil && inferred.Export.UnsupportedFields[n.Name] != "" {
 					c.error(n.Span(), fmt.Sprintf("member %s from native type %s cannot be represented safely: %s; use a TypeRB provider for this package", n.Name, receiverType.Name, inferred.Export.UnsupportedFields[n.Name]))
 				} else {
-					c.error(n.Span(), fmt.Sprintf("type %s imported from %s has no member %s", receiverType.Name, inferred.Import.Path, n.Name))
+					typ = c.invalidMember(n, fmt.Sprintf("type %s imported from %s has no member %s", receiverType.Name, inferred.Import.Path, n.Name))
 				}
 			} else if declared, exists := c.declarations().Type(receiverType.Name); exists {
-				c.error(n.Span(), fmt.Sprintf("externally provided type %s has no member %s", declared.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("externally provided type %s has no member %s", declared.Name, n.Name))
 			} else if portableReceiverKind(receiverType.Kind) {
-				c.error(n.Span(), fmt.Sprintf("type %s has no member %s", receiverType, n.Name)+c.nullableFieldHint(n.Receiver))
+				typ = c.invalidMember(n, fmt.Sprintf("type %s has no member %s", receiverType, n.Name)+c.nullableFieldHint(n.Receiver))
 			}
 		}
 	case *ast.CallExpression:
@@ -7803,6 +7835,12 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 		// Their local alias must not replace it with a nominal constructor type.
 		if member, ok := n.Callee.(*ast.MemberExpression); ok && member.Name == "new" && c.result.References[n.Callee].Library == nil {
 			constructorType := c.result.Expressions[member.Receiver]
+			// Do not reconstruct a nominal type from an unresolved name.
+			// Subsequent calls would otherwise report unrelated errors.
+			if constructorType.Kind == types.Invalid {
+				typ = constructorType
+				break
+			}
 			if message := stdlib.OpaqueTypeConstructionMessage(constructorType); message != "" {
 				c.error(n.Span(), message)
 				typ = invalidType()

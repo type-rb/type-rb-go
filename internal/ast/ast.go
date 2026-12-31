@@ -632,6 +632,7 @@ func (*GenericExpression) expressionNode() {}
 
 type MemberExpression struct {
 	Base
+	NameSpan  token.Span
 	Receiver  Expression
 	Name      string
 	Safe      bool

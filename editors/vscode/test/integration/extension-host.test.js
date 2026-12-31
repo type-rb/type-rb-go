@@ -269,6 +269,61 @@ end
 		}
 	});
 
+	test("completes import paths, names and missing imports in an unsaved buffer", async () => {
+		const suffix = "\n\ndef main()\n\tputs(Date.new(2025, 1, 2).year())\nend\n";
+		const dateImport = "import { Date } from trb/std/time";
+		for (const [marked, label, expected] of [
+			["import { Date } from trb/std/^ime" + suffix, "trb/std/time", dateImport + suffix],
+			["import { Da^ } from trb/std/time" + suffix, "Date", dateImport + suffix],
+			["def main()\n\tputs(Date.new(2025, 1, 2).ye^)\nend\n", "year", dateImport + suffix.slice(1)],
+		]) {
+			try {
+				await replaceDocument(document, marked.replace("^", ""));
+				const cursor = document.positionAt(marked.indexOf("^"));
+				const trigger = marked.includes("/^") ? "/" : undefined;
+				let item;
+				await waitFor(async () => {
+					const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", sourceURI, cursor, trigger);
+					item = result?.items.find((candidate) => candidate.label === label && candidate.range);
+					return item !== undefined;
+				}, "completion of " + label);
+				const edit = new vscode.WorkspaceEdit();
+				edit.replace(sourceURI, item.range.replacing ?? item.range, item.insertText);
+				for (const extra of item.additionalTextEdits ?? []) {
+					edit.replace(sourceURI, extra.range, extra.newText);
+				}
+				assert.ok(await vscode.workspace.applyEdit(edit));
+				assert.equal(document.getText(), expected);
+				assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
+			} finally {
+				await replaceDocument(document, originalSource);
+			}
+		}
+	});
+
+	for (const [owner, name, source, change] of [
+		["Process", "Output", "def display(out: Process::Output)\n\tputs(out.stdout)\nend\n\ndef main()\nend\n", "import trb/std/process\n"],
+		["Date", "Date", "def main()\n\tputs(Date.new(2025, 1, 2).year())\nend\n", "import { Date } from trb/std/time\n"],
+	]) {
+		test(`imports ${owner} through a quick fix in the unsaved document`, async () => {
+			try {
+				await replaceDocument(document, source);
+				await waitFor(() => vscode.languages.getDiagnostics(sourceURI).some((item) =>
+					item.message.includes(name)), "missing import for " + owner);
+				const cursor = document.positionAt(source.indexOf(name) + 2);
+				const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider",
+					sourceURI, new vscode.Range(cursor, cursor), vscode.CodeActionKind.QuickFix.value);
+				const fix = actions.find((item) => item.title === "Add import for " + owner);
+				assert.ok(fix?.edit);
+				assert.ok(await vscode.workspace.applyEdit(fix.edit));
+				assert.equal(document.getText(), change + source);
+				await waitFor(() => vscode.languages.getDiagnostics(sourceURI).length === 0, "resolved import");
+				assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
+			} finally {
+				await replaceDocument(document, originalSource);
+			}
+		});
+	}
 	test("publishes and clears diagnostics for unsaved standalone edits", async () => {
 		await replaceDocument(document, "def main()\n\tmissing()\n\treturn\nend\n");
 		await waitFor(

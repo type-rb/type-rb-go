@@ -508,18 +508,24 @@ REPL. The session adds deterministic hidden imports while ordinary project
 source continues to require explicit imports. Completion offers types such as
 `Date` and `Result`, declaration roots such as `Math`, and functions such as
 `md5` in a scratch session. Accepting an import candidate inserts its ordinary
-import visibly into the input. If more than one package exports the same name,
-the menu shows each origin and accepting one inserts the selected import.
+import visibly into the input. A name shared by multiple modules needs an
+explicit path to disambiguate it.
 When the input consists only of that candidate, Tab keeps even a unique match
 as a cancellable selection. Escape, Backspace, or Delete restores the original
 input without confirming the candidate. Enter confirms the selection by
 replacing the editable input with only the import; a later Enter submits that
-import. Typing `.` for a selected declaration root or `(` for a selected
-parameterized function instead confirms the candidate as an expression: the
+import. Typing `.` for a selected type or module, or `(` for a selected
+parameterized function, confirms the candidate as an expression. The
 visible import is prepended, the character is inserted after the candidate,
 and editing continues. Other ordinary characters cancel the selection and edit
 the original input. Completion inside a larger expression keeps the expression
 and prepends its import.
+
+To write the import directly, type `import trb/std/pa` and press Tab to
+complete the path. For a named import, try `import { Date as Day } from
+trb/std/ti`, then Tab and Enter. Enter `Day.new(2025, 1, 2).ye` and press
+Tab to insert `year()`. Only the current name or path changes while you
+are editing an import. Names already imported from that module are omitted.
 
 Project checking does not execute unrelated initializers. The REPL initializes
 the session's explicit and hidden auto-import closures in dependency-first

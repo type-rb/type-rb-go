@@ -1,6 +1,7 @@
 package languageservice
 
 import (
+	"bytes"
 	"slices"
 	"sort"
 	"strconv"
@@ -448,31 +449,92 @@ func BuildProjectImportCandidates(programs []*ir.Program) ProjectImportCandidate
 		importPath := projectImportPath(program.ModulePath, modulePaths)
 		metadata := emptyContext()
 		for _, symbol := range collectSymbols(program.Statements, "", program.SourcePath, &metadata) {
+			if symbol.Name == "main" || privateName(symbol.Name) {
+				continue
+			}
+			attachProjectTypes(&symbol, metadata)
 			byName[symbol.Name] = append(byName[symbol.Name], withImportFromModule(symbol, importPath, program.ModulePath))
 		}
 	}
 	return ProjectImportCandidates{byName: byName}
 }
 
-// ForModule returns names with exactly one origin after declarations from
-// modulePath have been excluded.
+// A module can be imported under a new alias before the next successful
+// check. Retain its own instance members with the candidate, since the
+// requester's shared type table may lack that alias or contain an older type.
+func attachProjectTypes(symbol *Symbol, metadata Context) {
+	if symbol.Kind == CompletionType {
+		name := symbol.Type.Name
+		info := metadata.Types[name]
+		symbol.typeParameters = info.TypeParameters
+		symbol.sourceType = &sourceType{alias: info.AliasTarget, members: metadata.TypeMembers[name]}
+	}
+	for i := range symbol.Members {
+		attachProjectTypes(&symbol.Members[i], metadata)
+	}
+}
+
+// WithSourceChanges refreshes importable names even if a project cannot be
+// checked yet. Retain checked signatures from unchanged files and collect
+// only exports from changed syntax. These never become checked contexts.
+func (c ProjectImportCandidates) WithSourceChanges(previous, current map[string][]byte) ProjectImportCandidates {
+	paths := make(map[string]bool, len(current))
+	unchanged := make(map[string]bool, len(current))
+	for path, source := range current {
+		paths[path] = true
+		prior, ok := previous[path]
+		unchanged[path] = ok && bytes.Equal(prior, source)
+	}
+	result := ProjectImportCandidates{byName: map[string][]Symbol{}}
+	for name, origins := range c.byName {
+		for _, symbol := range origins {
+			module := symbol.Import.ModulePath
+			if !unchanged[module] {
+				continue
+			}
+			// Adding or removing a sibling file can change the short
+			// import path for an unchanged directory index.
+			if path := projectImportPath(module, paths); path != symbol.Import.Path {
+				symbol = withImportFromModule(symbol, path, module)
+			}
+			result.byName[name] = append(result.byName[name], symbol)
+		}
+	}
+	for module, source := range current {
+		if unchanged[module] {
+			continue
+		}
+		program, _ := parser.Parse(source)
+		path := projectImportPath(module, paths)
+		for name, exported := range resolver.CollectExports(program.Statements) {
+			if name == "main" || privateName(name) {
+				continue
+			}
+			symbol := standardExportSymbol(exported)
+			result.byName[name] = append(result.byName[name], withImportFromModule(symbol, path, module))
+		}
+	}
+	return result
+}
+
+// ForModule excludes declarations owned by the requesting module. Only a
+// unique remaining origin is eligible for an automatic import.
 func (c ProjectImportCandidates) ForModule(modulePath string) Context {
 	result := emptyContext()
 	for _, origins := range c.byName {
-		var candidate Symbol
-		count := 0
-		for _, symbol := range origins {
-			if symbol.Import != nil && symbol.Import.ModulePath == modulePath {
-				continue
-			}
-			candidate = symbol
-			count++
+		if modulePath != "" {
+			origins = slices.DeleteFunc(slices.Clone(origins), func(symbol Symbol) bool {
+				return symbol.Import != nil && symbol.Import.ModulePath == modulePath
+			})
 		}
-		if count == 1 {
-			result.Symbols = append(result.Symbols, candidate)
+		if len(origins) == 1 {
+			result.Symbols = append(result.Symbols, origins[0])
+		} else {
+			result.ExplicitImports = append(result.ExplicitImports, origins...)
 		}
 	}
 	sortSymbols(result.Symbols)
+	sortSymbols(result.ExplicitImports)
 	return result
 }
 
@@ -483,8 +545,8 @@ func BuildImportCandidates(programs []*ir.Program, modulePath string) Context {
 }
 
 // StandardImportCandidates returns public portable declarations that can be
-// made visible by inserting one explicit import. Duplicate top-level names are
-// omitted, while package roots retain their qualified member completion.
+// made visible by inserting one explicit import. Duplicate names require a
+// path, while package roots retain their qualified member completion.
 func StandardImportCandidates(mode string) Context {
 	byName := map[string][]Symbol{}
 	for _, definition := range stdlib.PublicPortablePackages(mode) {
@@ -492,40 +554,26 @@ func StandardImportCandidates(mode string) Context {
 			byName[symbol.Name] = append(byName[symbol.Name], withImport(symbol, definition.Path))
 		}
 	}
-	result := emptyContext()
-	for _, origins := range byName {
-		if len(origins) == 1 {
-			result.Symbols = append(result.Symbols, origins[0])
-		}
-	}
-	sortSymbols(result.Symbols)
-	return result
+	return (ProjectImportCandidates{byName: byName}).ForModule("")
 }
 
-// MergeImportCandidateSets keeps only names with one possible source package.
+// MergeImportCandidateSets resolves uniqueness across all candidate sets.
 // Editors must not silently choose between a project and standard declaration.
 func MergeImportCandidateSets(contexts ...Context) Context {
 	byName := map[string][]Symbol{}
 	for _, context := range contexts {
-		for _, symbol := range context.Symbols {
+		for _, symbol := range slices.Concat(context.Symbols, context.ExplicitImports) {
 			byName[symbol.Name] = append(byName[symbol.Name], symbol)
 		}
 	}
-	result := emptyContext()
-	for _, origins := range byName {
-		if len(origins) == 1 {
-			result.Symbols = append(result.Symbols, origins[0])
-		}
-	}
-	sortSymbols(result.Symbols)
-	return result
+	return (ProjectImportCandidates{byName: byName}).ForModule("")
 }
 
 // WithVisibleImports makes existing imports available while an unsaved
 // buffer is waiting for its first successful check. Hover and signature
 // help must never invent an import that the user has not written.
 func WithVisibleImports(current, candidates Context, source string) Context {
-	if len(candidates.Symbols) == 0 || !strings.Contains(source, "import") {
+	if len(candidates.Symbols)+len(candidates.ExplicitImports) == 0 || !strings.Contains(source, "import") {
 		return current
 	}
 	return mergeSourceImports(current, candidates, source, false)
@@ -540,18 +588,31 @@ func MergeImportCandidates(current, candidates Context, source string) Context {
 
 func mergeSourceImports(current, candidates Context, source string, repair bool) Context {
 	visible, imports := sourceVisibility(source)
+	return mergeImportBindings(current, candidates, visible, imports, repair)
+}
+
+func mergeImportBindings(current, candidates Context, visible map[string]bool, imports sourceImports, repair bool) Context {
 	byName := make(map[string]Symbol, len(current.Symbols))
 	for _, symbol := range current.Symbols {
 		byName[symbol.Name] = symbol
 	}
-	for _, symbol := range candidates.Symbols {
+	add := func(symbol Symbol, allowRepair bool) {
 		if name := imports.localName(symbol); name != "" {
-			if _, checked := byName[name]; !checked {
+			// An open project module can change while the checked snapshot
+			// still contains the old declaration under this local name.
+			projectType := symbol.sourceType != nil && !stdlib.IsReservedPath(symbol.Import.Path)
+			if _, checked := byName[name]; !checked || projectType {
 				byName[name] = withoutImport(importedAs(symbol, name))
 			}
-		} else if repair && !visible[symbol.Name] {
+		} else if allowRepair && !visible[symbol.Name] {
 			byName[symbol.Name] = symbol
 		}
+	}
+	for _, symbol := range candidates.Symbols {
+		add(symbol, repair)
+	}
+	for _, symbol := range candidates.ExplicitImports {
+		add(symbol, false)
 	}
 	current.Symbols = make([]Symbol, 0, len(byName))
 	for _, symbol := range byName {
