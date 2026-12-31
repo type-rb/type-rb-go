@@ -7301,6 +7301,7 @@
       "TestCLIRejectsReservedNames (internal/compiler/cli_app_test.go)",
       "TestCLIRejectsUnsupportedRepeatedOptionShapes (internal/compiler/cli_app_test.go)",
       "TestCLIRejectsUnsupportedRootTypeShapes (internal/compiler/cli_app_test.go)",
+      "TestCLIRejectsValuesInventedForADivergingMap (internal/compiler/cli_app_test.go)",
       "TestCLIRootResolvesTransparentRecordAlias (internal/compiler/cli_app_test.go)",
       "TestCLIRunForwardsExecutionScopeToRecordDefaults (internal/compiler/cli_app_test.go)",
       "TestCLIRuntimeIsGeneratedOncePerGoPackage (internal/compiler/cli_app_test.go)",

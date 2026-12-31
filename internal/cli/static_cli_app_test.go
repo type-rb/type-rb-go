@@ -139,6 +139,7 @@ enum Command
 	Direct
 	Evaluation
 	SafeNavigation
+	FailingMap
 	Cleanup(args: CleanupArgs)
 end
 
@@ -165,6 +166,18 @@ def consume(left: String, right: String): String
 	return left + right
 end
 
+def report(items: Array<String>)
+	values := items.map do |item|
+		fail(item)
+	end
+	found: String? := values.find do |_item|
+		true
+	end
+	puts(found)
+	puts(found == nil)
+	puts(values.size())
+end
+
 def main()
 	args := run<AppArgs>(name: "application-failure")
 	case args.command
@@ -175,6 +188,9 @@ def main()
 	when Command::SafeNavigation
 		value := no_consumer()&.take(fail("skipped failure"))
 		puts(value == nil)
+	when Command::FailingMap
+		report([])
+		report(["first", "last"])
 	when Command::Cleanup(cleanup)
 		_result := File.open(Path.new(cleanup.path), mode: FileMode::Write) do |file|
 			try file.write_text("written before failure")
@@ -230,6 +246,10 @@ end
 	status, directStdout, directStderr = run("safe-navigation")
 	if status != 0 || directStdout != "true\n" || directStderr != "" {
 		t.Fatalf("safe-navigation status=%d stdout=%q stderr=%q", status, directStdout, directStderr)
+	}
+	status, directStdout, directStderr = run("failing-map")
+	if status != 1 || directStdout != "nil\ntrue\n0\n" || directStderr != "first\n" {
+		t.Fatalf("failing-map status=%d stdout=%q stderr=%q", status, directStdout, directStderr)
 	}
 	outputPath := filepath.Join(root, "cleanup-output.txt")
 	status, directStdout, directStderr = run("cleanup", outputPath)

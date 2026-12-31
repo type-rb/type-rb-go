@@ -422,6 +422,28 @@ end
 	}
 }
 
+func TestCLIRejectsValuesInventedForADivergingMap(t *testing.T) {
+	for _, test := range []struct {
+		use  string
+		want string
+	}{
+		{"value: Integer := values.find { |_item| true }\nputs(value)", "cannot assign Nil to Integer"},
+		{"value := values.find { |_item| true }\nputs(value)", "cannot infer the type of value from nil alone"},
+		{"item: Any := 42\nvalues.push(item)", "expected Never"},
+		{"item: Any := 42\nvalues.unshift(item)", "expected Never"},
+		{"item: Any := 42\nvalues[0] = item", "cannot assign Any to Never"},
+		{"items: Any := [42]\nputs(values.concat(items))", "expected Array<Never>"},
+	} {
+		source := "import { fail } from trb/cli\ndef main()\nmut values := [\"stop\"].map { |item| fail(item) }\n" + test.use + "\nend\n"
+		_, err := CompileProject([]SourceUnit{{Filename: "main.trb", ModulePath: "main", Package: "main", Source: []byte(source)}}, Options{
+			Mode: "go", Package: "main", ModulePath: "main", GoModule: "example.com/cli-map", SourceRoot: "/project", ProjectRoot: "/project",
+		})
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: error=%v, want %q", test.use, err, test.want)
+		}
+	}
+}
+
 func TestCLIRejectsUnsupportedRepeatedOptionShapes(t *testing.T) {
 	tests := []struct {
 		name  string

@@ -830,6 +830,9 @@ func (g *generator) genericAnySupport() {
 
 func (g *generator) nonNullableToNullableExpr(conversion *ir.Conversion, target types.Type) string {
 	value := g.expr(conversion.Value)
+	if conversion.Value.ExprType().Kind == types.Nil {
+		return "func(any) " + g.goType(target) + " { return nil }(" + value + ")"
+	}
 	base := target
 	base.Nullable = false
 	nullable := target
