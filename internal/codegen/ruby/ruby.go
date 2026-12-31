@@ -1855,7 +1855,7 @@ func rubyParseWithShape(argument string, comments bool, shape string) string {
 	}`
 	syntaxError := errorValue("Syntax", "error.message", `""`, "line", "column")
 	genericError := errorValue("Syntax", "error.message", `""`, "nil", "nil")
-	return "->(source) { begin; require \"json\"; " + strip + convert + "; raw = JSON.parse(source); outcome = catch(:__trb_json_error) { [:ok, convert.call(raw, \"\", " + shape + ")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(outcome[1]); end; rescue JSON::ParserError => error; line_match = error.message.match(/line (\\d+)/); column_match = error.message.match(/column (\\d+)/); line = line_match && line_match[1].to_i; column = column_match && column_match[1].to_i; Result::Err.new(" + syntaxError + "); rescue StandardError => error; Result::Err.new(" + genericError + "); end }.call(" + argument + ")"
+	return "->(source) { begin; require \"json\"; " + strip + convert + "; raw = JSON.parse(source, allow_duplicate_key: true); outcome = catch(:__trb_json_error) { [:ok, convert.call(raw, \"\", " + shape + ")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(outcome[1]); end; rescue JSON::ParserError => error; line_match = error.message.match(/line (\\d+)/); column_match = error.message.match(/column (\\d+)/); line = line_match && line_match[1].to_i; column = column_match && column_match[1].to_i; Result::Err.new(" + syntaxError + "); rescue StandardError => error; Result::Err.new(" + genericError + "); end }.call(" + argument + ")"
 }
 
 func rubyJSONStringify(argument string) string {
