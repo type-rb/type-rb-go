@@ -24,7 +24,7 @@ const DefaultGoVersion = "1.27.5"
 const minimumGoVersion = "1.27"
 
 // DefaultRubyVersion is the current Ruby toolchain supported by TypeRB.
-const DefaultRubyVersion = "4.0.10"
+const DefaultRubyVersion = "4.1.0"
 
 // DefaultTypeScriptVersion pins the TypeScript release used for managed projects.
 const DefaultTypeScriptVersion = "7.0.2"
