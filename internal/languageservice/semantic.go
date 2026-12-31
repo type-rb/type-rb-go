@@ -689,8 +689,11 @@ func activeCallParameter(call *CallInfo, arguments [][]token.Token) int {
 	}
 
 	position := 0
+	used := make(map[string]bool)
 	for _, argument := range arguments[:len(arguments)-1] {
-		if keyword, _ := completionKeywordArgument(argument); keyword == "" {
+		if keyword, _ := completionKeywordArgument(argument); keyword != "" {
+			used[keyword] = true
+		} else {
 			position++
 		}
 	}
@@ -703,6 +706,27 @@ func activeCallParameter(call *CallInfo, arguments [][]token.Token) int {
 			return index
 		}
 		positional++
+	}
+	// At the comma after a named field, show the next unused field.
+	// A partial name can select a later parameter before the colon.
+	prefix := ""
+	if current := arguments[len(arguments)-1]; len(current) == 1 && current[0].Kind == token.Identifier {
+		prefix = current[0].Lexeme
+	}
+	next := -1
+	for i, parameter := range call.Parameters {
+		if !parameter.Keyword || used[parameter.Name] {
+			continue
+		}
+		if strings.HasPrefix(parameter.Name, prefix) {
+			return i
+		}
+		if next < 0 {
+			next = i
+		}
+	}
+	if next >= 0 {
+		return next
 	}
 	return min(position, len(call.Parameters)-1)
 }

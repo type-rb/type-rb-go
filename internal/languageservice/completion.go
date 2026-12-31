@@ -792,6 +792,11 @@ func memberSymbols(receiver, marker string, request CompletionRequest, at int) [
 		if symbol.Type.Kind != "" {
 			members = append(members, receiverMembers(symbol.Type, request.Context)...)
 		}
+		if symbol.Import != nil {
+			for i := range members {
+				members[i].Import = symbol.Import
+			}
+		}
 		return members
 	}
 	return nil
@@ -1058,6 +1063,9 @@ func completionAccess(receiver Symbol, marker, name string, context Context) (Sy
 		receiver.Type.Nullable = false
 	}
 	member, ok := completionMember(receiver, name, context)
+	if ok && receiver.Import != nil {
+		member.Import = receiver.Import
+	}
 	if safe && ok && member.Type.Kind != types.Void {
 		member.Type.Nullable = true
 	}
@@ -1072,7 +1080,7 @@ func completionMember(receiver Symbol, name string, context Context) (Symbol, bo
 			}
 		}
 	}
-	if receiver.Type.Kind != "" {
+	if receiver.Kind != CompletionType && receiver.Kind != CompletionModule && receiver.Type.Kind != "" {
 		if member, ok := resolveReceiverMember(receiver.Type, name, context, map[string]bool{}); ok {
 			return member, true
 		}
@@ -1103,16 +1111,27 @@ func receiverMembersSeen(receiver types.Type, context Context, seen map[string]b
 }
 
 func directReceiverMembers(receiver types.Type, context Context) []Symbol {
-	result := append([]Symbol(nil), context.TypeMembers[receiver.Name]...)
-	if len(result) == 0 && strings.Contains(receiver.Name, "::") {
-		parts := strings.Split(receiver.Name, "::")
-		result = append(result, context.TypeMembers[parts[len(parts)-1]]...)
+	info := context.Types[receiver.Name]
+	members := context.TypeMembers[receiver.Name]
+	if receiver.Kind == types.Named {
+		declaration := visibleType(context, receiver.Name)
+		if receiver.Declaration.Empty() {
+			receiver.Declaration = declaration.Type.Declaration
+		}
+		if len(members) == 0 && declaration.sourceType != nil {
+			members = declaration.sourceType.members
+			info.TypeParameters = declaration.typeParameters
+		}
 	}
-	if info, ok := context.Types[receiver.Name]; ok && len(info.TypeParameters) > 0 {
+	result := slices.Clone(members)
+	if len(info.TypeParameters) > 0 {
 		result = instantiateSymbols(result, info.TypeParameters, receiver.Args)
 	}
 	for _, method := range stdlib.ReceiverMethods(receiver) {
 		symbol := standardLibrarySymbol(method)
+		if owner := receiver.Declaration.Name; owner != "" && owner != receiver.Name {
+			symbol.Type = localizeType(symbol.Type, owner, receiver.Name)
+		}
 		symbol.Kind = CompletionMethod
 		// Receiver type arguments have already specialized the contract, so
 		// callers never author explicit type arguments for a receiver method.
@@ -1199,12 +1218,14 @@ func resolveReceiverMember(receiver types.Type, name string, context Context, se
 }
 
 func aliasTarget(receiver types.Type, context Context) (types.Type, bool) {
-	info, ok := context.Types[receiver.Name]
-	if !ok && strings.Contains(receiver.Name, "::") {
-		parts := strings.Split(receiver.Name, "::")
-		info, ok = context.Types[parts[len(parts)-1]]
+	info, known := context.Types[receiver.Name]
+	if !known && receiver.Kind == types.Named {
+		declaration := visibleType(context, receiver.Name)
+		if declaration.sourceType != nil {
+			info = TypeInfo{TypeParameters: declaration.typeParameters, AliasTarget: declaration.sourceType.alias}
+		}
 	}
-	if !ok || info.AliasTarget == nil {
+	if info.AliasTarget == nil {
 		return types.Type{}, false
 	}
 	target := substituteCompletionType(*info.AliasTarget, completionTypeSubstitutions(info.TypeParameters, receiver.Args))
@@ -1327,12 +1348,17 @@ func completionFromSymbol(symbol Symbol, replacement OffsetRange, source string)
 		insertText += "()"
 	}
 	item := CompletionItem{Label: symbol.Name, InsertText: insertText, Kind: symbol.Kind, Detail: symbol.Detail, Replacement: replacement}
-	if symbol.Import != nil {
-		if edit, ok := autoImportEdit(source, *symbol.Import); ok {
-			item.AdditionalEdits = []TextEdit{edit}
+	item.AdditionalEdits = importEdits(source, symbol.Import)
+	return item
+}
+
+func importEdits(source string, required *Import) []TextEdit {
+	if required != nil {
+		if edit, ok := autoImportEdit(source, *required); ok {
+			return []TextEdit{edit}
 		}
 	}
-	return item
+	return nil
 }
 
 func autoImportEdit(source string, required Import) (TextEdit, bool) {

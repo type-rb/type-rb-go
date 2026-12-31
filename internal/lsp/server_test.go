@@ -2282,6 +2282,10 @@ func TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis(t *testing.T) {
 		active               int
 	}{
 		{"bare", "import trb/std/math\ndef main()\n Math.pow(2.0, ", "pow", 1},
+		{"aliased class", "import { Date as Day } from trb/std/time\ndef main()\n Day.new(2025, ", "new", 1},
+		{"nested record", "import { Process as Runner } from trb/std/process\ndef main()\n Runner::Output.new(status: 0, ", "new", 1},
+		{"out of order", "import trb/std/process\ndef main()\n Process.Output.new(stdout: \"ok\", ", "new", 0},
+		{"partial name", "import trb/std/process\ndef main()\n Process::Output.new(stdout: \"ok\", stde", "new", 2},
 		{"named alias", "import { Result as Outcome } from trb/std/result\ndef main()\n Outcome<Integer, String>::Ok(", "Ok", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

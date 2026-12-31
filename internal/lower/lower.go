@@ -1249,6 +1249,11 @@ func (l *lowerer) expressionWithoutConversion(node ast.Expression) ir.Expression
 				target = application.Receiver
 				typeArguments = append(typeArguments, application.Arguments...)
 			}
+			if member, ok := target.(*ir.Member); ok && member.Declaration == construction.Declaration {
+				// Construction selects a declaration. Backends must not
+				// evaluate its module as an ordinary receiver.
+				member.Namespace = true
+			}
 			if construction.ResolvedType.Kind == types.Named {
 				resolved := construction.ResolvedType
 				name := resolved.Name

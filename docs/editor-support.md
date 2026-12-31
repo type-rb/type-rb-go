@@ -51,6 +51,17 @@ completion after `Proc` or after `Process::`. The type list uses the local
 name of an imported module and omits its methods. In an expression,
 `Process.` still offers calls such as `argv()`.
 
+After `import { Process as Runner } from trb/std/process`, try
+`Runner::Output.new(stdo` to complete the `stdout: ` field. Signature help
+tracks the remaining fields even when you pass them out of order. The
+constructor also accepts `Runner.Output.new(...)` in expressions. Use
+`Runner::Output` in a type annotation.
+
+For a class, enter `import { Date as Day } from trb/std/time` and try
+`Day.new(2025, 1, 2).add_days(1).ye`. Completion inserts `year()` and
+keeps the existing import. When an unambiguous declaration is still
+missing, accepting a method or field completion can add its import.
+
 ## Finding references and renaming
 
 Use **Find All References** or **Rename Symbol** on a declaration or a use.

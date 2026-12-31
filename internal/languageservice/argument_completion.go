@@ -27,6 +27,11 @@ func argumentLabels(request CompletionRequest, replacement OffsetRange) []Comple
 	if len(preceding[len(preceding)-1]) != 0 {
 		return nil
 	}
+	if open >= 3 && (tokens[open-2].Lexeme == "." || tokens[open-2].Lexeme == "::") {
+		end := tokens[open-2].Span.Start.Offset
+		receiver := request.Source[receiverStart(request.Source, end):end]
+		request.Context = memberCandidateContext(request.Context, request.Candidates, request.Source, receiver, request.RepairImports)
+	}
 	callee, ok := completionCallSymbol(tokens, open, request)
 	if !ok || callee.Call == nil {
 		return nil
@@ -50,6 +55,7 @@ func argumentLabels(request CompletionRequest, replacement OffsetRange) []Comple
 			positional++
 		}
 	}
+	edits := importEdits(request.Source, callee.Import)
 	var result []CompletionItem
 	for _, param := range callee.Call.Parameters {
 		if !param.Keyword {
@@ -68,7 +74,7 @@ func argumentLabels(request CompletionRequest, replacement OffsetRange) []Comple
 			insertion += ": "
 		}
 		result = append(result, CompletionItem{Kind: CompletionParameter, Label: param.Name + ":",
-			Detail: param.Label, InsertText: insertion, Replacement: replacement})
+			Detail: param.Label, InsertText: insertion, Replacement: replacement, AdditionalEdits: edits})
 	}
 	return result
 }

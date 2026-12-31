@@ -7198,6 +7198,10 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 		if !n.Namespace {
 			receiverType = c.requireValueExpression(n.Receiver, receiverType, "be used as a member receiver")
 		}
+		// A module may select a record with either separator in a
+		// constructor expression. Only declarations can supply the type.
+		owner := receiverType.Declaration
+		moduleMember := !n.Safe && owner.Kind == identity.Module
 		if n.Namespace {
 			if declaration := c.authoredModuleInScope(expressionTypeName(n), sc); !declaration.Empty() {
 				typ = types.FromName(declaration.LeafName())
@@ -7205,7 +7209,10 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				c.result.ExpressionDeclarations[n] = declaration
 				break
 			}
-			if declaration, authored := c.authoredTypeIdentityInScope(expressionTypeName(n), sc); authored {
+		}
+		if n.Namespace || moduleMember {
+			declaration, authored := c.authoredTypeIdentityInScope(expressionTypeName(n), sc)
+			if authored && (n.Namespace || isModuleRecord(owner, n.Name, declaration)) {
 				typ = types.FromName(declaration.LeafName())
 				typ.Declaration = declaration
 				c.result.ExpressionDeclarations[n] = declaration
@@ -7293,7 +7300,10 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					break
 				}
 			}
-			if binding, exists := c.resolution.TypeMemberIdentity(receiverType.Declaration, n.Name); exists && binding.Export != nil && binding.Member == nil {
+		}
+		if n.Namespace || moduleMember {
+			binding, exists := c.resolution.TypeMemberIdentity(owner, n.Name)
+			if exists && binding.Export != nil && binding.Member == nil && (n.Namespace || binding.Export.Kind == resolver.RecordExport) {
 				typ = c.resolvedBindingType(binding)
 				c.recordReference(n, binding)
 				break
@@ -7860,7 +7870,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 						}
 					}
 				case *ast.MemberExpression:
-					if receiver.Namespace {
+					if receiver.Namespace || c.moduleRecordSelection(receiver) {
 						if binding, imported := c.result.References[receiver]; imported && binding.Export != nil {
 							typ = c.resolvedBindingType(binding)
 							if binding.Export.Kind == resolver.RecordExport {
@@ -8136,6 +8146,15 @@ func declarationExportOwnsMembers(binding resolver.Binding) bool {
 	}
 }
 
+func isModuleRecord(owner identity.Declaration, name string, declaration identity.Declaration) bool {
+	return owner.Kind == identity.Module && declaration.Kind == identity.Record &&
+		declaration.Module == owner.Module && declaration.Name == identity.Qualify(owner.Name, name)
+}
+
+func (c *Checker) moduleRecordSelection(member *ast.MemberExpression) bool {
+	return !member.Safe && isModuleRecord(c.result.Expressions[member.Receiver].Declaration, member.Name, c.result.ExpressionDeclarations[member])
+}
+
 func (c *Checker) declarationOwnerExpression(expression ast.Expression, sc *scope) bool {
 	switch node := expression.(type) {
 	case *ast.GenericExpression:
@@ -8155,6 +8174,9 @@ func (c *Checker) declarationOwnerExpression(expression ast.Expression, sc *scop
 		}
 		return c.declarationTypeVisible(node.Name)
 	case *ast.MemberExpression:
+		if c.moduleRecordSelection(node) {
+			return true
+		}
 		if !node.Namespace {
 			return false
 		}

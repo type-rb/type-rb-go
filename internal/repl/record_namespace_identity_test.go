@@ -41,3 +41,34 @@ puts(second.copy)
 		})
 	}
 }
+
+func TestDottedRecordConstructorsInSession(t *testing.T) {
+	const input = `import { Process as Runner } from trb/std/process
+module Rows
+record Output
+stdout: String
+end
+end
+puts(Runner.Output.new(stdout: "imported", stderr: "", success: true, status: 0).stdout)
+puts(Rows.Output.new(stdout: "local").stdout)
+`
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			session, err := conditionalSessionCompiler(mode)(input, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			evaluator := NewEvaluator(&out, mode)
+			t.Cleanup(func() { _ = evaluator.Close() })
+			program := session.Session.IR
+			if err := evaluator.LoadProject(session.Programs, program.ModulePath); err != nil {
+				t.Fatal(err)
+			}
+			evaluator.LoadDefinitions(program)
+			if _, err := evaluator.Evaluate(program.Statements, program.ModulePath); err != nil || out.String() != "imported\nlocal\n" {
+				t.Fatalf("REPL: err=%v stdout=%q", err, out.String())
+			}
+		})
+	}
+}
