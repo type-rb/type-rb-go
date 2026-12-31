@@ -5210,7 +5210,10 @@ func (c *Checker) recordAssignableConversion(expression ast.Expression, target, 
 		c.result.Conversions[expression] = target
 		return
 	}
-	if expression != nil && target.Nullable && !actual.Nullable && actual.Kind != types.Nil {
+	if expression != nil && target.Nullable && !actual.Nullable {
+		if literal, ok := expression.(*ast.Literal); ok && literal.Kind == ast.NilLiteral {
+			return
+		}
 		c.result.Conversions[expression] = target
 		return
 	}
@@ -7122,8 +7125,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					if n.Operation == "select" {
 						typ = types.Type{Kind: types.Array, Name: "Array", Args: []types.Type{elementType}}
 					} else if n.Operation == "find" {
-						typ = elementType
-						typ.Nullable = true
+						typ = optionalResultType(elementType)
 					} else if n.Operation == "find_index" {
 						typ = types.FromName("Integer")
 						typ.Nullable = true
@@ -8237,6 +8239,12 @@ func safeNavigationResultType(result, receiver types.Type) types.Type {
 	if !receiver.Nullable {
 		return result
 	}
+	return optionalResultType(result)
+}
+
+// A search or a safe call can complete with no value even when its
+// successful path cannot return. Only nil is reachable in that case.
+func optionalResultType(result types.Type) types.Type {
 	switch result.Kind {
 	case types.Invalid, types.Void, types.Nil:
 		return result
@@ -9137,9 +9145,6 @@ func (c *Checker) checkNativeCallResultBridge(call *ast.CallExpression, returned
 }
 
 func libraryAssignable(expected, actual types.Type) bool {
-	if expected.Kind == types.Any || actual.Kind == types.Any || expected.Kind == types.Invalid || actual.Kind == types.Invalid {
-		return true
-	}
 	if expected.Kind == types.Array && actual.Kind == types.Array {
 		if len(expected.Args) == 0 || len(actual.Args) == 0 {
 			return true
