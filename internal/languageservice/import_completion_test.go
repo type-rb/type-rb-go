@@ -106,6 +106,58 @@ func TestImportPathDisambiguatesProjectDeclarations(t *testing.T) {
 	}
 }
 
+func TestMemberImportsThroughReceiverBindings(t *testing.T) {
+	const timeImport = "import { Date } from trb/std/time\n"
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		candidates := languageservice.StandardImportCandidates(mode)
+		for _, tc := range []struct{ source, label, insert, extra string }{
+			{"def show(day: Date)\n puts(day.ye^)\nend", "year", "year()", timeImport},
+			{"alias Birthday = Date\ndef show(day: Birthday)\n puts(day.ye^)\nend", "year", "year()", timeImport},
+			{"def show(day: Date?)\n puts(day&.ye^)\nend", "year", "year()", timeImport},
+			{"def show(day: Date?)\n if day != nil\n  puts(day.ye^)\n end\nend", "year", "year()", timeImport},
+			{"def show(x: Process::Output)\n puts((true ? x : x).stdo^)\nend", "stdout", "stdout", "import trb/std/process\n"},
+			{"def show(days: Array<Date>)\n puts(days[0].ye^)\nend", "year", "year()", timeImport},
+			{"def show(days: Array<Date>)\n days.map { |day| day.ye^ }\nend", "year", "year()", timeImport},
+			{"def show(out: Process::Output)\n puts(out.stdo^)\nend", "stdout", "stdout", "import trb/std/process\n"},
+			{"def main()\n d := Date.new(2025, 1, 2)\n day := d\n puts(day.ye^)\nend", "year", "year()", timeImport},
+			{"def show(day: Date)\n puts(day.year().to_s().upc^)\nend", "upcase", "upcase()", timeImport},
+			{"def today(): Date\n return Date.new(2025, 1, 2)\nend\ndef main()\n puts(today().ye^)\nend", "year", "year()", timeImport},
+			{"def show(day: Date)\n puts(\"🍎 #{day.ye^}\")\nend", "year", "year()", timeImport},
+			{"def show(day: Date, name: String)\n puts(name.upc^)\nend", "upcase", "upcase()", ""},
+			{"def show(day: Date)\n [\"Ada\"].map { |day| day.upc^ }\nend", "upcase", "upcase()", ""},
+			{"import { Date as Day } from trb/std/time\ndef show(d: Day)\n puts(d.ye^)\nend", "year", "year()", ""},
+			{"import trb/std/process\ndef show(out: Process::Output)\n puts(out.stdo^)\nend", "stdout", "stdout", ""},
+		} {
+			items := completeImportAt(t, tc.source, mode, candidates)
+			item, ok := findCompletion(items, tc.label)
+			if !ok || item.InsertText != tc.insert {
+				t.Errorf("%s %q: want %s, got %v", mode, tc.source, tc.insert, labels(items))
+				continue
+			}
+			if tc.extra == "" {
+				if len(item.AdditionalEdits) != 0 {
+					t.Errorf("%s %q: unexpected imports: %v", mode, tc.source, item.AdditionalEdits)
+				}
+			} else if len(item.AdditionalEdits) != 1 || item.AdditionalEdits[0] != (languageservice.TextEdit{NewText: tc.extra}) {
+				t.Errorf("%s %q: edits=%v, want %q", mode, tc.source, item.AdditionalEdits, tc.extra)
+			}
+		}
+		for _, source := range []string{
+			"import { Date as Day } from trb/std/time\ndef show(day: Date)\n puts(day.ye^)\nend",
+			"def show(day: Date)\n [1].map { |day| day.ye^ }\nend",
+			"def show(day: Date?)\n puts(day.ye^)\nend",
+			"def show<Date>(day: Date)\n puts(day.ye^)\nend",
+			"def show<Date>(days: Array<Date>)\n puts(days[0].ye^)\nend",
+			"def show<Date>(day: Date)\n Date.new(2025, 1, 2).ye^\nend",
+			"record Date\n stamp: Integer\nend\ndef show(day: Date)\n puts(day.ye^)\nend",
+		} {
+			if _, ok := findCompletion(completeImportAt(t, source, mode, candidates), "year"); ok {
+				t.Errorf("%s %q: completed a hidden or shadowed Date", mode, source)
+			}
+		}
+	}
+}
+
 func TestMissingImportEditPreservesSyntax(t *testing.T) {
 	candidates := languageservice.StandardImportCandidates("go")
 	for _, tc := range []struct{ before, after string }{

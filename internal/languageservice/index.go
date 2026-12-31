@@ -452,10 +452,26 @@ func BuildProjectImportCandidates(programs []*ir.Program) ProjectImportCandidate
 			if symbol.Name == "main" || privateName(symbol.Name) {
 				continue
 			}
+			attachProjectTypes(&symbol, metadata)
 			byName[symbol.Name] = append(byName[symbol.Name], withImportFromModule(symbol, importPath, program.ModulePath))
 		}
 	}
 	return ProjectImportCandidates{byName: byName}
+}
+
+// A module can be imported under a new alias before the next successful
+// check. Retain its own instance members with the candidate, since the
+// requester's shared type table may lack that alias or contain an older type.
+func attachProjectTypes(symbol *Symbol, metadata Context) {
+	if symbol.Kind == CompletionType {
+		name := symbol.Type.Name
+		info := metadata.Types[name]
+		symbol.typeParameters = info.TypeParameters
+		symbol.sourceType = &sourceType{alias: info.AliasTarget, members: metadata.TypeMembers[name]}
+	}
+	for i := range symbol.Members {
+		attachProjectTypes(&symbol.Members[i], metadata)
+	}
 }
 
 // WithSourceChanges refreshes importable names even if a project cannot be
@@ -572,13 +588,20 @@ func MergeImportCandidates(current, candidates Context, source string) Context {
 
 func mergeSourceImports(current, candidates Context, source string, repair bool) Context {
 	visible, imports := sourceVisibility(source)
+	return mergeImportBindings(current, candidates, visible, imports, repair)
+}
+
+func mergeImportBindings(current, candidates Context, visible map[string]bool, imports sourceImports, repair bool) Context {
 	byName := make(map[string]Symbol, len(current.Symbols))
 	for _, symbol := range current.Symbols {
 		byName[symbol.Name] = symbol
 	}
 	add := func(symbol Symbol, allowRepair bool) {
 		if name := imports.localName(symbol); name != "" {
-			if _, checked := byName[name]; !checked {
+			// An open project module can change while the checked snapshot
+			// still contains the old declaration under this local name.
+			projectType := symbol.sourceType != nil && !stdlib.IsReservedPath(symbol.Import.Path)
+			if _, checked := byName[name]; !checked || projectType {
 				byName[name] = withoutImport(importedAs(symbol, name))
 			}
 		} else if allowRepair && !visible[symbol.Name] {

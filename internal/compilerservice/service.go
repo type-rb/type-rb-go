@@ -6,6 +6,7 @@ package compilerservice
 import (
 	"bytes"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/type-rb/type-rb-go/internal/compiler"
@@ -253,6 +254,7 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 		imports = buildProjectImportCandidates(artifacts)
 		stale = false
 	} else {
+		removeConflictingImportRoots(sources)
 		imports = lastImports.WithSourceChanges(lastSources, sources)
 	}
 	result = Snapshot{
@@ -273,6 +275,23 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 	s.imports, s.importSources = imports, sources
 	s.snapshot = &result
 	return result, true
+}
+
+// A file and its directory index cannot share an import root. Keep both
+// out of the fallback index (including its source snapshot) so that an
+// unchanged peer will be reindexed when the conflict disappears.
+func removeConflictingImportRoots(sources map[string][]byte) {
+	var conflicts []string
+	for path := range sources {
+		if root, ok := strings.CutSuffix(path, "/index"); ok {
+			if _, exists := sources[root]; exists {
+				conflicts = append(conflicts, root, path)
+			}
+		}
+	}
+	for _, path := range conflicts {
+		delete(sources, path)
+	}
 }
 
 func (s *Service) currentUnitsLocked() []compiler.SourceUnit {

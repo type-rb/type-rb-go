@@ -466,13 +466,18 @@ func TestImportCandidatesTrackCurrentExportsDuringErrors(t *testing.T) {
 	if !hasImportCandidate(first.ImportCandidates("main"), "Greeting", "lib") {
 		t.Fatal("refresh mutated the earlier snapshot")
 	}
+	service.SetDocument(compiler.SourceUnit{Filename: "other.trb", ModulePath: "other", Source: []byte("record Public\nend\n")})
 	unit := compiler.SourceUnit{Filename: "lib.trb", ModulePath: "lib", Source: []byte("record Other\nend\n")}
 	service.SetDocument(unit)
 	shadowed := service.Analyze().ImportCandidates("main")
-	if !hasImportCandidate(shadowed, "Message", "lib/index") || !hasImportCandidate(shadowed, "Other", "lib") {
-		t.Fatalf("incorrect paths when lib.trb shadows lib/index.trb: %+v", shadowed.Symbols)
+	if !hasImportCandidate(shadowed, "Public", "other") || hasImportCandidate(shadowed, "Message", "") || hasImportCandidate(shadowed, "Other", "") || len(shadowed.ExplicitImports) != 0 {
+		t.Fatalf("import candidates for conflicting module roots: %+v", shadowed)
 	}
 	service.CloseDocument(unit.Filename)
+	recovered := service.Analyze().ImportCandidates("main")
+	if !hasImportCandidate(recovered, "Message", "lib") || hasImportCandidate(recovered, "Other", "") {
+		t.Fatalf("missing unchanged index after resolving conflict: %+v", recovered.Symbols)
+	}
 	service.CloseDocument(helper.Filename)
 	restored := service.Analyze().ImportCandidates("main")
 	if !hasImportCandidate(restored, "Greeting", "lib") || hasImportCandidate(restored, "Message", "") || hasImportCandidate(restored, "Other", "") {
@@ -482,6 +487,68 @@ func TestImportCandidatesTrackCurrentExportsDuringErrors(t *testing.T) {
 	if hasImportCandidate(service.Analyze().ImportCandidates("main"), "Greeting", "") {
 		t.Fatal("removed module retained its exports")
 	}
+}
+
+func TestMemberImportsUseCurrentProjectTypesAndAliases(t *testing.T) {
+	helper := compiler.SourceUnit{Filename: "models/index.trb", ModulePath: "models/index", Source: []byte("record Person\n name: String\nend\n")}
+	main := compiler.SourceUnit{Filename: "main.trb", ModulePath: "main", Source: []byte("def main()\nend\n")}
+	service := New([]compiler.SourceUnit{main, helper}, compiler.Options{Mode: "typescript"})
+	if checked := service.Analyze(); checked.HasErrors() {
+		t.Fatal(checked.Diagnostics)
+	}
+	const personImport = "import { Person } from models\n"
+	check := func(source, want, reject, extra string) {
+		t.Helper()
+		before, after, _ := strings.Cut(source, "^")
+		main.Source = []byte(before + after)
+		service.SetDocument(main)
+		snapshot := service.Analyze()
+		current, _ := snapshot.Context("main")
+		items := languageservice.Complete(languageservice.CompletionRequest{
+			Source: string(main.Source), Cursor: len(before), Mode: "typescript", RepairImports: true,
+			Context: current, Candidates: snapshot.ImportCandidates("main"),
+		})
+		var found int
+		for _, item := range items {
+			if item.Label == reject {
+				t.Errorf("%q: stale field %s", source, item.Label)
+			}
+			if item.Label != want {
+				continue
+			}
+			found++
+			if extra == "" {
+				if len(item.AdditionalEdits) != 0 {
+					t.Errorf("%q: unexpected import %v", source, item.AdditionalEdits)
+				}
+			} else if len(item.AdditionalEdits) != 1 || item.AdditionalEdits[0] != (languageservice.TextEdit{NewText: extra}) {
+				t.Errorf("%q: imports %v, want %q", source, item.AdditionalEdits, extra)
+			}
+		}
+		if want != "" && found != 1 {
+			t.Errorf("%q: got %d matches for %s", source, found, want)
+		}
+	}
+	parameter := "def display(row: Person)\n puts(row.^)\nend\n"
+	renamed := "import { Person as Local } from models\ndef display(row: Local)\n puts(row.^)\nend\n"
+	check(parameter, "name", "age", personImport)
+	check(renamed, "name", "age", "")
+	check("def main()\n row := Person.new(name: \"Ada\")\n puts(row.^)\nend\n", "name", "age", personImport)
+	main.Source = []byte(strings.Replace(renamed, "^", "name", 1))
+	service.SetDocument(main)
+	if checked := service.Analyze(); checked.HasErrors() {
+		t.Fatal(checked.Diagnostics)
+	}
+	helper.Source = []byte("record Person\n age: Integer\nend\n")
+	service.SetDocument(helper)
+	check(parameter, "age", "name", personImport)
+	check(renamed, "age", "name", "")
+	check("import { Person as Local } from models\n"+parameter, "", "age", "")
+	service.SetDocument(compiler.SourceUnit{Filename: "other.trb", ModulePath: "other", Source: []byte("record Person\n email: String\nend\n")})
+	check(parameter, "", "age", "")
+	check(parameter, "", "email", "")
+	check("import { Person } from other\n"+parameter, "email", "age", "")
+	check(renamed, "age", "email", "")
 }
 
 func TestIncompleteProjectExcludesNonProjectAndTestSources(t *testing.T) {

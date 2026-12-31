@@ -30,7 +30,7 @@ func argumentLabels(request CompletionRequest, replacement OffsetRange) []Comple
 	if open >= 3 && (tokens[open-2].Lexeme == "." || tokens[open-2].Lexeme == "::") {
 		end := tokens[open-2].Span.Start.Offset
 		receiver := request.Source[receiverStart(request.Source, end):end]
-		request.Context = memberCandidateContext(request.Context, request.Candidates, request.Source, receiver, request.RepairImports)
+		request.Context = memberCandidateContext(request, receiver)
 	}
 	callee, ok := completionCallSymbol(tokens, open, request)
 	if !ok || callee.Call == nil {

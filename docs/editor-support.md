@@ -71,6 +71,10 @@ For a class, enter `import { Date as Day } from trb/std/time` and try
 `Day.new(2025, 1, 2).add_days(1).ye`. Completion inserts `year()` and
 keeps the existing import. When an unambiguous declaration is still
 missing, accepting a method or field completion can add its import.
+For example, in `def display(day: Date)`, completing `day.ye` inserts
+`year()` and imports `Date`. This also works inside a block such as
+`days.map { |day| day.ye }` with a `days: Array<Date>` parameter.
+Completing an unrelated `String` in the same scope leaves imports alone.
 
 Project imports include public declarations in unsaved files, even if the
 project has errors when first opened. When a name is already in the file,
