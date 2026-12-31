@@ -310,8 +310,9 @@ func nullableTypeArgument(formal types.Type, substitutions map[string]types.Type
 }
 
 type CaseBinding struct {
-	Name  string
-	Field EnumField
+	Name      string
+	Field     EnumField
+	LabelSpan token.Span
 }
 
 type CasePattern struct {
@@ -3371,7 +3372,7 @@ func (c *Checker) checkCase(node *ast.CaseStatement, sc *scope, expression bool)
 				if binding.Name != "_" {
 					branchScope.values[binding.Name] = declared
 				}
-				bindings = append(bindings, CaseBinding{Name: binding.Name, Field: field})
+				bindings = append(bindings, CaseBinding{Name: binding.Name, Field: field, LabelSpan: binding.LabelSpan})
 			}
 			c.result.CasePatterns[branch.Value] = CasePattern{
 				Variant:     variant,
@@ -4153,6 +4154,10 @@ func (c *Checker) resolveGenericApplication(node *ast.GenericExpression, sc *sco
 		application.Kind = "type_alias"
 		application.TypeParameters = append([]string(nil), info.typeParameters...)
 	} else if method := c.functions[name]; method != nil && !importedDeclaration {
+		// Generic calls bypass the ordinary call path that records this target.
+		if declaration := c.result.Declarations[method]; !declaration.Empty() {
+			c.result.ExpressionDeclarations[node.Receiver] = declaration
+		}
 		application.Kind = "function"
 		application.Source = true
 		for _, parameter := range method.TypeParameters {

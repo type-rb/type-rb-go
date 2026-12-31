@@ -1297,7 +1297,8 @@ func standardCallDetail(name string, typeParameters []string, parameters []calls
 		}
 		parts = append(parts, parameterLabel)
 		callParameters[index] = CallParameter{
-			Name: parameterName, Label: parameterLabel, NamedOnly: keyword, Keyword: keyword,
+			valueType: parameter.Type,
+			Name:      parameterName, Label: parameterLabel, NamedOnly: keyword, Keyword: keyword,
 			Optional: parameter.Presence == callsignature.Omittable,
 		}
 	}
@@ -1633,7 +1634,8 @@ func callParameter(parameter ir.Parameter) CallParameter {
 		label = "**" + label
 	}
 	return CallParameter{
-		Name: parameter.Name, Label: label, NamedOnly: parameter.NamedOnly, Keyword: parameter.Keyword || parameter.NamedOnly,
+		valueType: parameter.Type,
+		Name:      parameter.Name, Label: label, NamedOnly: parameter.NamedOnly, Keyword: parameter.Keyword || parameter.NamedOnly,
 		Optional:             parameter.Default != nil,
 		LiteralValues:        append([]string(nil), parameter.LiteralValues...),
 		LiteralArrays:        copyLiteralArrays(parameter.LiteralArrays),

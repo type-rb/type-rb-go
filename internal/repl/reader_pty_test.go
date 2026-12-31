@@ -38,6 +38,14 @@ func TestZeroArgumentCompletionInsertsParentheses(t *testing.T) {
 	}
 }
 
+func TestCompletionInFirstCaseArm(t *testing.T) {
+	input := "def label(value: Integer | String): String\rcase value\rwhen String(text)\rreturn text.upc\t\rwhen Integer(count)\rreturn count.to_s()\rend\rend\r"
+	output := bytes.ReplaceAll(runCompletionPTY(t, input), []byte("\r"), nil)
+	if !bytes.Contains(output, []byte("return text.upcase()\n")) {
+		t.Fatalf("incomplete case arm: %q", output)
+	}
+}
+
 func TestClassCompletionUsesThePendingMultilineDeclaration(t *testing.T) {
 	input := "class Profile\r@name: String\rdef _suffix(): String\rreturn \"!\"\rend\rdef label(): String\rreturn @na\t + self._su\t + _su\t\rend\rend\r"
 	output := bytes.ReplaceAll(runCompletionPTY(t, input), []byte("\r"), nil)
@@ -177,6 +185,25 @@ func TestCompletedMultilineInputRemainsVisibleAfterFormatting(t *testing.T) {
 		}
 	}
 	t.Fatalf("accepted end was erased from the terminal:\n%s\nraw=%q", terminal.String(), output)
+}
+
+func TestCaseArmRedrawRemovesTheOldIndent(t *testing.T) {
+	// Readline needs to have displayed the longer indented lines before
+	// pressing Enter asks the formatter to move each when to the left.
+	output := runPTYSteps(t, true,
+		ptyInputStep{input: "def render(row: Entry<String>): String\rcase row\rwhen Entry::Named(id, text: text)", waitAfter: 40 * time.Millisecond},
+		ptyInputStep{input: "\rreturn text.upcase() + id.to_s()\rwhen Entry::Missing(reason)", waitAfter: 40 * time.Millisecond},
+		ptyInputStep{input: "\rreturn reason\rend\rend\r"})
+	terminal := vt10x.New(vt10x.WithSize(80, 24))
+	if _, err := terminal.Write(output); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(terminal.String(), "\n")
+	for i, want := range []string{"when Entry::Named(id, text: text)", "when Entry::Missing(reason)"} {
+		if got := strings.TrimSpace(lines[2+2*i]); got != want {
+			t.Fatalf("arm shown as %q, want %q:\n%s", got, want, terminal.String())
+		}
+	}
 }
 
 func TestCompletedNestedMultilineInputRetainsInteractiveIndentation(t *testing.T) {

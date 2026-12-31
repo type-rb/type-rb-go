@@ -7,6 +7,25 @@ import (
 	"github.com/type-rb/type-rb-go/internal/ast"
 )
 
+func TestParseConditionalExpressionWithHashArms(t *testing.T) {
+	for _, expr := range []string{
+		`ok ? {a: 1} : {a: 2}`,
+		`ok ? value : {a: 3}`,
+		`ok ? {"a" => 2} : value`,
+	} {
+		program, problems := Parse([]byte("def choose(ok: Boolean, value: Hash<String, Integer>)\n item := " + expr + "\n puts(item.size())\nend\n"))
+		if len(problems) != 0 {
+			t.Errorf("hash arm of %q: %v", expr, problems)
+			continue
+		}
+		method := program.Statements[0].(*ast.MethodStatement)
+		value := method.Body[0].(*ast.VariableStatement).Value
+		if cond, ok := value.(*ast.IfStatement); !ok || !cond.Ternary || !cond.HasElse {
+			t.Errorf("conditional was parsed as %T", value)
+		}
+	}
+}
+
 func TestParseConditionalExpressionAndTransfers(t *testing.T) {
 	program, diagnostics := Parse([]byte(`def choose(ready: Boolean): String
 	label := ready ? "ready" : "waiting"

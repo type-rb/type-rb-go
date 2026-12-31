@@ -309,8 +309,9 @@ type CaseBranch struct {
 // payload type comes from the matched enum member and is attached in typed IR.
 type PatternBinding struct {
 	Base
-	Name  string
-	Label string
+	Name      string
+	Label     string
+	LabelSpan token.Span
 }
 
 type CaseStatement struct {

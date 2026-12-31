@@ -8,6 +8,7 @@ import (
 	"github.com/type-rb/type-rb-go/internal/checker"
 	"github.com/type-rb/type-rb-go/internal/identity"
 	"github.com/type-rb/type-rb-go/internal/token"
+	"github.com/type-rb/type-rb-go/internal/types"
 )
 
 // CheckedFile pairs the authored text with the result for the same snapshot.
@@ -21,6 +22,7 @@ type checkedSource struct {
 	path, text string
 	names      map[int]checkedOccurrence
 	starts     []int
+	variables  map[int]types.Type
 }
 
 type checkedOccurrence struct {
@@ -42,7 +44,7 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 	parents := map[identity.Declaration]identity.Declaration{}
 	for module, file := range files {
 		context := contexts[module]
-		source := &checkedSource{path: file.Path, text: file.Source, names: map[int]checkedOccurrence{}}
+		source := &checkedSource{path: file.Path, text: file.Source, names: map[int]checkedOccurrence{}, variables: variableTypes(file.Result)}
 		context.checked = source
 		contexts[module] = context
 		checked := file.Result
@@ -69,6 +71,20 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 						declare(identity.Dispatch{Owner: declaration, Name: field.Name}, field.Name, field.Span())
 					}
 				}
+			case *ast.EnumStatement:
+				for _, element := range node.Body {
+					variant, ok := element.(*ast.EnumMemberStatement)
+					if !ok {
+						continue
+					}
+					dispatch := identity.Dispatch{Owner: declaration, Name: variant.Name, Class: true}
+					declare(dispatch, variant.Name, variant.Span())
+					for _, param := range variant.Parameters {
+						if param.NamedOnly {
+							definitions[checkedTarget{dispatch, param.Name}] = source.declare(checked.Program.Tokens, param.Name, param.Span(), true)
+						}
+					}
+				}
 			case *ast.RecordStatement:
 				for _, element := range node.Body {
 					if field, ok := element.(*ast.RecordFieldStatement); ok {
@@ -86,6 +102,21 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 	for module, file := range files {
 		source := contexts[module].checked
 		checked := file.Result
+		// In a pattern such as text: text the first identifier names a
+		// payload field. The second declares a local scoped to this arm.
+		for expr, pattern := range checked.CasePatterns {
+			if pattern.Variant.Declaration.Empty() {
+				continue
+			}
+			dispatch := identity.Dispatch{Owner: pattern.Variant.Declaration, Name: pattern.Variant.Name, Class: true}
+			source.addExpression(expr, definitions[checkedTarget{call: dispatch}])
+			for _, binding := range pattern.Bindings {
+				if binding.LabelSpan.End.Offset > 0 {
+					label := binding.Field.Name
+					source.add(binding.LabelSpan.Start.Offset, label, definitions[checkedTarget{dispatch, label}])
+				}
+			}
+		}
 		for identifier, span := range checked.BindingSpans {
 			target := source.declare(checked.Program.Tokens, identifier.Name, span, true)
 			source.add(identifier.Span().Start.Offset, identifier.Name, target)
@@ -99,7 +130,9 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 			source.addExpression(expr, definitions[checkedTarget{call: dispatch}])
 		}
 		for expr, declaration := range checked.ExpressionDeclarations {
-			if declaration.Kind == identity.Function || declaration.Kind == identity.Value {
+			if member, ok := expr.(*ast.MemberExpression); ok && member.Namespace && declaration.Kind == identity.Enum {
+				source.addExpression(member, definitions[checkedTarget{call: identity.Dispatch{Owner: declaration, Name: member.Name, Class: true}}])
+			} else if declaration.Kind == identity.Function || declaration.Kind == identity.Value {
 				source.addExpression(expr, definitions[checkedTarget{call: identity.Dispatch{Owner: declaration}}])
 			}
 		}
@@ -133,6 +166,8 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 					key := checkedTarget{call: call, parameter: arg.Name}
 					if record, ok := checked.RecordConstructions[node]; ok {
 						key = checkedTarget{call: identity.Dispatch{Owner: record.Declaration, Name: arg.Name}}
+					} else if variant, ok := checked.EnumConstructors[node]; ok {
+						key.call = identity.Dispatch{Owner: variant.Declaration, Name: variant.Name, Class: true}
 					} else if class, ok := checked.ClassConstructions[node]; ok {
 						key.call = identity.Dispatch{Owner: class.ResolvedType.Declaration, Name: "initialize"}
 					}

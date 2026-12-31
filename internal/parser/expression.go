@@ -175,45 +175,53 @@ func (p *exprParser) parse(min int) ast.Expression {
 	return left
 }
 
-func (p *exprParser) parseGenericApplication(receiver ast.Expression) ast.Expression {
-	// Keep comparison parsing unambiguous: explicit type arguments are only
-	// recognized immediately before a call, member access, or namespace access.
-	original := p.tokens
-	prefix := append([]token.Token(nil), p.tokens[:p.pos]...)
-	expanded := ExpandGenericClosers(p.tokens[p.pos:])
-	p.tokens = append(prefix, expanded...)
+// genericApplicationClose recognizes type arguments in an expression. A
+// comparison in a default must not consume a later parameter or comparison.
+func genericApplicationClose(tokens []token.Token, start int) int {
 	depth := 0
-	close := -1
-	for index := p.pos; index < len(p.tokens); index++ {
-		switch p.tokens[index].Lexeme {
+	for i := start; i < len(tokens); i++ {
+		switch op := tokens[i].Lexeme; op {
 		case "<":
 			depth++
-		case ">":
-			depth--
-			if depth == 0 {
-				close = index
+		case ">", ">>":
+			depth -= len(op)
+			if depth == 0 && i+1 < len(tokens) {
+				switch tokens[i+1].Lexeme {
+				case "(", ".", "::":
+					return i
+				}
+			}
+			if depth <= 0 {
+				return -1
+			}
+		case "=", ":":
+			return -1
+		default:
+			if precedences[op] != 0 && op != "|" {
+				return -1
 			}
 		}
-		if close >= 0 {
-			break
-		}
 	}
-	if close < 0 || close+1 >= len(p.tokens) || p.tokens[close+1].Lexeme != "(" && p.tokens[close+1].Lexeme != "." && p.tokens[close+1].Lexeme != "::" {
-		p.tokens = original
+	return -1
+}
+
+func (p *exprParser) parseGenericApplication(receiver ast.Expression) ast.Expression {
+	close := genericApplicationClose(p.tokens, p.pos)
+	if close < 0 {
 		return nil
 	}
-	parts := splitTopLevel(p.tokens[p.pos+1:close], ",")
+	// A shift in the following call or expression must stay a single token.
+	expanded := ExpandGenericClosers(p.tokens[p.pos+1 : close+1])
+	parts := splitTopLevel(expanded[:len(expanded)-1], ",")
 	arguments := make([]ast.TypeRef, 0, len(parts))
 	for _, part := range parts {
 		argument := parseTypeReporting(part, p.report)
 		if argument.Empty() {
-			p.tokens = original
 			return nil
 		}
 		arguments = append(arguments, argument)
 	}
 	if len(arguments) == 0 {
-		p.tokens = original
 		return nil
 	}
 	p.pos = close + 1

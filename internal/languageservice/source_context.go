@@ -43,11 +43,27 @@ func cursorSource(source string, cursor int) (string, bool) {
 // A file may already end in an unfinished access when the server opens it.
 // Use the resolver's source contracts for declarations that have no checked
 // snapshot yet. Keep the shared checked context immutable across queries.
-func withSourceDeclarations(context Context, source string, cursor int) Context {
-	if !strings.Contains(source, "end") && !strings.Contains(source, "newtype") && !strings.Contains(source, "alias") && !strings.Contains(source, "class") {
+func withSourceDeclarations(context Context, source string, cursor int, mode string) Context {
+	hasVariables := strings.Contains(source, ":=")
+	if !hasVariables && !strings.Contains(source, "end") && !strings.Contains(source, "newtype") && !strings.Contains(source, "alias") && !strings.Contains(source, "class") {
 		return context
 	}
-	program, _ := parser.Parse([]byte(source))
+	program, problems := parser.Parse([]byte(source))
+	if hasVariables {
+		// Checked module types are only valid for the exact source snapshot.
+		// A pending buffer gets a single in-memory check with no source root.
+		if context.checked != nil && context.checked.text == source {
+			context.variables = context.checked.variables
+		} else {
+			active := program
+			if len(problems) > 0 {
+				active = variablePrefix(source, cursor)
+			}
+			if active != nil {
+				context.variables = variableTypes(checkEditorProgram(active, mode))
+			}
+		}
+	}
 	context.enclosingClass = classScopeAt(program.Statements, "", cursor)
 	exports := resolver.CollectExports(program.Statements)
 	for _, checked := range context.Symbols {

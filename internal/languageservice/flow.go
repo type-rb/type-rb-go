@@ -1,12 +1,65 @@
 package languageservice
 
 import (
+	"strings"
+
 	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/checker"
+	"github.com/type-rb/type-rb-go/internal/lexer"
 	"github.com/type-rb/type-rb-go/internal/parser"
 	"github.com/type-rb/type-rb-go/internal/resolver"
 	"github.com/type-rb/type-rb-go/internal/types"
 )
+
+// Keep the declaration's inferred type at the byte offset where its
+// statement starts. In particular, the first operand of a conditional
+// or comparison is not a reliable approximation of its result.
+func variableTypes(checked checker.Result) map[int]types.Type {
+	result := make(map[int]types.Type, len(checked.Variables))
+	for variable, typ := range checked.Variables {
+		if typ.Kind == "" || typ.Kind == types.Invalid || typ.Kind == types.Any {
+			continue
+		}
+		if base, ok := types.LiteralBase(typ); ok {
+			typ = base
+		}
+		result[variable.Span().Start.Offset] = typ
+	}
+	return result
+}
+
+// An unfinished call can prevent parsing the file around the cursor.
+// Keep complete preceding statements and close only the pending blocks
+// in this query. No declarations after the cursor enter lexical scope.
+func variablePrefix(source string, cursor int) *ast.Program {
+	if cursor < 0 || cursor > len(source) {
+		return nil
+	}
+	end := strings.LastIndexByte(source[:cursor], '\n')
+	if end < 0 || !strings.Contains(source[:end], ":=") {
+		return nil
+	}
+	prefix := source[:end]
+	tokens, _ := lexer.Lex([]byte(prefix))
+	scopes := lexicalScopeRanges(tokens)
+	suffix := strings.Builder{}
+	for _, scope := range scopes[1:] {
+		if !scope.Closed {
+			suffix.WriteString("\nend")
+		}
+	}
+	program, problems := parser.Parse([]byte(prefix + suffix.String()))
+	if len(problems) != 0 {
+		return nil
+	}
+	return program
+}
+
+func checkEditorProgram(program *ast.Program, mode string) checker.Result {
+	resolution, _ := resolver.Resolve(program, resolver.Options{Mode: mode})
+	checked, _ := checker.CheckWithOptions(program, resolution, checker.Options{InteractiveTopLevel: true, AllowUnusedImports: true})
+	return checked
+}
 
 // The type of a nullable local can change at each use. Ask the checker for
 // that occurrence instead of inferring flow from nearby assignments. A
@@ -21,8 +74,7 @@ func checkedExpressionAt(source, mode string, at int, member bool) (types.Type, 
 	if len(problems) > 0 {
 		return types.Type{}, false
 	}
-	resolution, _ := resolver.Resolve(program, resolver.Options{Mode: mode})
-	checked, _ := checker.CheckWithOptions(program, resolution, checker.Options{InteractiveTopLevel: true, AllowUnusedImports: true})
+	checked := checkEditorProgram(program, mode)
 	for expr, typ := range checked.Expressions {
 		if member {
 			access, ok := expr.(*ast.MemberExpression)

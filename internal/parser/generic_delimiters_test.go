@@ -39,6 +39,35 @@ end
 	}
 }
 
+func TestParameterDefaultsKeepComparisonsAndGenericCallsSeparate(t *testing.T) {
+	for _, tc := range []struct{ expr, op string }{
+		{"1 < 2", "<"},
+		{"1 < 2 && 4 > (3)", "&&"},
+		{"both(1 < 2, 3 > 2)", ""},
+		{"both(3 > 2, 1 < 2)", ""},
+		{"pick<Integer, Array<String>>(8 >> 1)", ""},
+		{"pick<Array<Integer>, String>(8) >> 1", ">>"},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			program, diagnostics := Parse([]byte("def show(ok: Boolean = " + tc.expr + ", *, name: String, more: Boolean = 3 > (2))\n puts(name)\nend\n"))
+			if len(diagnostics) != 0 {
+				t.Fatal(diagnostics)
+			}
+			params := program.Statements[0].(*ast.MethodStatement).Parameters
+			if len(params) != 3 || params[1].Name != "name" || !params[1].NamedOnly || !params[2].NamedOnly || params[2].Default == nil {
+				t.Fatalf("expected both named parameters after %s, got %#v", tc.expr, params)
+			}
+			if tc.op == "" {
+				if _, ok := params[0].Default.(*ast.CallExpression); !ok {
+					t.Errorf("lost call: %#v", params[0].Default)
+				}
+			} else if op, ok := params[0].Default.(*ast.BinaryExpression); !ok || op.Operator != tc.op {
+				t.Errorf("expected %s, got %#v", tc.op, params[0].Default)
+			}
+		})
+	}
+}
+
 func TestBinaryOperatorLineEndings(t *testing.T) {
 	check := func(source string, want bool) {
 		t.Helper()

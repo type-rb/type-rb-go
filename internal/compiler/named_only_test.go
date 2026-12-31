@@ -43,6 +43,31 @@ end
 	}
 }
 
+func TestNamedParameterAfterGenericAndComparisonDefaults(t *testing.T) {
+	source := []byte(`def first<T, U>(value: T, _other: U): T
+	return value
+end
+
+def greet(ok: Boolean = 1 < 2, number: Integer = first<Integer, String>(1, "item"), *, name: String): String
+	if ok
+		return name.upcase() + number.to_s()
+	end
+	return name
+end
+
+def main()
+	puts(greet(name: "Ada"))
+end
+`)
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			if _, err := Compile("defaults.trb", source, mode); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestNamedOnlyEnumPayloadsCompileAcrossModes(t *testing.T) {
 	source := []byte(`enum Change
 	Renamed(id: Integer, *, before: String, after: String)

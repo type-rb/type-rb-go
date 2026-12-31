@@ -17,7 +17,7 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return HoverInfo{}, false
 	}
-	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor)
+	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor, request.Mode)
 	request.Source, _ = cursorSource(request.Source, request.Cursor)
 	tokens, _ := lexer.Lex([]byte(request.Source))
 	item, ok := semanticTokenAt(tokens, request.Cursor)
@@ -69,6 +69,9 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 			}
 		}
 	}
+	if label := callArgumentLabel(request, tokens, item); label != nil && label.Label != "" {
+		return HoverInfo{Range: range_, Detail: label.Label}, true
+	}
 	if symbol, found := callArgumentReferenceSymbol(request, item); found {
 		return HoverInfo{Range: range_, Detail: semanticDetail(symbol)}, true
 	}
@@ -90,9 +93,19 @@ func Signatures(request SemanticRequest) (SignatureHelp, bool) {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return SignatureHelp{}, false
 	}
-	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor)
+	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor, request.Mode)
 	request.Source, _ = cursorSource(request.Source, request.Cursor)
-	tokens, _ := lexer.Lex([]byte(request.Source[:request.Cursor]))
+	// Keep the active label when the cursor moves into its spelling.
+	end := request.Cursor
+	word := completionRange(request.Source, request.Cursor)
+	if word.Start < word.End {
+		colon := len(request.Source) - len(strings.TrimLeft(request.Source[word.End:], " \t"))
+		tail := request.Source[colon:]
+		if strings.HasPrefix(tail, ":") && !strings.HasPrefix(tail, "::") && !strings.HasPrefix(tail, ":=") {
+			end = colon + 1
+		}
+	}
+	tokens, _ := lexer.Lex([]byte(request.Source[:end]))
 	significant := completionTokens(tokens)
 	open := innermostOpenCall(significant)
 	if open < 1 {
@@ -162,8 +175,12 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 	if symbol, found := callArgumentReferenceSymbol(request, item); found && symbol.Definition != nil {
 		return definitionInfo(symbol.Definition), true
 	}
-	if definition, found := callArgumentDefinition(request, item); found {
-		return definitionInfo(definition), true
+	if param := callArgumentLabel(request, tokens, item); param != nil {
+		if param.Definition != nil {
+			return definitionInfo(param.Definition), true
+		}
+		// A label without a known declaration cannot be a same-named local.
+		return DefinitionInfo{}, false
 	}
 	if symbol, found := semanticSymbol(item.Lexeme, request.Source, analysisCursor, request.Context); found && symbol.Definition != nil {
 		return definitionInfo(symbol.Definition), true
@@ -244,28 +261,39 @@ func enclosingTypeMemberDefinition(context Context, path string, item token.Toke
 	return nil, false
 }
 
-func callArgumentDefinition(request SemanticRequest, item token.Token) (*DefinitionLocation, bool) {
-	tokens, _ := lexer.Lex([]byte(request.Source[:item.Span.End.Offset]))
+func callArgumentLabel(request SemanticRequest, tokens []token.Token, item token.Token) *CallParameter {
 	significant := completionTokens(tokens)
-	if len(significant) == 0 || significant[len(significant)-1].Lexeme != item.Lexeme {
-		return nil, false
+	index := 0
+	for index < len(significant) && significant[index].Span.Start.Offset < item.Span.Start.Offset {
+		index++
 	}
-	open := innermostOpenCall(significant)
-	if open < 1 {
-		return nil, false
+	if index < 1 || index+1 >= len(significant) || significant[index+1].Lexeme != ":" || significant[index-1].Lexeme != "(" && significant[index-1].Lexeme != "," {
+		return nil
 	}
-	call, ok := completionCallSymbol(significant, open, CompletionRequest{
-		Source: request.Source, Cursor: item.Span.End.Offset, Mode: request.Mode, Context: request.Context,
-	})
-	if !ok || call.Call == nil {
-		return nil, false
+	open := innermostOpenCall(significant[:index])
+	if open < 1 || declarationParameterList(significant, open) {
+		return nil
 	}
-	for _, parameter := range call.Call.Parameters {
-		if parameter.Keyword && parameter.Name == item.Lexeme && parameter.Definition != nil {
-			return parameter.Definition, true
+	// A variant declaration has no receiver. Its label uses the type
+	// written on the enum, before the selector specializes it.
+	if isTypeName(significant[open-1].Lexeme) && open >= 2 && significant[open-2].Lexeme != "::" {
+		scope := innermostLexicalScope(lexicalScopeRanges(tokens), item.Span.Start.Offset)
+		if scope.Kind == "enum" {
+			if t, _ := annotatedType(significant, index+2); t.Kind != "" {
+				return &CallParameter{Name: item.Lexeme, Label: item.Lexeme + ": " + displayType(t), valueType: t}
+			}
 		}
 	}
-	return nil, false
+	call, ok := completionCallSymbol(significant, open, CompletionRequest{Source: request.Source, Cursor: item.Span.End.Offset, Mode: request.Mode, Context: request.Context})
+	if !ok || call.Call == nil {
+		return nil
+	}
+	for _, param := range call.Call.Parameters {
+		if param.Keyword && param.Name == item.Lexeme {
+			return &param
+		}
+	}
+	return nil
 }
 
 // References resolves only occurrences that bind to the same checked source
@@ -442,10 +470,10 @@ func lexicalDeclaration(tokens []token.Token, reference token.Token) (token.Toke
 		if item.Kind != token.Identifier || item.Lexeme != reference.Lexeme {
 			continue
 		}
-		if !lexicalAssignmentDeclaration(tokens, index) && !lexicalParameterDeclaration(tokens, index) && !lexicalBlockDeclaration(tokens, index) {
+		scope := innermostLexicalScope(scopes, item.Span.Start.Offset)
+		if !lexicalAssignmentDeclaration(tokens, index) && !lexicalParameterDeclaration(tokens, index) && !lexicalBlockDeclaration(tokens, index) && !scope.Pattern.declares(item) {
 			continue
 		}
-		scope := innermostLexicalScope(scopes, item.Span.Start.Offset)
 		if reference.Span.Start.Offset < scope.Start || scope.End < reference.Span.End.Offset {
 			continue
 		}
@@ -459,12 +487,16 @@ func lexicalDeclaration(tokens []token.Token, reference token.Token) (token.Toke
 }
 
 type lexicalScopeRange struct {
-	Closed bool
-	Start  int
-	End    int
+	Kind    string
+	Pattern *lexicalPattern
+	Closed  bool
+	Start   int
+	End     int
 }
 
 type lexicalScopeFrame struct {
+	Opening  int
+	Selector []token.Token
 	Close    string
 	Scope    int
 	Branches bool
@@ -484,7 +516,14 @@ func lexicalScopeRanges(tokens []token.Token) []lexicalScopeRange {
 			scopes[frame.Scope].Closed = true
 			scopes[frame.Scope].End = item.Span.Start.Offset
 			frame.Scope = len(scopes)
-			scopes = append(scopes, lexicalScopeRange{Start: item.Span.Start.Offset, End: end})
+			arm := lexicalScopeRange{Start: item.Span.Start.Offset, End: end}
+			if item.Lexeme == "when" && tokens[frame.Opening].Lexeme == "case" {
+				if frame.Selector == nil {
+					frame.Selector = completionTokens(tokens[frame.Opening+1 : index])
+				}
+				arm.Pattern = readLexicalPattern(tokens[index+1:], frame.Selector)
+			}
+			scopes = append(scopes, arm)
 			continue
 		}
 		if item.Kind == token.Identifier && lexicalEndBlockOpener(item.Lexeme) {
@@ -495,8 +534,8 @@ func lexicalScopeRanges(tokens []token.Token) []lexicalScopeRange {
 					continue
 				}
 			}
-			scopes = append(scopes, lexicalScopeRange{Start: item.Span.Start.Offset, End: end})
-			frames = append(frames, lexicalScopeFrame{Close: "end", Scope: len(scopes) - 1, Branches: item.Lexeme == "if" || item.Lexeme == "case"})
+			scopes = append(scopes, lexicalScopeRange{Kind: item.Lexeme, Start: item.Span.Start.Offset, End: end})
+			frames = append(frames, lexicalScopeFrame{Opening: index, Close: "end", Scope: len(scopes) - 1, Branches: item.Lexeme == "if" || item.Lexeme == "case"})
 			continue
 		}
 		if item.Lexeme == "{" {
@@ -577,15 +616,7 @@ func lexicalParameterDeclaration(tokens []token.Token, index int) bool {
 				depth--
 				continue
 			}
-			callee := previousSemanticToken(tokens, previous-1)
-			if callee < 0 {
-				return false
-			}
-			if tokens[callee].Lexeme == "fn" {
-				return true
-			}
-			declaration := previousSemanticToken(tokens, callee-1)
-			return declaration >= 0 && tokens[declaration].Lexeme == "def"
+			return declarationParameterList(tokens, previous)
 		}
 	}
 	return false
@@ -597,6 +628,11 @@ func lexicalBlockDeclaration(tokens []token.Token, index int) bool {
 		left = previousSemanticToken(tokens, left-1)
 	}
 	if left < 0 || tokens[left].Lexeme != "|" {
+		return false
+	}
+	// Bitwise expressions and union types also use vertical bars.
+	opener := previousSemanticToken(tokens, left-1)
+	if opener < 0 || tokens[opener].Lexeme != "{" && tokens[opener].Lexeme != "do" && tokens[opener].Lexeme != "catch" {
 		return false
 	}
 	right := nextSemanticToken(tokens, index+1)
