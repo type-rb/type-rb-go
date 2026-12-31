@@ -3,6 +3,7 @@ module github.com/type-rb/type-rb-go
 go 1.27.5
 
 require (
+	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/creack/pty v1.1.24
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/hinshun/vt10x v0.0.0-20220301184237-5011da428d02

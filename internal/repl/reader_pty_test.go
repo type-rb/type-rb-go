@@ -21,6 +21,7 @@ import (
 )
 
 const replCompletionPTYChild = "TRB_REPL_COMPLETION_PTY_CHILD"
+const replHistoryPTYChild = "TRB_REPL_HISTORY_PTY_CHILD"
 const replScreenPTYChild = "TRB_REPL_SCREEN_PTY_CHILD"
 
 func TestCompletionRemainsCommittedBeforeTrailingInput(t *testing.T) {
@@ -307,7 +308,11 @@ func TestCompletionPTYChild(t *testing.T) {
 			Call:   &languageservice.CallInfo{ParameterCount: 2},
 		},
 	}})
-	terminal, err := newTerminalReader(Options{Mode: "go", language: language}, nil)
+	var history []string
+	if entries := os.Getenv(replHistoryPTYChild); entries != "" {
+		history = strings.Split(entries, "\n")
+	}
+	terminal, err := newTerminalReader(Options{Mode: "go", language: language}, history)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,6 +349,11 @@ func TestIterationParameterCompletionInTerminal(t *testing.T) {
 func TestMemberCompletionEditsOnlyTheMethodToken(t *testing.T) {
 	for _, tc := range []struct{ name, input, want string }{
 		{"existing call", "\"Ada\".upc()\x1b[D\x1b[D\t\r", `"Ada".upcase()`},
+		{"spaced call", "\"Ada\" . upc ()" + strings.Repeat("\x1b[D", 3) + "\t\r", `"Ada".upcase()`},
+		// The formatter runs on Enter for ordinary input. :type exposes
+		// the unformatted edit, including the existing argument spacing.
+		{"spaced type query", ":type \"Ada\" . upc ()" + strings.Repeat("\x1b[D", 3) + "\t\r", `:type "Ada" . upcase ()`},
+		{"spaced predicate", ":type \"Ada\".emp?  ()" + strings.Repeat("\x1b[D", 5) + "\t\r", `:type "Ada".empty?  ()`},
 		{"interpolation", "\"answer #{42.pos\t}\"\r", `"answer #{42.positive?()}"`},
 		{"indexed receiver", "[\"Ada\"][0].upc\t\r", `["Ada"][0].upcase()`},
 		{"qualified type", "row: Proc\t? := nil\r", "row: Process::Output? := nil"},
@@ -361,5 +371,77 @@ func TestMemberCompletionEditsOnlyTheMethodToken(t *testing.T) {
 				t.Fatalf("completed input %q, want %q", output, tc.want)
 			}
 		})
+	}
+}
+
+// Check the submitted value. The display alone can hide dropped combining marks.
+func TestInteractiveGraphemeInput(t *testing.T) {
+	const left, right, del = "\x1b[D", "\x1b[C", "\x1b[3~"
+	const paste, endPaste = "\x1b[200~", "\x1b[201~"
+	for _, tc := range []struct{ name, input, want string }{
+		{"literal Latin-1", "\"¥éäñßöÉçÀÇ\"", "\"¥éäñßöÉçÀÇ\""},
+		{"completion", "\"か\u3099👍🏽🇯🇵👩\u200d💻\".upc\t", "\"か\u3099👍🏽🇯🇵👩\u200d💻\".upcase()"},
+		{"wide insertion", "\"ab\"" + left + left + "漢X", "\"a漢Xb\""},
+		{"backspace after paste", "\"a" + paste + "👍🏽🇯🇵क्ष" + endPaste + "\x7f\x7f\x7f\"", "\"a\""},
+		{"paste joiner", "\"👩💻\"" + left + left + paste + "\u200d" + endPaste + "\x7f", "\"\""},
+		{"join on deletion", "\"🇯.🇵\"" + left + left + "\x7f\x7f", "\"\""},
+		{"move across modifier", "\"a👍🏽\"" + left + left + "X", "\"aX👍🏽\""},
+		{"delete flag", "\"a🇯🇵\"" + left + left + del, "\"a\""},
+		{"Ctrl-D in line", "\"a👩\u200d💻\"" + left + left + "\x04", "\"a\""},
+		{"combining kana", "\"aか\u3099\"" + left + left + right + "\x7f", "\"a\""},
+		{"undo", "\"a👩\u200d💻\x7f\x1f\"", "\"a👩\u200d💻\""},
+		{"yank", "\"a🇯🇵\"" + left + left + "\x0b\x19" + left + "\x7f", "\"a\""},
+		{"delete combining kana", "\"か\u3099!\"" + left + left + left + "\x04", "\"!\""},
+		{"control movements", "\"aéか\u3099b\"" + "\x02\x02\x02\x06X", "\"aéか\u3099Xb\""},
+		{"regional indicator inserted", "\"🇵b\"" + left + left + left + "🇯X", "\"🇯🇵Xb\""},
+		{"unicode after completion", "\"か\".upc\t + \"千円 ¥\"", "\"か\".upcase() + \"千円 ¥\""},
+		{"Ctrl-D at end of text", "\"a\"\x04", "\"a\""},
+		{"delete at end", "\"a\"" + del, "\"a\""},
+		{"numeric argument", "\"a🇯🇵👩\u200d💻\"" + left + "\x1b2\x7fX", "\"aX\""},
+		{"backspace stops at start", "👩\u200d💻xy" + left + left + "\x1b9\x7f", "xy"},
+		{"delete stops at end", "xy👩\u200d💻" + left + "\x1b9" + del, "xy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertTerminalInput(t, tc.want, ptyInputStep{input: tc.input + "\r"})
+		})
+	}
+
+	assertTerminalInput(t, "\"a\"", ptyInputStep{input: "\"a👩\u200d", waitAfter: 120 * time.Millisecond},
+		ptyInputStep{input: "💻\x7f\"\r"})
+	assertTerminalInput(t, "\"漢é\"", ptyInputStep{input: "\"" + paste + "\xe6", waitAfter: 120 * time.Millisecond},
+		ptyInputStep{input: "\xbc\xa2é" + endPaste + "\"\r"})
+}
+
+func TestInteractiveDraftAndSearch(t *testing.T) {
+	t.Setenv(replHistoryPTYChild, "\"first history\"\n\"old history\"\n\"history\"")
+	const left = "\x1b[D"
+	for _, tc := range []struct{ name, input, want string }{
+		{"end of draft", "\"a🇯🇵\"\x1b[A\x1b[B" + left + "\x7fX", "\"aX\""},
+		{"insertion point", "\"ab\"" + left + left + "\x10\x0eX", "\"aXb\""},
+		{"cancel repeated search", "\"ab\"" + left + left + "\x12history\x12\x07X", "\"aXb\""},
+		{"older match", "\x12history\x12\r", "\"old history\""},
+		{"oldest match", "\x12history\x12\x12\r", "\"first history\""},
+		{"edit search term", "\x12old👩\u200d💻\x7f\r", "\"old history\""},
+		{"cancel no matches", "\"ab\"" + left + "\x12nil-no-match\x07X", "\"abX\""},
+		{"navigation after search", "\"ab\"" + left + "\x12old\x07\x1b[A\x1b[BX", "\"abX\""},
+		{"Ctrl-H edits query", "\x12oldx\x08\r", "\"old history\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertTerminalInput(t, tc.want, ptyInputStep{input: tc.input + "\r"})
+		})
+	}
+}
+
+func assertTerminalInput(t *testing.T, want string, steps ...ptyInputStep) {
+	t.Helper()
+	output := runCompletionPTYSteps(t, steps...)
+	_, value, found := bytes.Cut(output, []byte("[LINE:"))
+	if !found {
+		t.Fatalf("REPL returned no line: %q", output)
+	}
+	line, _, _ := bytes.Cut(value, []byte("\n"))
+	line = bytes.TrimSuffix(bytes.TrimRight(line, "\r"), []byte("]"))
+	if string(line) != want {
+		t.Fatalf("submitted %q, want %q", line, want)
 	}
 }
