@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "57731bd2dc17577a1b716f9b957343d94fa19e5208290aaa836ce2d17de09a42",
+  "catalogSHA256": "4fa6a00750db9d764f8707cca96b69345fab9eeefb154101fd674a3c50630dbe",
   "hosts": [
     "darwin-amd64",
     "darwin-arm64",
@@ -3725,6 +3725,7 @@
         "protocol:internal/lsp/types.go:completionItem",
         "protocol:internal/lsp/types.go:completionList",
         "protocol:internal/lsp/types.go:completionOptions",
+        "protocol:internal/lsp/types.go:completionParams",
         "protocol:internal/lsp/types.go:contentChange",
         "protocol:internal/lsp/types.go:didChangeParams",
         "protocol:internal/lsp/types.go:didChangeWatchedFilesParams",

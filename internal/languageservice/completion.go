@@ -59,16 +59,19 @@ func Complete(request CompletionRequest) []CompletionItem {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return nil
 	}
-	if request.RepairImports {
+	var callRequest CompletionRequest
+	if !request.ImportPathOnly {
+		// An unsubmitted REPL buffer may already contain an import added by
+		// another completion. Honor that binding along with checked submissions.
 		request.Context = WithVisibleImports(request.Context, request.Candidates, request.Source)
-	}
-	request.Context = withSourceDeclarations(request.Context, request.Source)
-	callRequest := withCallArgumentCandidate(request)
-	if items, ok := completeCallArgumentReferences(callRequest); ok {
-		return items
-	}
-	if items, ok := completeCallArgumentLiterals(callRequest); ok {
-		return items
+		request.Context = withSourceDeclarations(request.Context, request.Source)
+		callRequest = withCallArgumentCandidate(request)
+		if items, ok := completeCallArgumentReferences(callRequest); ok {
+			return items
+		}
+		if items, ok := completeCallArgumentLiterals(callRequest); ok {
+			return items
+		}
 	}
 	// Literal and reference arguments have their own completion rules above.
 	// For general suggestions, preserve cursor offsets while exposing only
@@ -79,6 +82,9 @@ func Complete(request CompletionRequest) []CompletionItem {
 		return nil
 	}
 	replacement := completionRange(request.Source, request.Cursor)
+	if items, active := completeExplicitImport(request, replacement); active || request.ImportPathOnly {
+		return items
+	}
 	prefix := request.Source[replacement.Start:request.Cursor]
 	typePosition := typeCompletionPosition(request.Source, replacement.Start)
 
@@ -1363,7 +1369,12 @@ func importEdits(source string, required *Import) []TextEdit {
 
 func autoImportEdit(source string, required Import) (TextEdit, bool) {
 	program, _ := parser.Parse([]byte(source))
+	newline := "\n"
+	if strings.Contains(source, "\r\n") {
+		newline = "\r\n"
+	}
 	lastImportEnd := -1
+	var merge *ast.ImportStatement
 	for _, statement := range program.Statements {
 		imported, ok := statement.(*ast.ImportStatement)
 		if !ok {
@@ -1380,16 +1391,17 @@ func autoImportEdit(source string, required Import) (TextEdit, bool) {
 		span := imported.Span()
 		lastImportEnd = lineEnd(source, span.End.Offset)
 		if required.Symbol != "" && imported.Path == required.Path && len(imported.Symbols) > 0 {
-			line := source[span.Start.Offset:span.End.Offset]
-			if close := strings.LastIndex(line, "}"); close >= 0 {
-				offset := span.Start.Offset + close
-				return TextEdit{Range: OffsetRange{Start: offset, End: offset}, NewText: ", " + required.Symbol}, true
-			}
+			merge = imported
 		}
 	}
-	text := "import " + required.Path + "\n"
+	if merge != nil {
+		if edit, ok := appendImportName(source, merge, required.Symbol, newline); ok {
+			return edit, true
+		}
+	}
+	text := "import " + required.Path + newline
 	if required.Symbol != "" {
-		text = "import { " + required.Symbol + " } from " + required.Path + "\n"
+		text = "import { " + required.Symbol + " } from " + required.Path + newline
 	}
 	if lastImportEnd >= 0 {
 		return TextEdit{Range: OffsetRange{Start: lastImportEnd, End: lastImportEnd}, NewText: text}, true
@@ -1400,7 +1412,7 @@ func autoImportEdit(source string, required Import) (TextEdit, bool) {
 		case *ast.CommentStatement, *ast.BlankStatement:
 			continue
 		default:
-			insertion = statement.Span().Start.Offset
+			insertion = strings.LastIndexByte(source[:statement.Span().Start.Offset], '\n') + 1
 		}
 		break
 	}

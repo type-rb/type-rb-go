@@ -448,31 +448,36 @@ func BuildProjectImportCandidates(programs []*ir.Program) ProjectImportCandidate
 		importPath := projectImportPath(program.ModulePath, modulePaths)
 		metadata := emptyContext()
 		for _, symbol := range collectSymbols(program.Statements, "", program.SourcePath, &metadata) {
+			if symbol.Name == "main" || privateName(symbol.Name) {
+				continue
+			}
+			if info, ok := metadata.Types[symbol.Name]; ok && symbol.Kind == CompletionType {
+				symbol.typeParameters = info.TypeParameters
+			}
 			byName[symbol.Name] = append(byName[symbol.Name], withImportFromModule(symbol, importPath, program.ModulePath))
 		}
 	}
 	return ProjectImportCandidates{byName: byName}
 }
 
-// ForModule returns names with exactly one origin after declarations from
-// modulePath have been excluded.
+// ForModule excludes declarations owned by the requesting module. Only a
+// unique remaining origin is eligible for an automatic import.
 func (c ProjectImportCandidates) ForModule(modulePath string) Context {
 	result := emptyContext()
 	for _, origins := range c.byName {
-		var candidate Symbol
-		count := 0
-		for _, symbol := range origins {
-			if symbol.Import != nil && symbol.Import.ModulePath == modulePath {
-				continue
-			}
-			candidate = symbol
-			count++
+		if modulePath != "" {
+			origins = slices.DeleteFunc(slices.Clone(origins), func(symbol Symbol) bool {
+				return symbol.Import != nil && symbol.Import.ModulePath == modulePath
+			})
 		}
-		if count == 1 {
-			result.Symbols = append(result.Symbols, candidate)
+		if len(origins) == 1 {
+			result.Symbols = append(result.Symbols, origins[0])
+		} else {
+			result.ExplicitImports = append(result.ExplicitImports, origins...)
 		}
 	}
 	sortSymbols(result.Symbols)
+	sortSymbols(result.ExplicitImports)
 	return result
 }
 
@@ -483,8 +488,8 @@ func BuildImportCandidates(programs []*ir.Program, modulePath string) Context {
 }
 
 // StandardImportCandidates returns public portable declarations that can be
-// made visible by inserting one explicit import. Duplicate top-level names are
-// omitted, while package roots retain their qualified member completion.
+// made visible by inserting one explicit import. Duplicate names require a
+// path, while package roots retain their qualified member completion.
 func StandardImportCandidates(mode string) Context {
 	byName := map[string][]Symbol{}
 	for _, definition := range stdlib.PublicPortablePackages(mode) {
@@ -492,40 +497,26 @@ func StandardImportCandidates(mode string) Context {
 			byName[symbol.Name] = append(byName[symbol.Name], withImport(symbol, definition.Path))
 		}
 	}
-	result := emptyContext()
-	for _, origins := range byName {
-		if len(origins) == 1 {
-			result.Symbols = append(result.Symbols, origins[0])
-		}
-	}
-	sortSymbols(result.Symbols)
-	return result
+	return (ProjectImportCandidates{byName: byName}).ForModule("")
 }
 
-// MergeImportCandidateSets keeps only names with one possible source package.
+// MergeImportCandidateSets resolves uniqueness across all candidate sets.
 // Editors must not silently choose between a project and standard declaration.
 func MergeImportCandidateSets(contexts ...Context) Context {
 	byName := map[string][]Symbol{}
 	for _, context := range contexts {
-		for _, symbol := range context.Symbols {
+		for _, symbol := range slices.Concat(context.Symbols, context.ExplicitImports) {
 			byName[symbol.Name] = append(byName[symbol.Name], symbol)
 		}
 	}
-	result := emptyContext()
-	for _, origins := range byName {
-		if len(origins) == 1 {
-			result.Symbols = append(result.Symbols, origins[0])
-		}
-	}
-	sortSymbols(result.Symbols)
-	return result
+	return (ProjectImportCandidates{byName: byName}).ForModule("")
 }
 
 // WithVisibleImports makes existing imports available while an unsaved
 // buffer is waiting for its first successful check. Hover and signature
 // help must never invent an import that the user has not written.
 func WithVisibleImports(current, candidates Context, source string) Context {
-	if len(candidates.Symbols) == 0 || !strings.Contains(source, "import") {
+	if len(candidates.Symbols)+len(candidates.ExplicitImports) == 0 || !strings.Contains(source, "import") {
 		return current
 	}
 	return mergeSourceImports(current, candidates, source, false)
@@ -544,14 +535,20 @@ func mergeSourceImports(current, candidates Context, source string, repair bool)
 	for _, symbol := range current.Symbols {
 		byName[symbol.Name] = symbol
 	}
-	for _, symbol := range candidates.Symbols {
+	add := func(symbol Symbol, allowRepair bool) {
 		if name := imports.localName(symbol); name != "" {
 			if _, checked := byName[name]; !checked {
 				byName[name] = withoutImport(importedAs(symbol, name))
 			}
-		} else if repair && !visible[symbol.Name] {
+		} else if allowRepair && !visible[symbol.Name] {
 			byName[symbol.Name] = symbol
 		}
+	}
+	for _, symbol := range candidates.Symbols {
+		add(symbol, repair)
+	}
+	for _, symbol := range candidates.ExplicitImports {
+		add(symbol, false)
 	}
 	current.Symbols = make([]Symbol, 0, len(byName))
 	for _, symbol := range byName {

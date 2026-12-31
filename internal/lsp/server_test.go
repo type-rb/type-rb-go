@@ -1493,6 +1493,9 @@ func TestServerProvidesHoverAndSignatureHelp(t *testing.T) {
 
 	var initialized initializeResult
 	decodeResult(t, frames[0], &initialized)
+	if !reflect.DeepEqual(initialized.Capabilities.CompletionProvider.TriggerCharacters, []string{".", ":", "/"}) {
+		t.Fatalf("completion triggers=%#v", initialized.Capabilities.CompletionProvider)
+	}
 	if !initialized.Capabilities.HoverProvider || len(initialized.Capabilities.SignatureHelpProvider.TriggerCharacters) != 2 {
 		t.Fatalf("semantic capabilities=%#v", initialized.Capabilities)
 	}
@@ -2276,6 +2279,76 @@ func TestCompletionInUnfinishedIterationBeforeAnalysis(t *testing.T) {
 	t.Fatalf("missing UTF-16 edit for iterator binding: %+v", result)
 }
 
+func TestServerCompletesExplicitImports(t *testing.T) {
+	for _, tc := range []struct{ source, label, want string }{
+		{"import trb/std/^", "trb/std/path", "import trb/std/path"},
+		{"import { Date } from trb/std/^time", "trb/std/time", "import { Date } from trb/std/time"},
+		{"def main()\n  puts(4 /^2)\nend\n", "", ""},
+		{"def main()\n  puts(\"trb/std/^\")\nend\n", "", ""},
+		{"import trb/std/pa^th as Location", "trb/std/path", "import trb/std/path as Location"},
+		{"# 🗓\r\nimport {\r\n  TimeOfDay,\r\n  Da^ as Day,\r\n} from trb/std/time", "Date",
+			"# 🗓\r\nimport {\r\n  TimeOfDay,\r\n  Date as Day,\r\n} from trb/std/time"},
+		{"import { Date as Day, no^ } from trb/std/time", "now", "import { Date as Day, now } from trb/std/time"},
+		{"Diges^", "Digest", "import trb/std/digest\nDigest"},
+		{"# 📆\r\nDiges^", "Digest", "# 📆\r\nimport trb/std/digest\r\nDigest"},
+		{"import { TimeOfDay as Clock, } from trb/std/time\r\ndef main()\r\n  puts(\"📆 #{Date.new(2025, 1, 2).ye^}\")\r\nend\r\n", "year",
+			"import { TimeOfDay as Clock, Date, } from trb/std/time\r\ndef main()\r\n  puts(\"📆 #{Date.new(2025, 1, 2).year()}\")\r\nend\r\n"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			before, after, _ := strings.Cut(tc.source, "^")
+			source := []byte(before + after)
+			filename := cleanPath("main.trb")
+			uri := uriFromPath(filename)
+			var output bytes.Buffer
+			server := New(Options{
+				Mode: "go", Input: bytes.NewReader(nil), Output: &output,
+				Units:           []compiler.SourceUnit{{Filename: filename, ModulePath: "main", Package: "main", Source: []byte("def main()\nend\n")}},
+				CompilerOptions: compiler.Options{Mode: "go", GoModule: "example.com/lsp"},
+			})
+			if err := server.open(textDocumentItem{URI: uri, LanguageID: "trb", Version: 1, Text: string(source)}); err != nil {
+				t.Fatal(err)
+			}
+			params := completionParams{documentPositionParams: documentPositionParams{TextDocument: textDocumentIdentifier{URI: uri}, Position: positionAt(source, len(before))}}
+			if strings.HasSuffix(before, "/") {
+				params.Context.TriggerKind = 2
+				params.Context.TriggerCharacter = "/"
+			}
+			if err := server.completion(message{JSONRPC: "2.0", ID: json.RawMessage("1"), Params: rawParams(t, params)}); err != nil {
+				t.Fatal(err)
+			}
+			frames := decodeFrames(t, output.Bytes())
+			var result completionList
+			decodeResult(t, frames[len(frames)-1], &result)
+			if tc.label == "" {
+				if len(result.Items) != 0 {
+					t.Fatalf("automatic suggestions outside of an import: %+v", result.Items)
+				}
+				return
+			}
+			for _, item := range result.Items {
+				if item.Label != tc.label {
+					continue
+				}
+				got := string(source)
+				limit := len(source) + 1
+				for _, edit := range append([]textEdit{item.TextEdit}, item.AdditionalTextEdits...) {
+					start, end := offsetAt(source, edit.Range.Start), offsetAt(source, edit.Range.End)
+					if start >= limit || end > limit {
+						t.Fatalf("overlapping edits: %+v", item)
+					}
+					got = got[:start] + edit.NewText + got[end:]
+					limit = start
+				}
+				if got != tc.want {
+					t.Fatalf("got %q, want %q (%+v)", got, tc.want, item)
+				}
+				return
+			}
+			t.Fatalf("missing %q in %+v", tc.label, result.Items)
+		})
+	}
+}
+
 func TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, member string
@@ -2319,6 +2392,67 @@ func TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis(t *testing.T) {
 			decodeResult(t, frames[len(frames)-1], &hover)
 			if !strings.Contains(hover.Contents.Value, signatures.Signatures[0].Label) {
 				t.Fatalf("hover %+v disagrees with signature %+v", hover, signatures)
+			}
+		})
+	}
+}
+
+func TestServerImportQuickFixSelectionAndKinds(t *testing.T) {
+	for _, tc := range []struct {
+		source        string
+		only          []string
+		owner, change string
+	}{
+		{"def inspect(out: Process::Out^put)\nend\n", nil, "Process", "import trb/std/process\n"},
+		{"def inspect(out: Proc^ess::Output)\nend\n", []string{"quickfix"}, "Process", "import trb/std/process\n"},
+		{"def inspect(out: Process::No^Such)\nend\n", nil, "", ""},
+		{"def inspect(out: Process::Output, ^n: Integer)\nend\n", nil, "", ""},
+		{"def inspect(out: Da^te)\nend\n", []string{"source.organizeImports"}, "", ""},
+		{"def inspect(out: Da^te)\nend\n", []string{}, "", ""},
+		{"def inspect(out: Da^te)\nend\n", []string{"quickfix.other"}, "", ""},
+		{"def inspect(out: Da^te)\nend\n", []string{"source", "quickfix"}, "Date", "import { Date } from trb/std/time\n"},
+		{"def main()\r\n\tRes^ult<Integer, String>::Ok(1)\r\nend\r\n", nil, "Result", "import trb/std/result\r\n"},
+		{"def main()\n\tDa^te<Integer>.new(1)\nend\n", nil, "", ""},
+		{"import { Date as Day } from trb/std/time\ndef inspect(out: Da^te)\nend\n", nil, "", ""},
+		{"def inspect(out: NoSuch::Out^put)\nend\n", nil, "", ""},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			before, after, _ := strings.Cut(tc.source, "^")
+			source := []byte(before + after)
+			filename := cleanPath("main.trb")
+			uri := uriFromPath(filename)
+			var output bytes.Buffer
+			s := New(Options{
+				Mode: "go", Input: bytes.NewReader(nil), Output: &output,
+				Units:           []compiler.SourceUnit{{Filename: filename, ModulePath: "main", Package: "main", Source: []byte("def main()\nend\n")}},
+				CompilerOptions: compiler.Options{Mode: "go", GoModule: "example.com/lsp"},
+			})
+			if err := s.open(textDocumentItem{URI: uri, LanguageID: "trb", Version: 1, Text: string(source)}); err != nil {
+				t.Fatal(err)
+			}
+			cursor := positionAt(source, len(before))
+			params := map[string]any{"textDocument": textDocumentIdentifier{URI: uri}, "range": rangeValue{Start: cursor, End: cursor}}
+			if tc.only != nil {
+				params["context"] = map[string]any{"only": tc.only}
+			}
+			if err := s.codeActions(message{JSONRPC: "2.0", ID: json.RawMessage("1"), Params: rawParams(t, params)}); err != nil {
+				t.Fatal(err)
+			}
+			frames := decodeFrames(t, output.Bytes())
+			var actions []codeAction
+			decodeResult(t, frames[len(frames)-1], &actions)
+			if tc.owner == "" {
+				if len(actions) != 0 {
+					t.Fatalf("only=%v: unexpected actions: %+v", tc.only, actions)
+				}
+				return
+			}
+			if len(actions) != 1 || actions[0].Title != "Add import for "+tc.owner || actions[0].Kind != "quickfix" {
+				t.Fatalf("actions=%+v diagnostics=%+v", actions, s.snapshot.Diagnostics)
+			}
+			edits := actions[0].Edit.Changes[uri]
+			if len(edits) != 1 || edits[0].Range != (rangeValue{}) || edits[0].NewText != tc.change {
+				t.Fatalf("import edits: %+v", edits)
 			}
 		})
 	}

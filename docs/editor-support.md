@@ -57,10 +57,25 @@ tracks the remaining fields even when you pass them out of order. The
 constructor also accepts `Runner.Output.new(...)` in expressions. Use
 `Runner::Output` in a type annotation.
 
+When you already have an import in progress, try `import trb/std/pa` or
+`import { Da } from trb/std/time` with the cursor just after `Da`.
+Completion replaces the path or declaration name without inserting a call
+or a second import. In a named list the path narrows the suggestions.
+When entering the path after `from`, the candidates must export every
+declaration already in the braces. A name that comes from several modules
+can be selected by writing its path. Aliases remain editable as ordinary
+text. Clients that support automatic triggers can show paths after a slash
+in an import. Division never triggers the path list.
+
 For a class, enter `import { Date as Day } from trb/std/time` and try
 `Day.new(2025, 1, 2).add_days(1).ye`. Completion inserts `year()` and
 keeps the existing import. When an unambiguous declaration is still
 missing, accepting a method or field completion can add its import.
+
+When a name is already in the file, use **Quick Fix** on the missing name.
+For example, either part of `Process::Output` in a parameter annotation can
+offer **Add import for Process**. The edit changes only the import list.
+An unknown nested type or an ambiguous declaration has no automatic fix.
 
 ## Finding references and renaming
 

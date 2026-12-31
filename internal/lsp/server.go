@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf16"
@@ -217,7 +218,7 @@ func (s *Server) handle(request message) (bool, error) {
 		return false, s.stream.write(success(request.ID, initializeResult{
 			Capabilities: serverCapabilities{
 				TextDocumentSync:          textDocumentSyncOptions{OpenClose: true, Change: textDocumentSyncIncremental, Save: true},
-				CompletionProvider:        completionOptions{TriggerCharacters: []string{".", ":"}},
+				CompletionProvider:        completionOptions{TriggerCharacters: []string{".", ":", "/"}},
 				HoverProvider:             true,
 				SignatureHelpProvider:     signatureOptions{TriggerCharacters: []string{"(", ","}},
 				DefinitionProvider:        true,
@@ -907,7 +908,7 @@ func pathWithin(root, path string) bool {
 }
 
 func (s *Server) completion(request message) error {
-	params, err := decodeParams[documentPositionParams](request.Params)
+	params, err := decodeParams[completionParams](request.Params)
 	if err != nil {
 		return s.stream.write(failure(request.ID, -32602, err))
 	}
@@ -926,9 +927,19 @@ func (s *Server) completion(request message) error {
 	cursor := offsetAt(document.source, params.Position)
 	items := languageservice.Complete(languageservice.CompletionRequest{
 		Source: string(document.source), Cursor: cursor, Mode: s.mode, Context: context, Candidates: candidates, RepairImports: true,
+		ImportPathOnly: params.Context.TriggerKind == 2 && params.Context.TriggerCharacter == "/",
 	})
 	result := make([]completionItem, 0, len(items))
 	for _, item := range items {
+		// LSP forbids an additional edit at the start of the primary edit.
+		// Combine the import and the first word of an otherwise empty buffer.
+		if len(item.AdditionalEdits) == 1 {
+			edit := item.AdditionalEdits[0]
+			if edit.Range.Start == item.Replacement.Start && edit.Range.End == edit.Range.Start {
+				item.InsertText = edit.NewText + item.InsertText
+				item.AdditionalEdits = nil
+			}
+		}
 		result = append(result, completionItem{
 			Label: item.Label, Kind: completionKind(item.Kind), Detail: item.Detail,
 			TextEdit:            textEdit{Range: offsetRange(document.source, item.Replacement.Start, item.Replacement.End), NewText: item.InsertText},
@@ -1336,6 +1347,11 @@ func (s *Server) codeActions(request message) error {
 	if err != nil {
 		return s.stream.write(failure(request.ID, -32602, err))
 	}
+	// Every action currently produced is a quick fix. Do not return
+	// unrelated edits for an organize-imports or refactor-only request.
+	if only := params.Context.Only; only != nil && !slices.Contains(only, "quickfix") && !slices.Contains(only, "") {
+		return s.stream.write(success(request.ID, []codeAction{}))
+	}
 	document, ok := s.document(path)
 	if !ok {
 		return s.stream.write(success(request.ID, []codeAction{}))
@@ -1373,6 +1389,41 @@ func (s *Server) codeActions(request message) error {
 	return s.stream.write(success(request.ID, actions))
 }
 
+func missingImportName(message string, candidates languageservice.Context) string {
+	if subject, ok := strings.CutSuffix(message, " is not declared or imported"); ok {
+		if space := strings.LastIndexByte(subject, ' '); space >= 0 {
+			return subject[space+1:]
+		}
+	}
+	if name, ok := strings.CutSuffix(message, " is not a generic declaration"); ok && candidates.HasGenericImport(name) {
+		return name
+	}
+	return ""
+}
+
+// The checker reports the complete qualified name. Complete its final
+// component to verify the member exists before importing the root.
+func importTarget(tokens []token.Token, name string, span token.Span, start, end int) (token.Token, bool) {
+	parts := strings.Split(name, "::")
+	for i, first := range tokens {
+		if first.Kind != token.Identifier || first.Lexeme != parts[0] || first.Span.Start.Offset < span.Start.Offset {
+			continue
+		}
+		last := i
+		for _, part := range parts[1:] {
+			if last+2 >= len(tokens) || tokens[last+1].Lexeme != "::" || tokens[last+2].Kind != token.Identifier || tokens[last+2].Lexeme != part {
+				break
+			}
+			last += 2
+		}
+		if last == i+2*(len(parts)-1) && tokens[last].Span.End.Offset <= span.End.Offset &&
+			intersectsSelection(first.Span.Start.Offset, tokens[last].Span.End.Offset, start, end) {
+			return tokens[last], true
+		}
+	}
+	return token.Token{}, false
+}
+
 func (s *Server) autoImportCodeActions(path string, document document, snapshot compilerservice.Snapshot, requestStart, requestEnd int) []codeAction {
 	tokens, _ := lexer.Lex(document.source)
 	context, _ := snapshot.Context(document.unit.ModulePath)
@@ -1384,35 +1435,33 @@ func (s *Server) autoImportCodeActions(path string, document document, snapshot 
 			!intersectsSelection(item.Span.Start.Offset, item.Span.End.Offset, requestStart, requestEnd) {
 			continue
 		}
-		for _, identifier := range tokens {
-			if identifier.Kind != token.Identifier ||
-				!intersectsSelection(identifier.Span.Start.Offset, identifier.Span.End.Offset, requestStart, requestEnd) ||
-				!overlaps(identifier.Span.Start.Offset, identifier.Span.End.Offset, item.Span.Start.Offset, item.Span.End.Offset) {
+		name := missingImportName(item.Message, candidates)
+		owner, _, _ := strings.Cut(name, "::")
+		if owner == "" || seen[owner] {
+			continue
+		}
+		identifier, found := importTarget(tokens, name, item.Span, requestStart, requestEnd)
+		if !found {
+			continue
+		}
+		completions := languageservice.Complete(languageservice.CompletionRequest{
+			Source: string(document.source), Cursor: identifier.Span.End.Offset, Mode: s.mode,
+			Context: context, Candidates: candidates, RepairImports: true,
+		})
+		for _, completion := range completions {
+			if completion.Label != identifier.Lexeme || len(completion.AdditionalEdits) == 0 {
 				continue
 			}
-			name := strings.TrimPrefix(identifier.Lexeme, "@")
-			if seen[name] || !strings.HasSuffix(item.Message, " "+name+" is not declared or imported") {
+			edits := protocolTextEdits(document.source, completion.AdditionalEdits)
+			if len(edits) == 0 {
 				continue
 			}
-			completions := languageservice.Complete(languageservice.CompletionRequest{
-				Source: string(document.source), Cursor: identifier.Span.End.Offset, Mode: s.mode,
-				Context: context, Candidates: candidates, RepairImports: true,
+			actions = append(actions, codeAction{
+				Title: fmt.Sprintf("Add import for %s", owner), Kind: "quickfix",
+				Edit: workspaceEdit{Changes: map[string][]textEdit{uriFromPath(path): edits}},
 			})
-			for _, completion := range completions {
-				if completion.Label != name || len(completion.AdditionalEdits) == 0 {
-					continue
-				}
-				edits := protocolTextEdits(document.source, completion.AdditionalEdits)
-				if len(edits) == 0 {
-					continue
-				}
-				actions = append(actions, codeAction{
-					Title: fmt.Sprintf("Add import for %s", name), Kind: "quickfix",
-					Edit: workspaceEdit{Changes: map[string][]textEdit{uriFromPath(path): edits}},
-				})
-				seen[name] = true
-				break
-			}
+			seen[owner] = true
+			break
 		}
 	}
 	return actions

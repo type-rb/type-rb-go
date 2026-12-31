@@ -70,6 +70,14 @@ type documentPositionParams struct {
 	Position     position               `json:"position"`
 }
 
+type completionParams struct {
+	documentPositionParams
+	Context struct {
+		TriggerKind      int    `json:"triggerKind"`
+		TriggerCharacter string `json:"triggerCharacter"`
+	} `json:"context"`
+}
+
 type selectionRangeParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 	Positions    []position             `json:"positions"`
@@ -116,6 +124,9 @@ type formattingParams struct {
 type codeActionParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 	Range        rangeValue             `json:"range"`
+	Context      struct {
+		Only []string `json:"only"`
+	} `json:"context"`
 }
 
 type publishDiagnosticsParams struct {

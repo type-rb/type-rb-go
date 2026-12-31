@@ -1233,6 +1233,9 @@ func TestReplPreludeDoesNotDuplicateExplicitImports(t *testing.T) {
 	if got, want := replPrelude(imports, "import { User } from models/user\n"), "import { Profile } from models/user\n"; got != want {
 		t.Fatalf("named import prelude=%q, want %q", got, want)
 	}
+	if got := replPrelude(imports, "import { Profile as User } from models/user\n"); got != "" {
+		t.Fatalf("alias conflicts with another project export: %q", got)
+	}
 	if got := replPrelude(imports, "import models/user\n"); got != "" {
 		t.Fatalf("whole-module import prelude=%q, want empty", got)
 	}
@@ -1241,6 +1244,35 @@ func TestReplPreludeDoesNotDuplicateExplicitImports(t *testing.T) {
 	}
 	if got, want := replPrelude(imports, "record User\nend\n"), "import { Profile } from models/user\n"; got != want {
 		t.Fatalf("session declaration prelude=%q, want %q", got, want)
+	}
+}
+
+func TestReplNamedAliasesReserveStandardBindings(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			config := project.New(t.TempDir(), mode)
+			config.SourceDir = "src"
+			if config.Go != nil {
+				config.Go.Module = "example.com/repl-named-alias"
+			}
+			if err := config.Save(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(config.SourcePath(), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct{ source, want string }{
+				{"import { Date as Result } from trb/std/time\nResult.new(2025, 1, 2).year()", "2025 : Integer"},
+				{"import { Date as TimeOfDay } from trb/std/time\nTimeOfDay.new(2025, 1, 2).year()", "2025 : Integer"},
+				{"import { Process as Date } from trb/std/process\n:type Date.argv()", "Array<String>"},
+			} {
+				var stdout, stderr bytes.Buffer
+				command := CLI{Stdin: strings.NewReader(tc.source + "\n:quit\n"), Stdout: &stdout, Stderr: &stderr}
+				if status := command.Run([]string{"repl", "--config", config.Path}); status != 0 || stderr.Len() != 0 || stdout.String() != tc.want+"\n" {
+					t.Fatalf("%q: status=%d stdout=%q stderr=%q", tc.source, status, stdout.String(), stderr.String())
+				}
+			}
+		})
 	}
 }
 
@@ -1420,6 +1452,23 @@ func TestUniqueReplImportsOmitProjectAndStandardNameConflicts(t *testing.T) {
 		if candidate.Name == "Date" {
 			t.Fatal("ambiguous Date was offered as a completion candidate")
 		}
+	}
+	config := project.New(t.TempDir(), "go")
+	config.Go.Module = "example.com/repl"
+	candidates, err = replCompletionCandidates(config, artifacts, imports, "__trb_repl__", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := languageservice.New("go")
+	service.SetCandidates(candidates)
+	for _, input := range []string{"import { Da| } from models/date", "import { Da| } from trb/std/time"} {
+		before, after, _ := strings.Cut(input, "|")
+		if !hasCompletionLabel(service.Complete(before+after, len(before)), "Date") {
+			t.Fatalf("explicit import did not disambiguate %q", input)
+		}
+	}
+	if hasCompletionLabel(service.Complete("Dat", 3), "Date") {
+		t.Fatal("automatic completion picked an ambiguous Date")
 	}
 }
 

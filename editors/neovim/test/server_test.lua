@@ -48,6 +48,65 @@ local function check_terminal(buf, file)
 	assert(#vim.fn.readfile(file) == 2, "opening the REPL saved the file")
 end
 
+local function check_import_completion(buf, client)
+	local saved = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	local function accept(line, prefix, label)
+		local response, err = client:request_sync("textDocument/completion", {
+			textDocument = { uri = vim.uri_from_bufnr(buf) },
+			position = { line = line, character = #prefix },
+		}, 10000, buf)
+		assert(response and not response.err, vim.inspect(err or response))
+		for _, item in ipairs(response.result.items or response.result) do
+			if item.label == label then
+				local edits = { item.textEdit }
+				vim.list_extend(edits, item.additionalTextEdits or {})
+				vim.lsp.util.apply_text_edits(edits, buf, client.offset_encoding)
+				return
+			end
+		end
+		error(vim.inspect(response))
+	end
+
+	local prefix = "puts(Date.new(2025, 1, 2).ye"
+	vim.api.nvim_buf_set_lines(buf, 3, 3, false, { prefix .. ")" })
+	accept(3, prefix, "year")
+	local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	local header = "import { Date } from trb/std/time"
+	assert(lines[1] == header, vim.inspect(lines))
+	assert(lines[5] == "puts(Date.new(2025, 1, 2).year())", vim.inspect(lines))
+	vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "import { Da } from trb/std/time" })
+	accept(0, "import { Da", "Date")
+	assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == header)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, saved)
+end
+
+local function check_import_action(buf, client)
+	local previous = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+		"def display(out: Process::Output)", "\tputs(out.stdout)", "end", "", "def main()", "end",
+	})
+	assert(vim.wait(10000, function()
+		for _, diagnostic in ipairs(vim.diagnostic.get(buf)) do
+			if diagnostic.message:find("Process::Output", 1, true) then
+				return true
+			end
+		end
+	end), "missing diagnostic for Process::Output")
+	local cursor = { line = 0, character = #"def display(out: Process::Out" }
+	local response, err = client:request_sync("textDocument/codeAction", {
+		textDocument = { uri = vim.uri_from_bufnr(buf) },
+		range = { start = cursor, ["end"] = cursor },
+		context = { only = { "quickfix" }, diagnostics = {} },
+	}, 10000, buf)
+	assert(response and not response.err, vim.inspect(err or response))
+	local action = response.result[1]
+	assert(action and action.title == "Add import for Process", vim.inspect(response))
+	vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding)
+	assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "import trb/std/process")
+	assert(vim.wait(10000, function() return #vim.diagnostic.get(buf) == 0 end), "import did not clear diagnostics")
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, previous)
+end
+
 local function exercise(configured)
 	local project = vim.fs.joinpath(root, configured and "project" or "standalone")
 	local dir = configured and vim.fs.joinpath(project, "src") or project
@@ -79,6 +138,8 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	check_import_completion(buf, client)
+	check_import_action(buf, client)
 	assert(#vim.fn.readfile(file) == 2, "completion wrote the file")
 	if configured then
 		check_terminal(buf, file)

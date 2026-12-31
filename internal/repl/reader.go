@@ -481,7 +481,7 @@ func completionCommitCharacters(item languageservice.CompletionItem, requireConf
 		return ""
 	}
 	switch item.Kind {
-	case languageservice.CompletionModule:
+	case languageservice.CompletionModule, languageservice.CompletionType:
 		return "."
 	case languageservice.CompletionFunction:
 		if !strings.HasSuffix(item.InsertText, "()") {
@@ -492,15 +492,17 @@ func completionCommitCharacters(item languageservice.CompletionItem, requireConf
 }
 
 func bareCompletionImport(source string, item languageservice.CompletionItem) (string, bool) {
-	if item.Replacement.Start != 0 || item.Replacement.End != len(source) || len(item.AdditionalEdits) != 1 {
+	start, end := item.Replacement.Start, item.Replacement.End
+	if start < 0 || end < start || end > len(source) || len(item.AdditionalEdits) != 1 ||
+		strings.TrimSpace(source[:start]) != "" || strings.TrimSpace(source[end:]) != "" {
 		return "", false
 	}
 	edit := item.AdditionalEdits[0]
-	if edit.Range != (languageservice.OffsetRange{}) || !strings.HasPrefix(edit.NewText, "import ") {
+	if edit.Range.Start < 0 || edit.Range.Start > start || edit.Range.End != edit.Range.Start || !strings.HasPrefix(edit.NewText, "import ") {
 		return "", false
 	}
-	imported := strings.TrimSuffix(edit.NewText, "\n")
-	if imported == edit.NewText || strings.Contains(imported, "\n") {
+	imported := strings.TrimSuffix(strings.TrimSuffix(edit.NewText, "\n"), "\r")
+	if !strings.HasSuffix(edit.NewText, "\n") || strings.ContainsAny(imported, "\r\n") {
 		return "", false
 	}
 	return imported, true
