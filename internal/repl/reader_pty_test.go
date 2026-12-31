@@ -45,9 +45,23 @@ func TestRangeLiteralCompletionInsertsToArray(t *testing.T) {
 }
 
 func TestCompletionAppliesVisibleImportEdit(t *testing.T) {
-	output := bytes.ReplaceAll(runCompletionPTY(t, "math.sq\t(9)\r"), []byte("\r"), nil)
-	if !bytes.Contains(output, []byte("[LINE:import trb/std/math\nmath.sqrt(9)]")) {
-		t.Fatalf("completion import was not preserved in the submitted line: %q", output)
+	for _, input := range []string{"math.sq\t(9)\r", "math.\t(9)\r"} {
+		output := bytes.ReplaceAll(runCompletionPTY(t, input), []byte("\r"), nil)
+		if !bytes.Contains(output, []byte("[LINE:import trb/std/math\nmath.sqrt(9)]")) {
+			t.Fatalf("completion import was not preserved in the submitted line: %q", output)
+		}
+	}
+}
+
+func TestCompletionCyclesMethodsAfterDot(t *testing.T) {
+	output := runCompletionPTYSteps(t,
+		ptyInputStep{input: "\"Ada\".\t\t\r", waitAfter: 100 * time.Millisecond},
+		ptyInputStep{input: "\r"},
+	)
+	_, tail, found := bytes.Cut(output, []byte(`[LINE:"Ada".`))
+	method, _, closed := bytes.Cut(tail, []byte("]"))
+	if !found || !closed || len(method) == 0 || bytes.ContainsAny(method, ".\r\n") {
+		t.Fatalf("expected a selected method with one receiver: %q", output)
 	}
 }
 
@@ -232,6 +246,13 @@ func TestCompletionPTYChild(t *testing.T) {
 	packageImport := &languageservice.Import{Path: "trb/std/math", ModulePath: "trb/std/math"}
 	language.SetCandidates(languageservice.Context{Symbols: []languageservice.Symbol{
 		{
+			Name: "Process", Kind: languageservice.CompletionModule,
+			Members: []languageservice.Symbol{
+				{Name: "Output", Kind: languageservice.CompletionType},
+				{Name: "run", Kind: languageservice.CompletionMethod},
+			},
+		},
+		{
 			Name: "math", Kind: languageservice.CompletionModule, Detail: "trb/std/math", Import: packageImport,
 			Members: []languageservice.Symbol{{
 				Name: "sqrt", Kind: languageservice.CompletionFunction, Detail: "sqrt(value: Float): Float", Import: packageImport,
@@ -288,6 +309,12 @@ func TestMemberCompletionEditsOnlyTheMethodToken(t *testing.T) {
 		{"existing call", "\"Ada\".upc()\x1b[D\x1b[D\t\r", `"Ada".upcase()`},
 		{"interpolation", "\"answer #{42.pos\t}\"\r", `"answer #{42.positive?()}"`},
 		{"indexed receiver", "[\"Ada\"][0].upc\t\r", `["Ada"][0].upcase()`},
+		{"qualified type", "row: Proc\t? := nil\r", "row: Process::Output? := nil"},
+		{"empty member prefix", "true.\t\r", "true.to_s()"},
+		{"empty prefix in type query", ":type true.\t\r", ":type true.to_s()"},
+		{"empty prefix before call", "true.()\x1b[D\x1b[D\t\r", "true.to_s()"},
+		{"empty prefix after Unicode", "\"🍐\" + true.\t\r", "\"🍐\" + true.to_s()"},
+		{"nested type", "row: Process::\t? := nil\r", "row: Process::Output? := nil"},
 		{"type query", ":type \"Ada\".upc\t\r", `:type "Ada".upcase()`},
 		{"type query excludes missing import", ":type math.sq\t(9)\r", `:type math.sq(9)`},
 	} {

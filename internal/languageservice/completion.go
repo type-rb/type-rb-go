@@ -83,8 +83,16 @@ func Complete(request CompletionRequest) []CompletionItem {
 	typePosition := typeCompletionPosition(request.Source, replacement.Start)
 
 	if marker, receiver := memberReceiver(request.Source, replacement.Start); marker != "" {
+		if typePosition && marker != "::" {
+			return nil
+		}
 		request.Context = memberCandidateContext(request.Context, request.Candidates, request.Source, receiver, request.RepairImports)
 		members := completeMembers(receiver, marker, request, replacement)
+		if typePosition {
+			members = slices.DeleteFunc(members, func(item CompletionItem) bool {
+				return item.Kind != CompletionType
+			})
+		}
 		return filterCompletions(members, prefix)
 	}
 
@@ -136,17 +144,40 @@ func Complete(request CompletionRequest) []CompletionItem {
 		callRequest.Source = request.Source
 		items = append(items, argumentLabels(callRequest, replacement)...)
 	}
-	for _, symbol := range byName {
-		if !strings.HasPrefix(symbol.Name, prefix) || typePosition && symbol.Kind != CompletionType {
-			continue
+	add := func(symbol Symbol) {
+		if !strings.HasPrefix(symbol.Name, prefix) {
+			return
 		}
-		items = append(items, completionFromSymbol(symbol, replacement, request.Source))
+		if !typePosition || symbol.Kind == CompletionType {
+			items = append(items, completionFromSymbol(symbol, replacement, request.Source))
+			return
+		}
+		// Qualify each nested type with the module's local name and
+		// preserve the import for the owning module.
+		if prefix == "" || symbol.Kind != CompletionModule {
+			return
+		}
+		for _, nested := range symbol.Members {
+			if nested.Kind != CompletionType {
+				continue
+			}
+			nested.Name = symbol.Name + "::" + nested.Name
+			nested.Import = symbol.Import
+			if strings.HasPrefix(request.Source[replacement.End:], "::") {
+				nested.Name, nested.Detail = symbol.Name, symbol.Detail
+				items = append(items, completionFromSymbol(nested, replacement, request.Source))
+				return
+			}
+			items = append(items, completionFromSymbol(nested, replacement, request.Source))
+		}
+	}
+	for _, symbol := range byName {
+		add(symbol)
 	}
 	for _, symbol := range candidateSymbols {
-		if _, shadowed := byName[symbol.Name]; shadowed || !strings.HasPrefix(symbol.Name, prefix) || typePosition && symbol.Kind != CompletionType {
-			continue
+		if _, shadowed := byName[symbol.Name]; !shadowed {
+			add(symbol)
 		}
-		items = append(items, completionFromSymbol(symbol, replacement, request.Source))
 	}
 	return filterCompletions(items, prefix)
 }
@@ -229,6 +260,15 @@ func memberCandidateContext(current, candidates Context, source, receiver string
 func typeCompletionPosition(source string, wordStart int) bool {
 	tokens, _ := lexer.Lex([]byte(source[:wordStart]))
 	significant := completionTokens(tokens)
+	// Determine the position at the root of a qualified spelling. A
+	// module can provide both value calls and nested type declarations.
+	for len(significant) >= 2 && significant[len(significant)-2].Kind == token.Identifier {
+		separator := significant[len(significant)-1].Lexeme
+		if separator != "::" && separator != "." && separator != "&." {
+			break
+		}
+		significant = significant[:len(significant)-2]
+	}
 	if len(significant) == 0 {
 		return false
 	}

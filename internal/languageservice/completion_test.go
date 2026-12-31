@@ -258,6 +258,57 @@ func TestCompletionOffersOnlyTypesAtTypePositions(t *testing.T) {
 	}
 }
 
+func TestCompletionUsesQualifiedNamesInTypePositions(t *testing.T) {
+	candidates := languageservice.StandardImportCandidates("go")
+	const imported = "import trb/std/process\n"
+	const alias = "import { Process as Proc } from trb/std/process\n"
+	for _, tc := range []struct {
+		source, want, reject, extra string
+	}{
+		{"def start(out: Process::^)\nend\n", "Output", "run", imported},
+		{"def start(out: Proc^)\nend\n", "Process::Output", "Process::run", imported},
+		{imported + "def start(out: Array<Process::^>)\nend\n", "Error", "argv", ""},
+		{imported + "def start(out: Pro^::Output)\nend\n", "Process", "Process::Output", ""},
+		{imported + "def start(out: Process::O^utput?)\nend\n", "Output", "environment", ""},
+		{alias + "def start(): Proc::^\nend\n", "Output", "working_directory", ""},
+		{alias + "alias Out = Pro^", "Proc::Output", "Process::Output", ""},
+		{"def main()\n choice: JSON::^ := nil\nend\n", "Value", "parse", "import trb/std/json\n"},
+		{"def main()\n other := Process.^\nend\n", "argv", "", imported},
+		{"def main()\n show(value: Process::^)\nend\n", "run", "", imported},
+	} {
+		before, after, _ := strings.Cut(tc.source, "^")
+		items := languageservice.Complete(languageservice.CompletionRequest{
+			Source: before + after, Cursor: len(before), Mode: "go", Candidates: candidates, RepairImports: true,
+		})
+		got, found := findCompletion(items, tc.want)
+		if !found || slices.Contains(labels(items), tc.reject) {
+			t.Errorf("Complete(%q) = %v, want %q without %q", tc.source, labels(items), tc.want, tc.reject)
+			continue
+		}
+		if tc.reject != "" {
+			for _, item := range items {
+				if item.Kind != languageservice.CompletionType || item.InsertText != item.Label {
+					t.Errorf("non-type in %q: %+v", tc.source, item)
+				}
+			}
+			if strings.HasPrefix(after, "utput?") && got.Replacement.End != len(before)+len("utput") {
+				t.Errorf("nullable suffix was replaced: %+v", got)
+			}
+		}
+		if tc.extra == "" && len(got.AdditionalEdits) > 0 ||
+			tc.extra != "" && (len(got.AdditionalEdits) != 1 || got.AdditionalEdits[0].NewText != tc.extra) {
+			t.Errorf("Complete(%q) = %+v, want import %q", tc.source, got, tc.extra)
+		}
+	}
+	for _, source := range []string{"def start(out: Math::", "def start(out: Process.", "def start(out: Process&."} {
+		if items := languageservice.Complete(languageservice.CompletionRequest{
+			Source: source, Cursor: len(source), Mode: "go", Candidates: candidates, RepairImports: true,
+		}); len(items) > 0 {
+			t.Errorf("Complete(%q) = %v", source, labels(items))
+		}
+	}
+}
+
 func TestCompletionDoesNotTreatValueArgumentsAsTypePositions(t *testing.T) {
 	service := languageservice.New("go")
 	for _, source := range []string{"send(name: ", "values := {name: "} {
