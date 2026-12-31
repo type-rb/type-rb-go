@@ -82,6 +82,14 @@ func TestFormatPreservesQuotedPathsWhileCanonicalizingImports(t *testing.T) {
 }
 
 func TestFormatCanonicalizesActivatePathLikeImportPath(t *testing.T) {
+	const want = "activate trb/cli\nactivate(6 / 2)\ndef main()\n\tactivate(6 / 2)\nend\n"
+	for _, source := range []string{want, "activate trb / cli\nactivate(6/2)\ndef main()\nactivate(6/2)\nend\n"} {
+		formatted, diagnostics := Format([]byte(source))
+		if len(diagnostics) != 0 || string(formatted) != want {
+			t.Fatalf("format %q returned %q with diagnostics %v", source, formatted, diagnostics)
+		}
+	}
+
 	source := []byte("activate vendor/native/index\n")
 	formatted, diagnostics := FormatWithOptions(source, Options{CanonicalImportPath: func(path string) string {
 		if path == "vendor/native/index" {
