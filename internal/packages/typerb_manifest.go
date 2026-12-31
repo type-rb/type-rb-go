@@ -1,41 +1,37 @@
 package packages
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/type-rb/type-rb-go/internal/metadata"
 	"github.com/type-rb/type-rb-go/internal/project"
 	"github.com/type-rb/type-rb-go/internal/target"
 	"golang.org/x/mod/semver"
 )
 
-const TypeRBManifestName = "trbpackage.json"
+const TypeRBManifestName = "trbpackage.jsonc"
 
 // TypeRBManifest is the portable, repository-owned description of an external
-// TypeRB package. Compiler extensions are recorded at this boundary but are
-// deliberately rejected until the sandboxed extension protocol is available.
+// TypeRB package.
 type TypeRBManifest struct {
-	FormatVersion             int                                   `json:"formatVersion"`
-	Name                      string                                `json:"name"`
-	Version                   string                                `json:"version"`
-	SourceDir                 string                                `json:"sourceDir,omitempty"`
-	Modes                     []string                              `json:"modes,omitempty"`
-	Packages                  map[string]project.PackageRequirement `json:"packages,omitempty"`
-	NativeDependencies        map[string]map[string]string          `json:"nativeDependencies,omitempty"`
-	DeclarationProviders      map[string]string                     `json:"declarationProviders,omitempty"`
-	DeclarationAdapters       map[string]string                     `json:"declarationAdapters,omitempty"`
-	RuntimeAdapters           map[string]string                     `json:"runtimeAdapters,omitempty"`
-	AdapterTests              map[string]AdapterTest                `json:"adapterTests,omitempty"`
-	LegacyNativeTypeProviders map[string]string                     `json:"nativeTypeProviders,omitempty"`
-	CompilerExtension         json.RawMessage                       `json:"compilerExtension,omitempty"`
+	FormatVersion        int                                   `json:"formatVersion"`
+	Name                 string                                `json:"name"`
+	Version              string                                `json:"version"`
+	SourceDir            string                                `json:"sourceDir,omitempty" metadata:"nonempty"`
+	Modes                []string                              `json:"modes,omitempty" metadata:"nonempty"`
+	Packages             map[string]project.PackageRequirement `json:"packages,omitempty"`
+	NativeDependencies   map[string]map[string]string          `json:"nativeDependencies,omitempty"`
+	DeclarationProviders map[string]string                     `json:"declarationProviders,omitempty"`
+	DeclarationAdapters  map[string]string                     `json:"declarationAdapters,omitempty"`
+	RuntimeAdapters      map[string]string                     `json:"runtimeAdapters,omitempty"`
+	AdapterTests         map[string]AdapterTest                `json:"adapterTests,omitempty"`
+	modesDefaulted       bool
 }
 
 // AdapterTest declares one explicitly invoked conformance project for a
@@ -52,14 +48,9 @@ func ReadTypeRBManifest(root string) (*TypeRBManifest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", manifestPath, err)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	var manifest TypeRBManifest
-	if err := decoder.Decode(&manifest); err != nil {
+	if err := metadata.Decode(data, &manifest, true); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", manifestPath, err)
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("decode %s: trailing JSON content", manifestPath)
 	}
 	manifest.applyDefaults()
 	if err := manifest.Validate(root); err != nil {
@@ -73,6 +64,7 @@ func (m *TypeRBManifest) applyDefaults() {
 		m.SourceDir = "src"
 	}
 	if len(m.Modes) == 0 {
+		m.modesDefaulted = true
 		m.Modes = target.Declared()
 	}
 	if m.Packages == nil {
@@ -143,9 +135,6 @@ func (m *TypeRBManifest) Validate(root string) error {
 				return fmt.Errorf("nativeDependencies.%s contains an empty name or version", mode)
 			}
 		}
-	}
-	if len(m.LegacyNativeTypeProviders) != 0 {
-		return errors.New("nativeTypeProviders has been replaced by declarationAdapters")
 	}
 	for mode, provider := range m.DeclarationProviders {
 		if mode != "ruby" {
@@ -262,9 +251,6 @@ func (m *TypeRBManifest) Validate(root string) error {
 			}
 		}
 	}
-	if len(bytes.TrimSpace(m.CompilerExtension)) > 0 && string(bytes.TrimSpace(m.CompilerExtension)) != "null" {
-		return errors.New("external compilerExtension is not supported until the sandboxed extension protocol is available")
-	}
 	return nil
 }
 
@@ -298,15 +284,15 @@ func (m *TypeRBManifest) RuntimeAdapterFor(mode string) string {
 }
 
 func validateManifestRequirement(name string, requirement project.PackageRequirement) error {
+	if requirement.Path != "" && (requirement.Source != "" || requirement.Version != "") {
+		return fmt.Errorf("dependency %s path cannot be combined with source or version", name)
+	}
 	hasPath := strings.TrimSpace(requirement.Path) != ""
 	hasSource := strings.TrimSpace(requirement.Source) != ""
 	hasVersion := strings.TrimSpace(requirement.Version) != ""
 	if hasPath {
 		if filepath.IsAbs(requirement.Path) || escapesDirectory(requirement.Path) {
 			return fmt.Errorf("dependency %s path must stay below the package root", name)
-		}
-		if hasSource || hasVersion {
-			return fmt.Errorf("dependency %s path cannot be combined with source or version", name)
 		}
 		return nil
 	}

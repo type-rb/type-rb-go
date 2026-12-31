@@ -114,7 +114,7 @@ func TestAdapterCheckReportsNativeRuntimeBindings(t *testing.T) {
 func TestAdapterCheckReportsManifestAndConsumerDiagnosticsAsJSON(t *testing.T) {
 	t.Run("missing manifest", func(t *testing.T) {
 		report, _ := runAdapterCheckReport(t, []string{"adapter", "check", "--format", "json", t.TempDir()}, 1)
-		assertAdapterCheckDiagnostic(t, report, diagnostic.ProjectError, "trbpackage.json")
+		assertAdapterCheckDiagnostic(t, report, diagnostic.ProjectError, "trbpackage.jsonc")
 		if report.Package != nil || len(report.Adapters) != 0 {
 			t.Fatalf("manifest failure exposed partial package data: %#v", report)
 		}

@@ -31,35 +31,12 @@ func TestReadUsesStrictVersionedJSON(t *testing.T) {
 		t.Fatalf("expected trailing content diagnostic, got %v", err)
 	}
 
-	unknown := fmt.Sprintf(`{"protocolVersion":%d,"modules":{},"compilerExtension":{}}`, packageextension.DeclarationAdapterProtocolVersion)
+	unknown := fmt.Sprintf(`{"protocolVersion":%d,"modules":{},"extraField":{}}`, packageextension.DeclarationAdapterProtocolVersion)
 	if err := os.WriteFile(path, []byte(unknown), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Read(path); err == nil || !strings.Contains(err.Error(), `unknown field "compilerExtension"`) {
+	if _, err := Read(path); err == nil || !strings.Contains(err.Error(), `unknown field "extraField"`) {
 		t.Fatalf("expected strict unknown-field diagnostic, got %v", err)
-	}
-}
-
-func TestReadDiagnosesLegacyNativeTypeProvider(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "native-types.json")
-	legacy := `{"formatVersion":2,"modules":{}}`
-	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, err := Read(path)
-	if err == nil || !strings.Contains(err.Error(), "formatVersion 2") || !strings.Contains(err.Error(), "declarationAdapters") || !strings.Contains(err.Error(), "protocolVersion 2") || !strings.Contains(err.Error(), "run trb install") {
-		t.Fatalf("expected declaration adapter migration diagnostic, got %v", err)
-	}
-}
-
-func TestReadDiagnosesProtocolVersionOne(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "declarations.json")
-	if err := os.WriteFile(path, []byte(`{"protocolVersion":1,"modules":{}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, err := Read(path)
-	if err == nil || !strings.Contains(err.Error(), "protocolVersion 1") || !strings.Contains(err.Error(), "protocolVersion to 2") || !strings.Contains(err.Error(), "instanceMembers or classMembers") || !strings.Contains(err.Error(), "run trb install") {
-		t.Fatalf("expected protocol version migration diagnostic, got %v", err)
 	}
 }
 

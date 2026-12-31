@@ -68,21 +68,21 @@ func ResolveTypeRBPackages(config *project.Config, options TypeRBResolveOptions)
 	if options.Update && selectiveUpdate {
 		return nil, errors.New("cannot combine a full TypeRB package update with selected packages")
 	}
-	if len(config.Packages) == 0 && !options.Update && !selectiveUpdate {
-		return emptyTypeRBPackages(), nil
-	}
 	checksum, err := typeRBConfigChecksum(config)
 	if err != nil {
 		return nil, err
 	}
 	lockPath := TypeRBLockPath(config)
 	locked, lockErr := ReadTypeRBLock(lockPath)
+	if lockErr != nil && !errors.Is(lockErr, os.ErrNotExist) {
+		return nil, lockErr
+	}
+	if len(config.Packages) == 0 && !options.Update && !selectiveUpdate {
+		return emptyTypeRBPackages(), nil
+	}
 	current := lockErr == nil && locked.ConfigChecksum == checksum
 	if selectiveUpdate {
 		if !current {
-			if lockErr != nil && !errors.Is(lockErr, os.ErrNotExist) {
-				return nil, lockErr
-			}
 			return nil, errors.New("cannot selectively update TypeRB packages because trb.lock is missing or stale; run trb install first")
 		}
 		if options.Frozen || options.Offline {
@@ -90,9 +90,6 @@ func ResolveTypeRBPackages(config *project.Config, options TypeRBResolveOptions)
 		}
 	}
 	if options.Frozen && !current {
-		if lockErr != nil && !errors.Is(lockErr, os.ErrNotExist) {
-			return nil, lockErr
-		}
 		return nil, errors.New("trb.lock does not match trbconfig.jsonc; run trb install without --frozen")
 	}
 	if current && !options.Update && !selectiveUpdate {

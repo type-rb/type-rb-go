@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/type-rb/type-rb-go/internal/metadata"
 	"github.com/type-rb/type-rb-go/internal/project"
 )
 
@@ -32,11 +33,11 @@ type TypeRBLock struct {
 
 type TypeRBLockedPackage struct {
 	Version          string            `json:"version"`
-	Source           string            `json:"source,omitempty"`
-	Revision         string            `json:"revision,omitempty"`
-	Checksum         string            `json:"checksum,omitempty"`
-	Path             string            `json:"path,omitempty"`
-	ManifestChecksum string            `json:"manifestChecksum,omitempty"`
+	Source           string            `json:"source,omitempty" metadata:"nonempty"`
+	Revision         string            `json:"revision,omitempty" metadata:"nonempty"`
+	Checksum         string            `json:"checksum,omitempty" metadata:"nonempty"`
+	Path             string            `json:"path,omitempty" metadata:"nonempty"`
+	ManifestChecksum string            `json:"manifestChecksum,omitempty" metadata:"nonempty"`
 	Dependencies     map[string]string `json:"dependencies,omitempty"`
 }
 
@@ -49,14 +50,9 @@ func ReadTypeRBLock(path string) (*TypeRBLock, error) {
 	if err != nil {
 		return nil, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
 	var lock TypeRBLock
-	if err := decoder.Decode(&lock); err != nil {
+	if err := metadata.Decode(data, &lock, false); err != nil {
 		return nil, fmt.Errorf("decode %s: %w", path, err)
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("decode %s: trailing JSON content", path)
 	}
 	if err := lock.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -86,18 +82,23 @@ func (l *TypeRBLock) Validate() error {
 		if !validExternalPackageName(name) || !validPackageVersion(locked.Version) {
 			return fmt.Errorf("invalid locked package %q at version %q", name, locked.Version)
 		}
-		local := strings.TrimSpace(locked.Path) != ""
+		local := locked.Path != ""
 		if local {
+			if strings.TrimSpace(locked.Path) == "" {
+				return fmt.Errorf("local package %s requires a nonblank path", name)
+			}
 			if locked.Source != "" || locked.Revision != "" || locked.Checksum != "" {
 				return fmt.Errorf("local package %s cannot contain source, revision, or checksum", name)
 			}
 			if !validTypeRBChecksum(locked.ManifestChecksum) {
 				return fmt.Errorf("local package %s requires a manifest checksum", name)
 			}
-		} else if locked.Source == "" || locked.Revision == "" || !validTypeRBChecksum(locked.Checksum) {
+		} else if strings.TrimSpace(locked.Source) == "" || locked.Revision == "" || !validTypeRBChecksum(locked.Checksum) {
 			return fmt.Errorf("remote package %s requires source, revision, and sha256 checksum", name)
 		} else if locked.ManifestChecksum != "" {
 			return fmt.Errorf("remote package %s cannot contain a separate manifest checksum", name)
+		} else if !validGitRevision(locked.Revision) {
+			return fmt.Errorf("remote package %s requires a full lowercase Git revision", name)
 		}
 		for alias, dependency := range locked.Dependencies {
 			if !validExternalPackageName(alias) || !validExternalPackageName(dependency) {
@@ -115,11 +116,15 @@ func WriteTypeRBLock(path string, lock *TypeRBLock) error {
 	if err := lock.Validate(); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(lock, "", "  ")
+	canonical, err := metadata.Canonical(lockModel(lock))
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, canonical, "", "  "); err != nil {
+		return err
+	}
+	data := append(pretty.Bytes(), '\n')
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -144,7 +149,7 @@ func WriteTypeRBLock(path string, lock *TypeRBLock) error {
 }
 
 func typeRBConfigChecksum(config *project.Config) (string, error) {
-	data, err := json.Marshal(config.Packages)
+	data, err := metadata.Canonical(map[string]any{"kind": "project-packages", "packages": requirementsModel(config.Packages)})
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +157,7 @@ func typeRBConfigChecksum(config *project.Config) (string, error) {
 }
 
 func typeRBManifestChecksum(manifest *TypeRBManifest) (string, error) {
-	data, err := json.Marshal(manifest)
+	data, err := metadata.Canonical(map[string]any{"kind": "package-manifest", "manifest": manifestModel(manifest)})
 	if err != nil {
 		return "", err
 	}
@@ -166,6 +171,14 @@ func typeRBBytesChecksum(data []byte) string {
 
 func validTypeRBChecksum(checksum string) bool {
 	_, err := checksumCacheName(checksum)
+	return err == nil && checksum == strings.ToLower(checksum)
+}
+
+func validGitRevision(revision string) bool {
+	if len(revision) != 40 || revision != strings.ToLower(revision) {
+		return false
+	}
+	_, err := hex.DecodeString(revision)
 	return err == nil
 }
 
