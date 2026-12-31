@@ -497,7 +497,7 @@
     "source": "editors/vscode/package.json",
     "members": [
       "name \"typerb\"",
-      "contributes {\"breakpoints\":[{\"language\":\"trb\"}],\"commands\":[{\"category\":\"TypeRB\",\"command\":\"typerb.runProject\",\"icon\":\"$(play)\",\"title\":\"Run Project or File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugFile\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runTest\",\"icon\":\"$(testing-run-icon)\",\"title\":\"Run Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugTest\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.stopProject\",\"icon\":\"$(debug-stop)\",\"title\":\"Stop Project\"}],\"configuration\":{\"properties\":{\"typerb.debug.go.path\":{\"default\":\"dlv\",\"description\":\"Path to the Delve executable used for source debugging in mode: go.\",\"type\":\"string\"},\"typerb.server.config\":{\"default\":\"\",\"description\":\"Optional additional path to trbconfig.jsonc when automatic workspace discovery is not sufficient. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.server.path\":{\"default\":\"trb\",\"description\":\"Path to the trb executable used for language services. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.standalone.mode\":{\"default\":\"go\",\"description\":\"Target mode for TypeRB files that are not owned by trbconfig.jsonc.\",\"enum\":[\"go\",\"ruby\",\"typescript\",\"trb\"],\"type\":\"string\"},\"typerb.standalone.typescript.runtime\":{\"default\":\"node\",\"description\":\"Runtime for standalone TypeScript-mode files.\",\"enum\":[\"node\",\"bun\"],\"type\":\"string\"}},\"title\":\"TypeRB\"},\"configurationDefaults\":{\"[trb]\":{\"editor.quickSuggestions\":{\"comments\":\"off\",\"other\":\"on\",\"strings\":\"off\"},\"editor.suggestOnTriggerCharacters\":true}},\"debuggers\":[{\"configurationAttributes\":{\"launch\":{\"properties\":{\"args\":{\"default\":[],\"description\":\"Arguments passed to the TypeRB program.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"config\":{\"description\":\"Path to trbconfig.jsonc. The active TypeRB project is used when omitted.\",\"type\":\"string\"},\"env\":{\"additionalProperties\":{\"type\":\"string\"},\"default\":{},\"description\":\"Environment variables passed to the TypeRB program.\",\"type\":\"object\"}},\"type\":\"object\"}},\"configurationSnippets\":[{\"body\":{\"config\":\"${workspaceFolder}/trbconfig.jsonc\",\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"},\"description\":\"Debug a configured TypeRB Go project.\",\"label\":\"TypeRB: Debug project\"}],\"initialConfigurations\":[{\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"}],\"label\":\"TypeRB\",\"languages\":[\"trb\"],\"type\":\"typerb\"}],\"grammars\":[{\"language\":\"trb\",\"path\":\"./syntaxes/typerb.tmLanguage.json\",\"scopeName\":\"source.trb\"}],\"languages\":[{\"aliases\":[\"TypeRB\",\"trb\"],\"configuration\":\"./language-configuration.json\",\"extensions\":[\".trb\"],\"id\":\"trb\"},{\"filenames\":[\"trbconfig.jsonc\",\"trbpackage.jsonc\"],\"id\":\"jsonc\"},{\"filenames\":[\"trb.lock\"],\"id\":\"json\"}],\"snippets\":[{\"language\":\"trb\",\"path\":\"./snippets/typerb.json\"}]}",
+      "contributes {\"breakpoints\":[{\"language\":\"trb\"}],\"commands\":[{\"category\":\"TypeRB\",\"command\":\"typerb.startRepl\",\"title\":\"Start REPL\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runProject\",\"icon\":\"$(play)\",\"title\":\"Run Project or File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugFile\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runTest\",\"icon\":\"$(testing-run-icon)\",\"title\":\"Run Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugTest\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.stopProject\",\"icon\":\"$(debug-stop)\",\"title\":\"Stop Project\"}],\"configuration\":{\"properties\":{\"typerb.debug.go.path\":{\"default\":\"dlv\",\"description\":\"Path to the Delve executable used for source debugging in mode: go.\",\"type\":\"string\"},\"typerb.repl.path\":{\"default\":\"\",\"description\":\"Executable for Start REPL. Uses an explicitly configured server path if set. Otherwise uses trbg for Go, Ruby and TypeScript modes and trb by default.\",\"scope\":\"resource\",\"type\":\"string\"},\"typerb.server.config\":{\"default\":\"\",\"description\":\"Optional additional path to trbconfig.jsonc when automatic workspace discovery is not sufficient. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.server.path\":{\"default\":\"trb\",\"description\":\"Path to the trb executable used for language services. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.standalone.mode\":{\"default\":\"go\",\"description\":\"Target mode for TypeRB files that are not owned by trbconfig.jsonc.\",\"enum\":[\"go\",\"ruby\",\"typescript\",\"trb\"],\"type\":\"string\"},\"typerb.standalone.typescript.runtime\":{\"default\":\"node\",\"description\":\"Runtime for standalone TypeScript-mode files.\",\"enum\":[\"node\",\"bun\"],\"type\":\"string\"}},\"title\":\"TypeRB\"},\"configurationDefaults\":{\"[trb]\":{\"editor.quickSuggestions\":{\"comments\":\"off\",\"other\":\"on\",\"strings\":\"off\"},\"editor.suggestOnTriggerCharacters\":true}},\"debuggers\":[{\"configurationAttributes\":{\"launch\":{\"properties\":{\"args\":{\"default\":[],\"description\":\"Arguments passed to the TypeRB program.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"config\":{\"description\":\"Path to trbconfig.jsonc. The active TypeRB project is used when omitted.\",\"type\":\"string\"},\"env\":{\"additionalProperties\":{\"type\":\"string\"},\"default\":{},\"description\":\"Environment variables passed to the TypeRB program.\",\"type\":\"object\"}},\"type\":\"object\"}},\"configurationSnippets\":[{\"body\":{\"config\":\"${workspaceFolder}/trbconfig.jsonc\",\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"},\"description\":\"Debug a configured TypeRB Go project.\",\"label\":\"TypeRB: Debug project\"}],\"initialConfigurations\":[{\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"}],\"label\":\"TypeRB\",\"languages\":[\"trb\"],\"type\":\"typerb\"}],\"grammars\":[{\"language\":\"trb\",\"path\":\"./syntaxes/typerb.tmLanguage.json\",\"scopeName\":\"source.trb\"}],\"languages\":[{\"aliases\":[\"TypeRB\",\"trb\"],\"configuration\":\"./language-configuration.json\",\"extensions\":[\".trb\"],\"id\":\"trb\"},{\"filenames\":[\"trbconfig.jsonc\",\"trbpackage.jsonc\"],\"id\":\"jsonc\"},{\"filenames\":[\"trb.lock\"],\"id\":\"json\"}],\"snippets\":[{\"language\":\"trb\",\"path\":\"./snippets/typerb.json\"}]}",
       "activationEvents [\"onLanguage:trb\",\"onDebug:typerb\",\"workspaceContains:trbconfig.jsonc\"]",
       "engines {\"vscode\":\"^1.130.0\"}",
       "scripts {\"build\":\"esbuild extension.js --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js\",\"build:production\":\"esbuild extension.js --bundle --minify --platform=node --format=cjs --external:vscode --outfile=dist/extension.js\",\"package\":\"npm run build:production \\u0026\\u0026 vsce package --out dist/typerb.vsix\",\"test\":\"node --test test/*.test.js\",\"test:integration\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label stable\",\"test:integration:insiders\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label insiders\",\"test:integration:latest\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label stable \\u0026\\u0026 vscode-test --label insiders\",\"test:integration:prepare\":\"npm run build \\u0026\\u0026 node test/integration/prepare.js\"}"
@@ -878,6 +878,14 @@
     "source": "docs/editor-support.md",
     "members": [
       "Editor Support"
+    ]
+  },
+  {
+    "id": "document:docs/editor-support.md#exploring-collections",
+    "kind": "documented contract",
+    "source": "docs/editor-support.md",
+    "members": [
+      "Exploring collections"
     ]
   },
   {
@@ -8183,6 +8191,9 @@
     "kind": "existing test owner",
     "source": "internal/languageservice",
     "members": [
+      "TestArgumentLabelEditsRespectCallShape (internal/languageservice/source_context_test.go)",
+      "TestBlockCompletionUsesTypedParametersAndCursorScope (internal/languageservice/iteration_completion_test.go)",
+      "TestBlockHoverAndCompletionRespectTextAfterCursor (internal/languageservice/iteration_completion_test.go)",
       "TestBuildContextMatchesBuildContexts (internal/languageservice/completion_test.go)",
       "TestCompilerBlockParameterInferenceDoesNotEscapeClosedScope (internal/languageservice/filesystem_block_internal_test.go)",
       "TestCompilerBlockParameterInferenceTypesScopedFileBinding (internal/languageservice/filesystem_block_internal_test.go)",
@@ -8204,11 +8215,13 @@
       "TestCompletionOffersResultControlFlowKeywords (internal/languageservice/completion_test.go)",
       "TestCompletionOffersStandardPackageRootsAndNamedFunctions (internal/languageservice/completion_test.go)",
       "TestCompletionOmitsRemovedSyntaxKeywords (internal/languageservice/completion_test.go)",
+      "TestCompletionPreservesConditionalValuesAndNullableTypes (internal/languageservice/source_context_test.go)",
       "TestCompletionReplacesTheIdentifierAroundTheCursor (internal/languageservice/completion_test.go)",
       "TestCompletionShowsSourceResultSignature (internal/languageservice/completion_test.go)",
       "TestCompletionUsesCandidateCalleeArgumentMetadata (internal/languageservice/completion_test.go)",
       "TestCompletionUsesCheckedContextAcrossModes (internal/languageservice/completion_test.go)",
       "TestCompletionUsesIndexedNativePackageContracts (internal/languageservice/completion_test.go)",
+      "TestCompletionUsesOnlyTheActiveInterpolation (internal/languageservice/iteration_completion_test.go)",
       "TestDefinitionResolvesImportedJSXComponentUse (internal/languageservice/semantic_test.go)",
       "TestDefinitionResolvesImportedMembersAndLexicalBindings (internal/languageservice/semantic_test.go)",
       "TestDocumentSymbolsDescribeAliasesAndNewtypes (internal/languageservice/document_symbols_test.go)",
@@ -8223,6 +8236,8 @@
       "TestFoldingRangesIncludeResultCatchBodies (internal/languageservice/folding_ranges_test.go)",
       "TestFoldingRangesRemainAvailableForIncompleteDocuments (internal/languageservice/folding_ranges_test.go)",
       "TestFoldingRangesReturnsNestedStructuralRegions (internal/languageservice/folding_ranges_test.go)",
+      "TestGenericEnumCompletionBeforeCheckingImports (internal/languageservice/source_context_test.go)",
+      "TestGenericInstanceDetailAndInterpolationHover (internal/languageservice/source_context_test.go)",
       "TestHighlightClassifiesResultControlFlowKeywords (internal/languageservice/highlight_test.go)",
       "TestHighlightClassifiesTypeRBTokens (internal/languageservice/highlight_test.go)",
       "TestHighlightDoesNotClassifyLegacyEffectWordsAsKeywords (internal/languageservice/highlight_test.go)",
@@ -8231,6 +8246,13 @@
       "TestHoverUsesCheckedIteratorParameterAcrossShadowing (internal/languageservice/semantic_test.go)",
       "TestImplementationsResolveImportedInterfaceMethods (internal/languageservice/semantic_test.go)",
       "TestImplementationsResolveInterfaceTypesAndMethods (internal/languageservice/semantic_test.go)",
+      "TestImportedCompletionRespectsLocalName (internal/languageservice/source_context_test.go)",
+      "TestIterationCompletionInSessionAndEditor (internal/languageservice/iteration_completion_test.go)",
+      "TestIterationSignatureHelp (internal/languageservice/iteration_completion_test.go)",
+      "TestMemberCompletionBeforeFirstSuccessfulCheck (internal/languageservice/source_context_test.go)",
+      "TestMemberCompletionFollowsIndexedAndGenericResults (internal/languageservice/source_context_test.go)",
+      "TestMemberCompletionUsesCheckedBodyTypes (internal/languageservice/source_context_test.go)",
+      "TestMemberCompletionUsesFlowAtTheReceiver (internal/languageservice/iteration_completion_test.go)",
       "TestNamedOnlyBoundaryAppearsInEnumMemberSignatures (internal/languageservice/named_only_test.go)",
       "TestNamedOnlyBoundaryAppearsInSourceSignatures (internal/languageservice/named_only_test.go)",
       "TestORMModelReferencesCompleteWithoutImports (internal/languageservice/orm_reference_test.go)",
@@ -8253,6 +8275,7 @@
       "TestSemanticQueriesReturnNoResultOutsideSymbolsAndCalls (internal/languageservice/semantic_test.go)",
       "TestSemanticSignatureHelpTracksPositionalAndKeywordArguments (internal/languageservice/semantic_test.go)",
       "TestServiceReusesProjectContextForSessionUpdates (internal/languageservice/service_cache_test.go)",
+      "TestTopLevelCompletionExcludesClosedDeclarationMembers (internal/languageservice/source_context_test.go)",
       "TestUnrelatedFileDeclarationDoesNotReceiveScopedFileMethods (internal/languageservice/filesystem_block_internal_test.go)"
     ]
   },
@@ -8292,6 +8315,7 @@
     "source": "internal/lsp",
     "members": [
       "TestApplyContentChangesUsesUTF16Ranges (internal/lsp/server_test.go)",
+      "TestCompletionInUnfinishedIterationBeforeAnalysis (internal/lsp/server_test.go)",
       "TestFileRootServerHandlesImportCycles (internal/lsp/server_test.go)",
       "TestFileRootServerOmitsRunCodeLensFromImportedHelper (internal/lsp/server_test.go)",
       "TestFileRootServerRebuildsImportsFromOpenBuffers (internal/lsp/server_test.go)",
@@ -8341,7 +8365,8 @@
       "TestServerServesLocalCompletionAndFormattingDuringInitialAnalysis (internal/lsp/server_test.go)",
       "TestServerStopsWithoutWaitingForBlockedDiagnostics (internal/lsp/server_test.go)",
       "TestServerSuppressesEditsFromAStaleSnapshot (internal/lsp/server_test.go)",
-      "TestServerTracksCreatedAndDeletedWorkspaceFiles (internal/lsp/server_test.go)"
+      "TestServerTracksCreatedAndDeletedWorkspaceFiles (internal/lsp/server_test.go)",
+      "TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis (internal/lsp/server_test.go)"
     ]
   },
   {
@@ -8784,7 +8809,9 @@
       "TestInteractiveImportedAliasIdentitiesAcrossModes (internal/repl/identity_alias_test.go)",
       "TestInteractiveRecordAliasConstructionAcrossModes (internal/repl/record_alias_test.go)",
       "TestInteractiveRecordAssignmentAcrossModes (internal/repl/record_assignment_test.go)",
+      "TestIterationParameterCompletionInTerminal (internal/repl/reader_pty_test.go)",
       "TestLogicalAssignmentSkipsRHSAndEvaluatesIndexOnce (internal/repl/logical_assignment_test.go)",
+      "TestMemberCompletionEditsOnlyTheMethodToken (internal/repl/reader_pty_test.go)",
       "TestMultilineInputIsAutomaticallyFormatted (internal/repl/reader_pty_test.go)",
       "TestNamespaceBindingsSurviveCallsAndReplay (internal/repl/namespace_bindings_test.go)",
       "TestNamespacedRecordValuesSurviveDeclarationsAndReload (internal/repl/record_namespace_identity_test.go)",
@@ -8800,6 +8827,7 @@
       "TestReindentOpenInputCorrectsExistingLinesAndIndentsTheCursorLine (internal/repl/input_test.go)",
       "TestReplCancelsActiveRangeAndWhile (internal/repl/range_iteration_test.go)",
       "TestReplIterableBoundariesRetainRepeatableSources (internal/repl/range_iteration_test.go)",
+      "TestReplIterableRejectsUnknownMembersBeforeEvaluation (internal/repl/range_iteration_test.go)",
       "TestReplIterationBraceBlocks (internal/repl/iteration_brace_blocks_test.go)",
       "TestReplLiveArrayIteration (internal/repl/live_array_iteration_test.go)",
       "TestReplMillionEntryHashAndRangeMaterialization (internal/repl/range_iteration_test.go)",
