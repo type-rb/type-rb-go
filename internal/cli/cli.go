@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/type-rb/type-rb-go/internal/ast"
+	"github.com/type-rb/type-rb-go/internal/cliapp"
 	"github.com/type-rb/type-rb-go/internal/codegen"
 	"github.com/type-rb/type-rb-go/internal/compiler"
 	"github.com/type-rb/type-rb-go/internal/compilerservice"
@@ -67,7 +68,8 @@ type CLI struct {
 }
 
 type reportedError struct {
-	cause error
+	cause  error
+	status int // Zero uses the default diagnostic status of 1.
 }
 
 func (e *reportedError) Error() string { return e.cause.Error() }
@@ -144,6 +146,9 @@ func (c *CLI) Run(args []string) int {
 	if err != nil {
 		var reported *reportedError
 		if errors.As(err, &reported) {
+			if reported.status > 0 {
+				return reported.status
+			}
 			return 1
 		}
 		var compilation *compiler.CompileError
@@ -1429,7 +1434,17 @@ func (c *CLI) runProgramWithJobs(args []string, invocation jobsInvocation) (resu
 	if invocation.command == "start" {
 		relay.shutdownTimeout = jobsWorkerShutdownTimeout(compiled[entrySource])
 	}
-	return relay.Run(command)
+	err = relay.Run(command)
+	// The checked CLI provider owns application diagnostics. An arbitrary
+	// child status of 2 can also be a Go panic, even in a fail-only program.
+	if exit, ok := err.(*exec.ExitError); ok && invocation.command == "" && !relay.interrupted && artifactHasMain(compiled[entrySource]) {
+		app := cliapp.ManifestFrom(compiled[entrySource].IR.Extensions)
+		status := exit.ExitCode()
+		if app != nil && (status == 1 || status == 2 && len(app.Invocations) > 0) {
+			return &reportedError{cause: exit, status: status}
+		}
+	}
+	return err
 }
 
 func loadCommandConfig(command, explicit, start, filename, mode, runtimeName string) (*project.Config, bool, error) {

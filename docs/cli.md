@@ -256,6 +256,11 @@ Programs run in the directory where you invoked `trb run`. Relative file
 reads and writes use that directory even when you pass a file or a project
 configuration from another directory.
 
+For a `trb/cli` application, `trb run` and `trb FILE.trb` preserve status 2
+for invalid arguments and status 1 for an application error reported by
+`fail`. Both forward the application's diagnostic without adding a second
+`trb: exit status` line.
+
 Project execution writes target source below `.trb/run`; standalone execution
 uses an operating-system temporary directory. Both remove generated source
 after the child process exits. TypeRB forwards interrupts and termination
