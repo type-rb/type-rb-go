@@ -512,7 +512,7 @@ func (g *generator) statement(statement ir.Statement) {
 			}
 		} else {
 			name := g.variableIdentifier(n)
-			if n.Type.Kind == types.Union {
+			if n.Type.Kind == types.Union || n.Type.Kind == types.Any {
 				// The initializer's concrete Go type must not narrow checked storage.
 				g.line("var " + name + " " + g.goType(n.Type) + " = " + g.exprExpected(n.Value, n.Type))
 			} else {

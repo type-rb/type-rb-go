@@ -8995,9 +8995,11 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 			continue
 		}
 		expected := parameters[parameterIndex]
-		// Intrinsics such as puts use Any to accept an independently
-		// checked value, not to provide a result type to the argument.
-		if library == nil || expected.Kind != types.Any {
+		// Array mutators store the receiver's element type, even when it
+		// is Any. Intrinsics such as puts accept independently typed values.
+		contextual := library == nil || expected.Kind != types.Any ||
+			library.Intrinsic == "trb.std.arrays.push" || library.Intrinsic == "trb.std.arrays.unshift"
+		if contextual {
 			actualType = c.contextualizeCollectionLiteral(arguments[i].Value, expected, actualType)
 			actual[i] = actualType
 		}
@@ -9009,7 +9011,7 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 		bridgeChecked := resultBridge.Kind != ""
 		if bridgeChecked {
 			assignable = c.checkNativeResultBridge(arguments[i].Value, expected, actualType, resultBridge)
-		} else if library == nil || expected.Kind != types.Any {
+		} else if contextual {
 			assignable = c.assignable(arguments[i].Value, expected, actualType)
 		}
 		if library != nil {
@@ -9026,12 +9028,8 @@ func (c *Checker) checkImportedArguments(call *ast.CallExpression, binding resol
 		}
 		if !assignable && !bridgeChecked {
 			c.argumentTypeError(arguments[i].Value, i+1, name, actualType, expected)
-		} else if library != nil {
-			// Array mutators store an element of the specialized type. Unlike
-			// the Any parameter of puts, this is a real conversion boundary.
-			if expected.Kind != types.Any || library.Intrinsic == "trb.std.arrays.push" || library.Intrinsic == "trb.std.arrays.unshift" {
-				c.recordAssignableConversion(arguments[i].Value, expected, actualType)
-			}
+		} else if library != nil && contextual {
+			c.recordAssignableConversion(arguments[i].Value, expected, actualType)
 		}
 		if library != nil && parameterIndex < len(library.Parameters) && library.Parameters[parameterIndex].Mutable {
 			c.requireUnaliasedMutable(arguments[i].Value, sc, name+"()")
