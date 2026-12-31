@@ -512,8 +512,11 @@ func TestRunGeneratedStaticCLIWithImportedAliasAndUnicodeOption(t *testing.T) {
 	if err := os.MkdirAll(models, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	arguments := `record Args
+	arguments := `alias Count = Integer
+
+record Args
 	name: String @cli(:option, long: "名前", short: "名")
+	count: Count? @cli(:option)
 end
 
 alias Arguments = Args
@@ -527,6 +530,7 @@ import { Arguments } from models/arguments
 def main()
 	args := run<Arguments>(name: "unicode")
 	puts(args.name)
+	puts(args.count)
 	return
 end
 `
@@ -540,8 +544,8 @@ end
 		args []string
 		want string
 	}{
-		{name: "long", args: []string{"--名前", "太郎"}, want: "太郎\n"},
-		{name: "short", args: []string{"-名", "花子"}, want: "花子\n"},
+		{name: "long", args: []string{"--名前", "太郎"}, want: "太郎\nnil\n"},
+		{name: "short", args: []string{"-名", "花子", "--count=7"}, want: "花子\n7\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

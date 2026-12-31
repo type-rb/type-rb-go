@@ -41,6 +41,8 @@ end
 }
 
 func TestExportProjectDeclarationInputCopiesDeclarationFacts(t *testing.T) {
+	t.Run("nullable imported aliases", checkNullableImportedAliases)
+
 	ids := parseProjectInputTest(t, "contracts/ids", `newtype ReceiptID = Integer
 
 enum DeliveryState
@@ -369,6 +371,47 @@ func parseProjectInputTest(t *testing.T, modulePath, source string) *ast.Program
 	}
 	program.ModulePath = modulePath
 	return program
+}
+
+func checkNullableImportedAliases(t *testing.T) {
+	consumer := parseProjectInputTest(t, "options", `import { Label as Name, MaybeLabel } from labels
+record Options
+	path: Name?
+	fallback: MaybeLabel
+	items: Array<Name?>
+end
+`)
+	owner := parseProjectInputTest(t, "labels", "alias Label = String\nalias MaybeLabel = Label?\n")
+	input, err := ExportProjectDeclarationInput("example", []*ast.Program{consumer, owner}, ProjectDeclarationInputOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields []packageextension.ProjectRecordField
+	for _, module := range input.Modules {
+		if module.ModulePath == "options" && len(module.Records) == 1 {
+			fields = module.Records[0].Fields
+		}
+	}
+	if len(fields) != 3 {
+		t.Fatalf("expected all three option fields, got %#v", fields)
+	}
+	for _, field := range fields[:2] {
+		if got := field.Type.Resolved; got.Kind != "string" || !got.Nullable {
+			t.Fatalf("expected a nullable String for %s, got %#v", field.Name, field.Type)
+		}
+	}
+	path := fields[0].Type
+	if path.Authored.Name != "Name" || !path.Authored.Nullable || len(path.ResolutionPath) != 1 || path.ResolutionPath[0].Identity.Name != "Label" {
+		t.Fatalf("lost authored alias or import identity: %#v", path)
+	}
+	if got := fields[1].Type.ResolutionPath; len(got) != 2 || got[1].Identity.Name != "Label" {
+		t.Fatalf("lost nested alias resolution path: %#v", got)
+	}
+	items := fields[2].Type
+	if len(items.Resolved.Arguments) != 1 || len(items.Authored.Arguments) != 1 || items.Resolved.Nullable ||
+		!items.Resolved.Arguments[0].Nullable || items.Resolved.Arguments[0].Kind != "string" || items.Authored.Arguments[0].Name != "Name" {
+		t.Fatalf("element nullability must stay on the element: %#v", items)
+	}
 }
 
 func TestExportProjectDeclarationInputResolvesDeclarationRootImports(t *testing.T) {
