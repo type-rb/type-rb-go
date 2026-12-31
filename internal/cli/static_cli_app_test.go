@@ -609,6 +609,8 @@ func TestRunGeneratedStaticCLISeparatesRootAndCommandValues(t *testing.T) {
 
 record CommandArgs
 	value: String @cli(:option, long: "command-value")
+	tags: Array<String> = [] @cli(:option)
+	tags_values: String = "default" @cli(:option)
 end
 
 enum Command
@@ -618,14 +620,18 @@ end
 record Args
 	value: String @cli(:option, long: "root-value")
 	command: Command @cli(:subcommand)
+	value_provided: String = "default" @cli(:option)
 end
 
 def main()
 	args := run<Args>(name: "keys")
 	puts(args.value)
+	puts(args.value_provided)
 	case args.command
 	when Command::Root(command)
 		puts(command.value)
+		puts(command.tags.join(","))
+		puts(command.tags_values)
 	end
 	return
 end
@@ -636,11 +642,13 @@ end
 
 	var stdout, stderr bytes.Buffer
 	command := &CLI{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr}
-	arguments := []string{"run", "--config", config.Path, "--", "--root-value", "outer", "root", "--command-value", "inner"}
+	arguments := []string{"run", "--config", config.Path, "--",
+		"--root-value", "outer", "--value-provided", "present",
+		"root", "--command-value", "inner", "--tags", "a", "--tags=b"}
 	if status := command.Run(arguments); status != 0 {
 		t.Fatalf("status=%d stdout=%s stderr=%s", status, stdout.String(), stderr.String())
 	}
-	if stdout.String() != "outer\ninner\n" || stderr.Len() != 0 {
+	if stdout.String() != "outer\npresent\ninner\na,b\ndefault\n" || stderr.Len() != 0 {
 		t.Fatalf("unexpected output stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }

@@ -514,7 +514,7 @@ func scalarField(modulePath string, field packageextension.ProjectRecordField, m
 	default:
 		return result, []Issue{{Message: fmt.Sprintf("trb/cli field %s must use String, Integer, Float, Boolean, or an option Array of one of those scalar types", field.Name), Span: field.Span}}
 	}
-	if result.Short != "" && len([]rune(result.Short)) != 1 {
+	if metadata.keys["short"] && len([]rune(result.Short)) != 1 {
 		return result, []Issue{{Message: fmt.Sprintf("trb/cli short option for %s must contain one character", field.Name), Span: field.Span}}
 	}
 	if result.Short != "" {

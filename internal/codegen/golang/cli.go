@@ -154,7 +154,8 @@ func (g *generator) cliEnumValue(command cliapp.Command, commandIndex int) strin
 func (g *generator) cliFieldValues(record cliapp.Record, prefix, keyPrefix string) []cliConstructField {
 	result := make([]cliConstructField, 0, len(record.Fields))
 	for _, field := range record.Fields {
-		name := "trb__cli" + goIdentifier(prefix, true) + goIdentifier(field.Name, true)
+		// A field named value_provided must not shadow the presence flag for value.
+		name := "trb__cli" + goIdentifier(prefix, true) + "Field" + strconv.Itoa(field.SourceOrder)
 		provided := name + "Provided"
 		key := keyPrefix + "." + field.Name
 		g.line(provided + " := parsed.Provided[" + strconv.Quote(key) + "]")
