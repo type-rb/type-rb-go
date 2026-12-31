@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { access, mkdir, readFile, rm, writeFile } = require("node:fs/promises");
+const { access, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const vscode = require("vscode");
@@ -237,6 +237,34 @@ end
 			await dynamic.save();
 			await closeDocumentAndSave(dynamic);
 			await rm(dynamicURI.fsPath, { force: true });
+		}
+	});
+
+	test("renames a local in an unsaved file under a literal percent sign", async () => {
+		const dir = await mkdtemp(path.join(workspaceRoot, "progress 95%+ "));
+		const file = vscode.Uri.file(path.join(dir, "main.trb"));
+		const initial = "def main()\nend\n";
+		const source = 'def main()\n\tname := "Ada"\n\tputs("🍐 " + name.upcase())\nend\n';
+		let active;
+		try {
+			await writeFile(file.fsPath, initial);
+			active = await vscode.workspace.openTextDocument(file);
+			await vscode.window.showTextDocument(active, { preview: false });
+			await replaceDocument(active, source);
+			const cursor = active.positionAt(source.lastIndexOf("name") + 2);
+			let edit;
+			await waitFor(async () => {
+				edit = await vscode.commands.executeCommand("vscode.executeDocumentRenameProvider", file, cursor, "person");
+				return edit?.get(file).length === 2;
+			}, "rename in a folder with a literal percent sign");
+			assert.equal(edit.size, 1);
+			assert.ok(await vscode.workspace.applyEdit(edit));
+			assert.equal(active.getText(), source.replaceAll("name", "person"));
+			assert.equal(await readFile(file.fsPath, "utf8"), initial);
+		} finally {
+			await closeDocumentAndSave(active);
+			await rm(dir, { recursive: true, force: true });
+			await vscode.window.showTextDocument(document);
 		}
 	});
 

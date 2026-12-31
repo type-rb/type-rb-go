@@ -338,7 +338,7 @@ func TestServerClearsStaleDiagnosticsBeforeDeferredAnalysis(t *testing.T) {
 	if err := server.open(textDocumentItem{URI: uri, LanguageID: "trb", Version: 1, Text: invalid}); err != nil {
 		t.Fatal(err)
 	}
-	if !server.published[filename] {
+	if server.published[filename] != uri {
 		t.Fatal("initial error diagnostics were not published")
 	}
 
@@ -350,7 +350,7 @@ func TestServerClearsStaleDiagnosticsBeforeDeferredAnalysis(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(output.Bytes()) != 0 || !server.published[filename] {
+	if len(output.Bytes()) != 0 || server.published[filename] != uri {
 		t.Fatalf("an unchanged source invalidated diagnostics: %s", output.String())
 	}
 
@@ -374,7 +374,7 @@ func TestServerClearsStaleDiagnosticsBeforeDeferredAnalysis(t *testing.T) {
 	}
 	var cleared publishDiagnosticsParams
 	decodeParamsFrame(t, frames[0], &cleared)
-	if cleared.Version == nil || *cleared.Version != 3 || len(cleared.Diagnostics) != 0 || server.published[filename] {
+	if cleared.Version == nil || *cleared.Version != 3 || len(cleared.Diagnostics) != 0 || server.published[filename] != "" {
 		t.Fatalf("stale diagnostics were not cleared for version 3: %#v", cleared)
 	}
 
@@ -1678,7 +1678,7 @@ func TestServerNavigatesFromJSXUseToImportedComponentDefinition(t *testing.T) {
 	pathOffset := pathStart + strings.Index(modulePath, "/components")
 	componentOffset := strings.LastIndex(entrySource, "InsurerPage") + len("Insurer")
 	input := framedMessages(t,
-		message{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "initialize", Params: json.RawMessage(`{}`)},
+		message{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "initialize", Params: json.RawMessage(`{"capabilities":{"textDocument":{"definition":{"linkSupport":true}}}}`)},
 		message{JSONRPC: "2.0", Method: "textDocument/didOpen", Params: rawParams(t, didOpenParams{TextDocument: textDocumentItem{URI: uri, LanguageID: "trb", Version: 1, Text: entrySource}})},
 		message{JSONRPC: "2.0", ID: json.RawMessage("2"), Method: "textDocument/definition", Params: rawParams(t, documentPositionParams{TextDocument: textDocumentIdentifier{URI: uri}, Position: positionAt([]byte(entrySource), pathOffset)})},
 		message{JSONRPC: "2.0", ID: json.RawMessage("3"), Method: "textDocument/definition", Params: rawParams(t, documentPositionParams{TextDocument: textDocumentIdentifier{URI: uri}, Position: positionAt([]byte(entrySource), componentOffset)})},
@@ -1701,8 +1701,12 @@ func TestServerNavigatesFromJSXUseToImportedComponentDefinition(t *testing.T) {
 	if len(frames) != 5 {
 		t.Fatalf("response count=%d, want 5: %s", len(frames), output.String())
 	}
-	var moduleLink locationLink
-	decodeResult(t, frames[2], &moduleLink)
+	var links []locationLink
+	decodeResult(t, frames[2], &links)
+	if len(links) != 1 {
+		t.Fatalf("expected one module link, got %#v", links)
+	}
+	moduleLink := links[0]
 	wantOrigin := offsetRange([]byte(entrySource), pathStart, pathStart+len(modulePath))
 	if moduleLink.TargetURI != uriFromPath(pagePath) || moduleLink.OriginSelectionRange != wantOrigin || moduleLink.TargetSelectionRange.Start != (position{}) {
 		t.Fatalf("module definition link=%#v, want complete import path to %s", moduleLink, pagePath)

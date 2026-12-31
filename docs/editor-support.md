@@ -94,6 +94,10 @@ import the function. The server checks the edit on a temporary copy of
 the open documents. An unknown nested type, an invalid call or an
 ambiguous name has no automatic fix.
 
+Use **Go to Definition** anywhere inside an import path to open the file.
+Clients with definition link support can highlight the whole path. Other
+clients receive the destination directly.
+
 ## Finding implementations
 
 Use **Go to Implementation** on an interface to list the classes that
@@ -120,6 +124,12 @@ current project, including unsaved documents. It withholds edits when the
 current analysis is incomplete, the edited project fails checking or the
 new name would resolve to a different set of references. Resolve outstanding
 diagnostics and choose an unambiguous name before retrying.
+
+When a client supports versioned document edits, **Rename Symbol** and
+**Quick Fix** include the version of each open buffer. If you type while
+a change is being prepared, the editor can reject the outdated edit.
+Run the command again on the updated text. Files that are only on disk
+have no buffer version.
 
 ## Portable syntax highlighting
 
