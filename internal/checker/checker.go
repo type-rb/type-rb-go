@@ -3757,6 +3757,9 @@ func (c *Checker) controlFlowResultType(construct string, node ast.Expression, r
 		if types.Equivalent(common, current.typ) {
 			continue
 		}
+		// A later Any context applies to each original value, even when
+		// inference can already join the branches by widening a number.
+		needsContext = true
 		if common.Kind != types.Any && current.typ.Kind != types.Any && types.Assignable(common, current.typ) {
 			c.recordAssignableConversion(current.expression, common, current.typ)
 			continue
@@ -9496,7 +9499,14 @@ func portableHashKey(typ types.Type) bool {
 // Float type. An explicit Any element instead receives the original value.
 // Recheck assignability so nullable storage still gets erased at this boundary.
 func (c *Checker) contextualizeCollectionValue(expression ast.Expression, target types.Type) bool {
-	actual := c.contextualizeCollectionLiteral(expression, target, c.result.Expressions[expression])
+	return c.contextualizeValue(expression, target, c.result.Expressions[expression])
+}
+
+func (c *Checker) contextualizeValue(expression ast.Expression, target, actual types.Type) bool {
+	actual = c.contextualizeCollectionLiteral(expression, target, actual)
+	if actual.Kind == types.Invalid {
+		return false
+	}
 	if target.Kind == types.Any {
 		delete(c.result.Conversions, expression)
 	}
@@ -9513,8 +9523,7 @@ func (c *Checker) contextualizeCollectionLiteral(expression ast.Expression, expe
 				// Any does not supply an element type for an empty literal.
 				return actual
 			}
-			typ := c.contextualizeCollectionLiteral(branch.expression, expected, branch.typ)
-			if typ.Kind == types.Invalid || !c.assignable(branch.expression, expected, typ) {
+			if !c.contextualizeValue(branch.expression, expected, branch.typ) {
 				return actual
 			}
 		}

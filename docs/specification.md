@@ -1267,8 +1267,13 @@ Build and execution behavior belongs to the [CLI reference](cli.md).
   a parameter) applies to the final value of each branch of a conditional,
   `if`, or `case`. This gives `nil` a nullable context and `[]` its element
   type. An explicit `Any` accepts branches of different types, as in
-  `item: Any := ready ? 1 : "pending"`. Without an expected type,
-  incompatible branches remain an error.
+  `item: Any := ready ? 1 : "pending"`. With an expected `Any`, a conditional
+  operator, `if` or `case` expression preserves the selected branch's type.
+  This includes elements in an `Array<Any>` literal and values in a
+  `Hash<String, Any>` literal. For example, when `ready` is true,
+  `item: Any := ready ? 1 : 0.5` holds the Integer `1`. With an expected
+  `Float` or an inferred type, the same expression gives the Float `1.0`.
+  Without an expected type, incompatible branches remain an error.
 - Its branch types use the same safe common-type rule as a value-producing
   `if`. The compiler does not choose `Any` or synthesize a union merely to
   combine incompatible alternatives.
