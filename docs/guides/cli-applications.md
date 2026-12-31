@@ -125,6 +125,15 @@ construction or a call evaluates them. Keep application work in `main`; this
 does not add executable raw top-level statements. Parser and usage failures
 continue to use status 2.
 
+Call `run` and `fail` directly. To pass either operation as a callback, use a
+typed `fn` that makes the call.
+
+```trb
+stop := fn(message: String)
+	fail(message)
+end
+```
+
 ## Compile one executable
 
 The current native executable backend uses the Go toolchain. Configure the

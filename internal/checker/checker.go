@@ -6643,6 +6643,9 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 		} else if binding, ok := c.importedValueAt(n.Name, n.Span()); ok {
 			typ = c.resolvedBindingType(binding)
 			c.recordReference(n, binding)
+			if c.directCallCallee != n && binding.Library != nil && binding.Library.DirectCallOnly {
+				typ = c.requireFunctionWrapper(n.Span(), n.Name)
+			}
 			if c.directCallCallee != n && binding.Export != nil && binding.Export.Source && binding.Export.Kind == resolver.FunctionExport {
 				signature := methodSignature{returnType: typ, parameters: append([]callsignature.Parameter(nil), binding.Export.Parameters...), variadic: binding.Export.Variadic}
 				for index := range signature.parameters {
