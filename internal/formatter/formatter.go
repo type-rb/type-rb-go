@@ -621,6 +621,7 @@ func formatTokensAt(tokens []token.Token, baseIndent int, flatJSX bool) string {
 	lineKind := firstCode(tokens)
 	importLine := lineKind == "import" || importFromLine(tokens)
 	genericDepth := 0
+	closedGeneric := false
 	classInheritance := false
 	ternaryQuestions, ternaryColons := ternaryTokenIndices(tokens)
 	for i := range tokens {
@@ -632,6 +633,7 @@ func formatTokensAt(tokens []token.Token, baseIndent int, flatJSX bool) string {
 			out.WriteString(current.Lexeme)
 			beforePrevious = previous
 			previous = &current
+			closedGeneric = false
 			continue
 		}
 		var next *token.Token
@@ -683,7 +685,7 @@ func formatTokensAt(tokens []token.Token, baseIndent int, flatJSX bool) string {
 			if closingPipe {
 				space = false
 			}
-			if genericOpen || genericClosers > 0 || (genericDepth > 0 && previous.Lexeme == "<") {
+			if genericOpen || genericClosers > 0 || (genericDepth > 0 && previous.Lexeme == "<") || (closedGeneric && current.Lexeme == "(") {
 				space = false
 			}
 			if !space && !importLine && tokenBoundaryChanges(*previous, current) {
@@ -701,6 +703,7 @@ func formatTokensAt(tokens []token.Token, baseIndent int, flatJSX bool) string {
 				genericDepth++
 			}
 			genericDepth -= genericClosers
+			closedGeneric = genericClosers > 0
 		}
 		lexeme := current.Lexeme
 		if current.Kind == token.JSXLiteral {
@@ -820,6 +823,8 @@ func genericApplicationOpen(tokens []token.Token, open int) bool {
 			depth--
 		case ">>":
 			depth -= 2
+		case "&&", "||":
+			return false
 		}
 		if depth != 0 {
 			continue
@@ -899,9 +904,6 @@ func needsSpace(beforePrevious *token.Token, previous, current token.Token, next
 	if current.Lexeme == "(" {
 		if previous.Lexeme == "->" {
 			return true
-		}
-		if (previous.Lexeme == ">" || previous.Lexeme == ">>") && beforePrevious != nil && startsUpper(beforePrevious.Lexeme) {
-			return false
 		}
 		return previous.Lexeme == "if" || previous.Lexeme == "while" || previous.Lexeme == "unless" || previous.Lexeme == "until" || previous.Lexeme == "return" || previous.Lexeme == "," || isOperator(previous.Lexeme)
 	}
