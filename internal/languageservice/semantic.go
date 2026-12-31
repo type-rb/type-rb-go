@@ -17,6 +17,8 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return HoverInfo{}, false
 	}
+	request.Context = withSourceDeclarations(request.Context, request.Source)
+	request.Source, _ = cursorSource(request.Source, request.Cursor)
 	tokens, _ := lexer.Lex([]byte(request.Source))
 	item, ok := semanticTokenAt(tokens, request.Cursor)
 	if !ok {
@@ -43,7 +45,7 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 		return HoverInfo{}, false
 	}
 
-	analysisCursor := semanticLineEnd(request.Source, item.Span.End.Offset)
+	analysisCursor := semanticCursor(request.Source, item)
 	completionRequest := CompletionRequest{
 		Source: request.Source, Cursor: analysisCursor, Mode: request.Mode, Context: request.Context,
 	}
@@ -72,6 +74,11 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 	}
 
 	if symbol, found := semanticSymbol(item.Lexeme, request.Source, analysisCursor, request.Context); found {
+		if symbol.Type.Nullable {
+			if typ, ok := checkedExpressionAt(request.Source, request.Mode, item.Span.Start.Offset, false); ok {
+				symbol.Type = typ
+			}
+		}
 		return HoverInfo{Range: range_, Detail: semanticDetail(symbol)}, true
 	}
 	return HoverInfo{}, false
@@ -83,6 +90,8 @@ func Signatures(request SemanticRequest) (SignatureHelp, bool) {
 	if request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return SignatureHelp{}, false
 	}
+	request.Context = withSourceDeclarations(request.Context, request.Source)
+	request.Source, _ = cursorSource(request.Source, request.Cursor)
 	tokens, _ := lexer.Lex([]byte(request.Source[:request.Cursor]))
 	significant := completionTokens(tokens)
 	open := innermostOpenCall(significant)
@@ -138,12 +147,12 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 	if !ok || item.Kind != token.Identifier {
 		return DefinitionInfo{}, false
 	}
-	analysisCursor := semanticLineEnd(request.Source, item.Span.End.Offset)
+	analysisCursor := semanticCursor(request.Source, item)
 	completionRequest := CompletionRequest{
 		Source: request.Source, Cursor: analysisCursor, Mode: request.Mode, Context: request.Context,
 	}
 	if marker, receiver := memberReceiver(request.Source, item.Span.Start.Offset); marker != "" {
-		for _, member := range memberSymbols(receiver, marker, completionRequest) {
+		for _, member := range memberSymbols(receiver, marker, completionRequest, item.Span.Start.Offset) {
 			if member.Name == item.Lexeme && member.Definition != nil {
 				return definitionInfo(member.Definition), true
 			}
@@ -450,13 +459,15 @@ func lexicalDeclaration(tokens []token.Token, reference token.Token) (token.Toke
 }
 
 type lexicalScopeRange struct {
-	Start int
-	End   int
+	Closed bool
+	Start  int
+	End    int
 }
 
 type lexicalScopeFrame struct {
-	Close string
-	Scope int
+	Close    string
+	Scope    int
+	Branches bool
 }
 
 func lexicalScopeRanges(tokens []token.Token) []lexicalScopeRange {
@@ -467,9 +478,25 @@ func lexicalScopeRanges(tokens []token.Token) []lexicalScopeRange {
 	scopes := []lexicalScopeRange{{Start: 0, End: end}}
 	frames := []lexicalScopeFrame{}
 	for index, item := range tokens {
-		if item.Kind == token.Identifier && lexicalEndBlockOpener(item.Lexeme) {
+		if len(frames) > 0 && frames[len(frames)-1].Branches && (item.Lexeme == "else" || item.Lexeme == "elsif" || item.Lexeme == "when") {
+			// Each arm has its own locals, even before the closing end exists.
+			frame := &frames[len(frames)-1]
+			scopes[frame.Scope].Closed = true
+			scopes[frame.Scope].End = item.Span.Start.Offset
+			frame.Scope = len(scopes)
 			scopes = append(scopes, lexicalScopeRange{Start: item.Span.Start.Offset, End: end})
-			frames = append(frames, lexicalScopeFrame{Close: "end", Scope: len(scopes) - 1})
+			continue
+		}
+		if item.Kind == token.Identifier && lexicalEndBlockOpener(item.Lexeme) {
+			if item.Lexeme == "if" && index > 0 && tokens[index-1].Span.Start.Line == item.Span.Start.Line && tokens[index-1].Kind != token.Newline {
+				switch tokens[index-1].Lexeme {
+				case ":=", "=", "(", ",", "return", "then":
+				default:
+					continue
+				}
+			}
+			scopes = append(scopes, lexicalScopeRange{Start: item.Span.Start.Offset, End: end})
+			frames = append(frames, lexicalScopeFrame{Close: "end", Scope: len(scopes) - 1, Branches: item.Lexeme == "if" || item.Lexeme == "case"})
 			continue
 		}
 		if item.Lexeme == "{" {
@@ -487,6 +514,7 @@ func lexicalScopeRanges(tokens []token.Token) []lexicalScopeRange {
 		frame := frames[len(frames)-1]
 		frames = frames[:len(frames)-1]
 		if frame.Scope >= 0 {
+			scopes[frame.Scope].Closed = true
 			scopes[frame.Scope].End = item.Span.End.Offset
 		}
 	}
@@ -598,7 +626,13 @@ func nextSemanticToken(tokens []token.Token, index int) int {
 	return -1
 }
 
-func semanticLineEnd(source string, offset int) int {
+// Read through a declaration's annotation or initializer, but keep a use
+// inside its own lexical scope even when the closing brace is on this line.
+func semanticCursor(source string, item token.Token) int {
+	offset := item.Span.End.Offset
+	if offset <= len(source) && !strings.HasPrefix(strings.TrimLeft(source[offset:], " \t"), ":") {
+		return offset
+	}
 	if offset < 0 {
 		return 0
 	}

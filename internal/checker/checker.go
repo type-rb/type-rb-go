@@ -9605,7 +9605,7 @@ func unresolvedLibraryTypeParameters(symbol stdlib.Symbol, typ types.Type) []str
 
 func portableReceiverKind(kind types.Kind) bool {
 	switch kind {
-	case types.Nil, types.Bool, types.Int, types.Float, types.String, types.Bytes, types.StringBuilder, types.Array, types.Range, types.Hash:
+	case types.Nil, types.Bool, types.Int, types.Float, types.String, types.Bytes, types.StringBuilder, types.Array, types.Range, types.Iterable, types.Hash:
 		return true
 	default:
 		return false

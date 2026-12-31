@@ -150,6 +150,12 @@ func TestCompleteInputUsesCheckedReplContextForMembers(t *testing.T) {
 	if suggestions[0].Replacement != (languageservice.OffsetRange{Start: 5, End: 7}) {
 		t.Fatalf("replacement=%#v", suggestions[0].Replacement)
 	}
+	input = ":type user.na"
+	suggestions = completionSuggestions(service, input, len(input))
+	if len(suggestions) != 1 || suggestions[0].Label != "name" || len(suggestions[0].AdditionalEdits) != 0 ||
+		suggestions[0].Replacement != (languageservice.OffsetRange{Start: 11, End: 13}) {
+		t.Fatalf("checked type query suggestions=%#v", suggestions)
+	}
 }
 
 func TestAcceptedCompletionSourceAppliesVisibleImportAndPrimaryReplacement(t *testing.T) {

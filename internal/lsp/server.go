@@ -951,7 +951,9 @@ func (s *Server) hover(request message) error {
 	if !ok {
 		return s.stream.write(success(request.ID, nil))
 	}
-	context, _ := s.currentSnapshot().Context(document.unit.ModulePath)
+	snapshot := s.currentSnapshot()
+	context, _ := snapshot.Context(document.unit.ModulePath)
+	context = languageservice.WithVisibleImports(context, s.candidatesForCompletion(snapshot, document.unit.ModulePath), string(document.source))
 	info, ok := languageservice.Hover(languageservice.SemanticRequest{
 		Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
 	})
@@ -978,7 +980,9 @@ func (s *Server) signatureHelp(request message) error {
 	if !ok {
 		return s.stream.write(success(request.ID, nil))
 	}
-	context, _ := s.currentSnapshot().Context(document.unit.ModulePath)
+	snapshot := s.currentSnapshot()
+	context, _ := snapshot.Context(document.unit.ModulePath)
+	context = languageservice.WithVisibleImports(context, s.candidatesForCompletion(snapshot, document.unit.ModulePath), string(document.source))
 	info, ok := languageservice.Signatures(languageservice.SemanticRequest{
 		Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
 	})

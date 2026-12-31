@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/reeflective/readline"
@@ -309,7 +310,26 @@ func completionSuggestions(service *languageservice.Service, input string, curso
 	if cursor < 0 || cursor > len(input) {
 		return nil
 	}
-	if strings.HasPrefix(strings.TrimLeft(input, " \t"), ":") {
+	command := strings.TrimLeft(input, " \t")
+	if strings.HasPrefix(command, ":") {
+		if separator := strings.IndexByte(command, ' '); separator >= 0 {
+			start := len(input) - len(command) + separator + 1
+			if cursor >= start {
+				if command[:separator] != ":type" || service == nil {
+					return nil
+				}
+				// A :type query cannot commit a visible import. Discard
+				// candidates that require one so the result stays in scope.
+				items := slices.DeleteFunc(service.Complete(input[start:], cursor-start), func(item languageservice.CompletionItem) bool {
+					return len(item.AdditionalEdits) != 0
+				})
+				for i := range items {
+					items[i].Replacement.Start += start
+					items[i].Replacement.End += start
+				}
+				return items
+			}
+		}
 		prefix := input[:cursor]
 		start := strings.LastIndexAny(prefix, " \t\r\n") + 1
 		replacement := languageservice.OffsetRange{Start: start, End: cursor}
@@ -377,8 +397,19 @@ func completeInput(service *languageservice.Service, line []rune, cursor int) re
 	if replacement.Start < 0 || replacement.Start > byteCursor || replacement.End < byteCursor || replacement.End > len(source) || !utf8.ValidString(source[replacement.Start:replacement.End]) {
 		return readline.Completions{}
 	}
+	prefix := source[replacement.Start:byteCursor]
+	// Readline infers the whole non-blank word when PREFIX is empty.
+	// After "name." this filters every method against the receiver.
+	// Let it match and reinsert the delimiter in its preview. OnAccept
+	// still applies the original token range and any import edits.
+	if prefix == "" && cursor > 0 && line[cursor-1] < utf8.RuneSelf && !unicode.IsSpace(line[cursor-1]) {
+		prefix = string(line[cursor-1])
+		for i := range values {
+			values[i].Value = prefix + values[i].Value
+		}
+	}
 	result := readline.CompleteRaw(values).JustifyDescriptions()
-	result.PREFIX = source[replacement.Start:byteCursor]
+	result.PREFIX = prefix
 	result.SUFFIX = source[byteCursor:replacement.End]
 	return result
 }

@@ -1,8 +1,12 @@
 # Editor Support
 
-TypeRB keeps editor integrations thin by sharing the compiler's language
-services through `trb lsp`. Install TypeRB and make `trb` available on `PATH`
-before configuring an editor.
+Run `trbg lsp` to use the Go implementation's language server. The official
+editor integrations default to `trb`. In VS Code, select the Go implementation
+with `"typerb.server.path": "trbg"` in workspace settings, or use the absolute
+path printed by `command -v trbg`. The extension also uses that executable for
+project commands. Use **TypeRB: Start REPL** in the extension built from
+this checkout. In Neovim, set `vim.g.typerb_server_path = "trbg"` before
+loading the plugin. Use `./trb lsp` for a local build of this repository.
 
 | Editor | Integration | Setup and scope |
 | --- | --- | --- |
@@ -13,6 +17,39 @@ before configuring an editor.
 
 The editor-specific guides are the authoritative source for installation,
 configuration, supported features, limitations, and updates.
+
+## Exploring collections
+
+Editor completion and the interactive REPL use the same language service.
+After entering `names := ["Ada", "Grace"]`, try typing
+`names.map { |name| name.upc` and requesting completion. Choosing `upcase`
+inserts `upcase()`. Finish with ` }` to evaluate the expression. The REPL
+uses Tab, and the editor uses its normal completion command.
+Press Tab immediately after `name.` to explore methods before typing a
+prefix. For a single match, `true.` followed by Tab inserts `true.to_s()`.
+
+Both brace and `do` blocks use the receiver's element type, including
+`each_slice` groups, `with_index` positions, `reduce` accumulators and the
+two bindings in `Hash#each`. An inner binding shadows the outer name until
+its block closes. While a buffer is incomplete, the language service can
+use nearby annotations and literals without executing the expression.
+
+Completion also works inside a double-quoted string interpolation. For
+example, request it after the `upc` in `"hello #{names[0].upc}"`.
+Member edits preserve an existing argument list. When an unfinished file
+opens before its first successful check, the editor can still use visible
+type declarations in that file, including the type arguments in
+`Box<String>.new(...)`. The next successful check supplies project-wide types.
+
+At the start of an argument, completion offers the remaining keyword
+parameters and record fields. For example, with a `name: String` field,
+`User.new(na` completes to `User.new(name: `. If the colon is already present,
+the edit replaces just the name.
+
+When a parameter needs a qualified type such as `Process::Output`, request
+completion after `Proc` or after `Process::`. The type list uses the local
+name of an imported module and omits its methods. In an expression,
+`Process.` still offers calls such as `argv()`.
 
 ## Finding references and renaming
 

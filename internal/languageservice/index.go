@@ -1,6 +1,7 @@
 package languageservice
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -520,28 +521,65 @@ func MergeImportCandidateSets(contexts ...Context) Context {
 	return result
 }
 
+// WithVisibleImports makes existing imports available while an unsaved
+// buffer is waiting for its first successful check. Hover and signature
+// help must never invent an import that the user has not written.
+func WithVisibleImports(current, candidates Context, source string) Context {
+	if len(candidates.Symbols) == 0 || !strings.Contains(source, "import") {
+		return current
+	}
+	return mergeSourceImports(current, candidates, source, false)
+}
+
 // MergeImportCandidates replaces symbols retained from a stale checked
 // snapshot when the current source no longer declares or imports that name.
 // This lets completion repair a missing import without weakening diagnostics.
 func MergeImportCandidates(current, candidates Context, source string) Context {
-	visible, bareImports := sourceVisibility(source)
-	result := current
-	byName := make(map[string]Symbol, len(current.Symbols)+len(candidates.Symbols))
+	return mergeSourceImports(current, candidates, source, true)
+}
+
+func mergeSourceImports(current, candidates Context, source string, repair bool) Context {
+	visible, imports := sourceVisibility(source)
+	byName := make(map[string]Symbol, len(current.Symbols))
 	for _, symbol := range current.Symbols {
 		byName[symbol.Name] = symbol
 	}
 	for _, symbol := range candidates.Symbols {
-		alreadyImported := symbol.Import != nil && symbol.Import.Symbol == "" && bareImports[symbol.Import.Path]
-		if !visible[symbol.Name] && !alreadyImported {
+		if name := imports.localName(symbol); name != "" {
+			if _, checked := byName[name]; !checked {
+				symbol.Name = name
+				byName[name] = withoutImport(symbol)
+			}
+		} else if repair && !visible[symbol.Name] {
 			byName[symbol.Name] = symbol
 		}
 	}
-	result.Symbols = make([]Symbol, 0, len(byName))
+	current.Symbols = make([]Symbol, 0, len(byName))
 	for _, symbol := range byName {
-		result.Symbols = append(result.Symbols, symbol)
+		current.Symbols = append(current.Symbols, symbol)
 	}
-	sortSymbols(result.Symbols)
-	return result
+	sortSymbols(current.Symbols)
+	return current
+}
+
+// An empty key denotes the declaration root selected by a bare import.
+type sourceImports map[string]map[string]string
+
+func (imports sourceImports) localName(symbol Symbol) string {
+	if symbol.Import == nil {
+		return ""
+	}
+	names := imports[symbol.Import.Path]
+	if name := names[symbol.Name]; name != "" {
+		return name
+	}
+	if alias, ok := names[""]; ok && symbol.Import.Symbol == "" {
+		if alias != "" {
+			return alias
+		}
+		return symbol.Name
+	}
+	return ""
 }
 
 func sourceVisibleNames(source string) map[string]bool {
@@ -549,9 +587,9 @@ func sourceVisibleNames(source string) map[string]bool {
 	return visible
 }
 
-func sourceVisibility(source string) (map[string]bool, map[string]bool) {
+func sourceVisibility(source string) (map[string]bool, sourceImports) {
 	visible := map[string]bool{}
-	bareImports := map[string]bool{}
+	imports := sourceImports{}
 	program, _ := parser.Parse([]byte(source))
 	for name := range resolver.CollectExports(program.Statements) {
 		visible[name] = true
@@ -561,17 +599,34 @@ func sourceVisibility(source string) (map[string]bool, map[string]bool) {
 		if !ok {
 			continue
 		}
+		if imports[imported.Path] == nil {
+			imports[imported.Path] = map[string]string{}
+		}
 		if len(imported.Symbols) == 0 {
-			bareImports[imported.Path] = true
+			imports[imported.Path][""] = imported.Alias
+			if imported.Alias != "" {
+				visible[imported.Alias] = true
+			}
 		}
 		for _, name := range imported.Symbols {
-			visible[name] = true
-		}
-		if imported.Alias != "" {
-			visible[imported.Alias] = true
+			local := name
+			if alias := imported.SymbolAliases[name]; alias != "" {
+				local = alias
+			}
+			visible[local] = true
+			imports[imported.Path][name] = local
 		}
 	}
-	return visible, bareImports
+	return visible, imports
+}
+
+func withoutImport(symbol Symbol) Symbol {
+	symbol.Import = nil
+	symbol.Members = slices.Clone(symbol.Members)
+	for i, member := range symbol.Members {
+		symbol.Members[i] = withoutImport(member)
+	}
+	return symbol
 }
 
 func withImport(symbol Symbol, path string) Symbol {
@@ -741,9 +796,10 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 		definition, standard = stdlib.Lookup(strings.TrimSuffix(imported.Path, "/index"))
 	}
 	if standard {
-		exports = append(exports, standardSymbols(definition)...)
+		sourceExports := standardSourceExports(definition)
+		exports = append(slices.Clone(exports), standardSymbols(definition, sourceExports)...)
 		if definition.Root != "" {
-			exports = append(exports, standardPackageRootSymbol(definition, standardSourceExports(definition)))
+			exports = append(exports, standardPackageRootSymbol(definition, sourceExports))
 		}
 	}
 	if len(exports) == 0 {
@@ -956,7 +1012,7 @@ func standardPackageRootSymbol(definition *stdlib.Package, sourceExports map[str
 	return root
 }
 
-func standardSymbols(definition *stdlib.Package) []Symbol {
+func standardSymbols(definition *stdlib.Package, sourceExports map[string]resolver.Export) []Symbol {
 	if definition == nil {
 		return nil
 	}
@@ -968,7 +1024,13 @@ func standardSymbols(definition *stdlib.Package) []Symbol {
 		result = append(result, standardLibrarySymbol(library))
 	}
 	for _, exported := range definition.RuntimeExports {
-		result = append(result, standardRuntimeExportSymbol(exported))
+		// A runtime export only carries its name and kind. Its declaration
+		// supplies the generic parameters and enum variant signatures.
+		if declaration, ok := sourceExports[exported.Name]; ok {
+			result = append(result, standardExportSymbol(declaration))
+		} else {
+			result = append(result, standardRuntimeExportSymbol(exported))
+		}
 	}
 	sortSymbols(result)
 	return result
@@ -1015,7 +1077,7 @@ func standardExportSymbol(exported resolver.Export) Symbol {
 	case resolver.ValueExport:
 		kind = CompletionConstant
 	}
-	result := Symbol{Name: exported.Name, Kind: kind, Detail: string(exported.Kind), Type: exported.Type}
+	result := Symbol{Name: exported.Name, Kind: kind, Detail: string(exported.Kind), Type: exported.Type, typeParameters: exported.TypeParameters}
 	if exported.Kind == resolver.FunctionExport {
 		result.Detail, result.Call = standardCallDetail(exported.Name, exported.TypeParameters, exported.Parameters, exported.Type)
 	}
@@ -1023,7 +1085,14 @@ func standardExportSymbol(exported resolver.Export) Symbol {
 		if !member.Class {
 			continue
 		}
-		result.Members = append(result.Members, standardExportMemberSymbol(name, member))
+		item := standardExportMemberSymbol(name, member)
+		if exported.Kind == resolver.EnumExport && slices.Contains(exported.EnumMembers, name) {
+			item.Kind = CompletionEnumMember
+			if item.Call == nil {
+				item.Detail = name
+			}
+		}
+		result.Members = append(result.Members, item)
 	}
 	for name, nested := range exported.Nested {
 		member := standardExportSymbol(nested)
@@ -1182,6 +1251,13 @@ func collectSymbols(statements []ir.Statement, owner, sourcePath string, context
 			qualified := qualify(owner, node.Name)
 			members := collectSymbols(node.Body, qualified, sourcePath, context)
 			result = append(result, Symbol{Name: node.Name, Kind: CompletionModule, Detail: "module " + qualified, Members: members, Definition: sourceDefinition(sourcePath, node.Name, node.SourceSpan())})
+		}
+	}
+	// A completion candidate may be used before its defining module is
+	// imported. Keep the generic parameters on the symbol in both clients.
+	for i := range result {
+		if result[i].Kind == CompletionType {
+			result[i].typeParameters = context.Types[result[i].Type.Name].TypeParameters
 		}
 	}
 	sortSymbols(result)

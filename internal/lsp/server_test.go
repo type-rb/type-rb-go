@@ -2245,3 +2245,77 @@ func containsLanguageCompletion(items []languageservice.CompletionItem, label st
 	}
 	return false
 }
+
+func TestCompletionInUnfinishedIterationBeforeAnalysis(t *testing.T) {
+	filename := cleanPath("main.trb")
+	source := "def main()\n  names := [\"Ada\"]\n  names.map { |name| \"😀\" + name.upc }\nend"
+	uri := uriFromPath(filename)
+	var output bytes.Buffer
+	server := New(Options{
+		Mode: "go", Input: bytes.NewReader(nil), Output: &output,
+		Units:           []compiler.SourceUnit{{Filename: filename, ModulePath: "main", Package: "main", Source: []byte(source)}},
+		CompilerOptions: compiler.Options{Mode: "go", GoModule: "example.com/lsp"},
+	})
+	if err := server.open(textDocumentItem{URI: uri, LanguageID: "trb", Version: 1, Text: source}); err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(source, "upc")
+	end := positionAt([]byte(source), start+3)
+	if err := server.completion(message{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "textDocument/completion",
+		Params: rawParams(t, documentPositionParams{TextDocument: textDocumentIdentifier{URI: uri}, Position: end})}); err != nil {
+		t.Fatal(err)
+	}
+	var result completionList
+	frames := decodeFrames(t, output.Bytes())
+	decodeResult(t, frames[len(frames)-1], &result)
+	for _, item := range result.Items {
+		if item.Label == "upcase" && item.TextEdit.NewText == "upcase()" && item.TextEdit.Range.Start == positionAt([]byte(source), start) && item.TextEdit.Range.End == end {
+			return
+		}
+	}
+	t.Fatalf("missing UTF-16 edit for iterator binding: %+v", result)
+}
+
+func TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, member string
+		active               int
+	}{
+		{"bare", "import trb/std/math\ndef main()\n Math.pow(2.0, ", "pow", 1},
+		{"named alias", "import { Result as Outcome } from trb/std/result\ndef main()\n Outcome<Integer, String>::Ok(", "Ok", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			filename := cleanPath("main.trb")
+			uri := uriFromPath(filename)
+			var output bytes.Buffer
+			server := New(Options{
+				Mode: "go", Input: bytes.NewReader(nil), Output: &output,
+				Units:           []compiler.SourceUnit{{Filename: filename, ModulePath: "main", Package: "main", Source: []byte("def main()\nend\n")}},
+				CompilerOptions: compiler.Options{Mode: "go", GoModule: "example.com/lsp"},
+			})
+			if err := server.open(textDocumentItem{URI: uri, LanguageID: "trb", Version: 1, Text: tc.source}); err != nil {
+				t.Fatal(err)
+			}
+			request := func(id string, at int) message {
+				return message{JSONRPC: "2.0", ID: json.RawMessage(id), Params: rawParams(t, documentPositionParams{TextDocument: textDocumentIdentifier{URI: uri}, Position: positionAt([]byte(tc.source), at)})}
+			}
+			if err := server.signatureHelp(request("1", len(tc.source))); err != nil {
+				t.Fatal(err)
+			}
+			if err := server.hover(request("2", strings.LastIndex(tc.source, tc.member)+1)); err != nil {
+				t.Fatal(err)
+			}
+			frames := decodeFrames(t, output.Bytes())
+			var signatures signatureHelpResult
+			decodeResult(t, frames[len(frames)-2], &signatures)
+			if len(signatures.Signatures) != 1 || signatures.ActiveParameter != tc.active || !strings.Contains(signatures.Signatures[0].Label, tc.member+"(") {
+				t.Fatalf("signature help: %+v", signatures)
+			}
+			var hover hoverResult
+			decodeResult(t, frames[len(frames)-1], &hover)
+			if !strings.Contains(hover.Contents.Value, signatures.Signatures[0].Label) {
+				t.Fatalf("hover %+v disagrees with signature %+v", hover, signatures)
+			}
+		})
+	}
+}

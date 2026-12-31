@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { access, readFile, rm } = require("node:fs/promises");
+const { access, mkdir, readFile, rm, writeFile } = require("node:fs/promises");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const vscode = require("vscode");
@@ -240,6 +240,35 @@ end
 		}
 	});
 
+	test("completes a block parameter in an unsaved standalone expression", async () => {
+		const source = originalSource.replace('greet("Extension Host")', '["Ada"].map { |name| "🍋" + name.upc }.first()');
+		try {
+			await replaceDocument(document, source);
+			const cursor = document.positionAt(source.indexOf("upc") + 3);
+			let item;
+			await waitFor(async () => {
+				const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", sourceURI, cursor);
+				item = result?.items.find((candidate) => candidate.label === "upcase" &&
+					candidate.kind === vscode.CompletionItemKind.Method);
+				return item !== undefined;
+			}, "member completion inside an array map");
+			const range = item.range.replacing ?? item.range;
+			assert.equal(document.getText(range), "upc");
+			assert.equal(item.insertText, "upcase()");
+			const accept = new vscode.WorkspaceEdit();
+			accept.replace(sourceURI, range, item.insertText);
+			assert.ok(await vscode.workspace.applyEdit(accept));
+			assert.equal(document.getText(), source.replace("name.upc", "name.upcase()"));
+			await waitFor(async () => {
+				const items = await vscode.commands.executeCommand("vscode.executeHoverProvider", sourceURI, cursor);
+				return items?.some((hover) => hover.contents.some((entry) => entry.value?.includes("upcase(): String")));
+			}, "hover after accepting completion");
+			assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
+		} finally {
+			await replaceDocument(document, originalSource);
+		}
+	});
+
 	test("publishes and clears diagnostics for unsaved standalone edits", async () => {
 		await replaceDocument(document, "def main()\n\tmissing()\n\treturn\nend\n");
 		await waitFor(
@@ -357,6 +386,39 @@ end
 					await editorSettings.update("formatOnSave", previousFormatOnSave, vscode.ConfigurationTarget.Global, true);
 				}
 			}
+		}
+	});
+
+	test("starts a project REPL and completes a member in the integrated terminal", async () => {
+		const root = path.join(workspaceRoot, "apps", "worker");
+		const file = vscode.Uri.file(path.join(root, "src", "main.trb"));
+		const worker = await vscode.workspace.openTextDocument(file);
+		await vscode.window.showTextDocument(worker, { preview: false });
+		const original = worker.getText();
+		const history = path.join(root, ".trb", "repl_history");
+		await mkdir(path.dirname(history), { recursive: true });
+		await writeFile(history, "[]", { flag: "wx" });
+		const existing = new Set(vscode.window.terminals);
+		let terminal;
+		try {
+			await replaceDocument(worker, original + "# unsaved\n");
+			await vscode.commands.executeCommand("typerb.startRepl");
+			await waitFor(() => vscode.window.terminals.some((t) => !existing.has(t)), "new project terminal");
+			terminal = vscode.window.terminals.find((t) => !existing.has(t));
+			assert.deepEqual(terminal.creationOptions.shellArgs, ["repl", "--config", path.join(root, "trbconfig.jsonc")]);
+			await terminal.processId;
+			terminal.sendText('name := "Ada"');
+			terminal.sendText("name.upc\t");
+			terminal.sendText(":quit");
+			await waitFor(() => terminal.exitStatus?.code === 0, "clean REPL exit");
+			assert.deepEqual(JSON.parse(await readFile(history, "utf8")), ['name := "Ada"', "name.upcase()"]);
+			assert.ok(worker.isDirty);
+			assert.equal(await readFile(file.fsPath, "utf8"), original);
+		} finally {
+			terminal?.dispose();
+			await rm(history, { force: true });
+			await replaceDocument(worker, original);
+			await vscode.window.showTextDocument(document, { preview: false });
 		}
 	});
 
