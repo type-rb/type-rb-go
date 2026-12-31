@@ -3767,7 +3767,7 @@ func Inspect(value Value) string {
 	case nil:
 		return "nil"
 	case string:
-		return strconv.Quote(item)
+		return stringliteral.Quote(item)
 	case int64:
 		return strconv.FormatInt(item, 10)
 	case float64:

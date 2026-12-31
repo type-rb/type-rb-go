@@ -89,7 +89,7 @@ func (g *generator) intrinsic(name string, call *ir.Call, arguments []string) st
 			if typ.Kind == types.Float {
 				return "$stdout.puts(" + portableFloatString(arguments[0]) + ")"
 			}
-			if typ.Kind == types.Array && !mayContainFloat(typ) {
+			if typ.Kind == types.Array && !needsElementFormatting(typ) {
 				return "$stdout.puts((" + arguments[0] + ").inspect)"
 			}
 			if typ.Kind == types.Array || typ.Kind == types.Any || typ.TypeParameter || types.HasAlternative(typ, types.Array) || types.HasAlternative(typ, types.Float) {

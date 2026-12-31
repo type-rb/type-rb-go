@@ -1746,23 +1746,35 @@ func portableLog(value, operation string) string {
 	return "->(value) { if value < 0; Float::NAN; elsif value.zero?; -Float::INFINITY; else; Math." + operation + "(value); end }.call(" + value + ")"
 }
 
-// Keep Array#inspect for arrays whose elements never need Float conversion.
-func mayContainFloat(t types.Type) bool {
+// Keep Array#inspect for arrays whose elements need no portable formatting.
+func needsElementFormatting(t types.Type) bool {
 	if t.Kind == types.Array || t.Kind == types.Union {
 		for _, item := range t.Args {
-			if mayContainFloat(item) {
+			if needsElementFormatting(item) {
 				return true
 			}
 		}
 		return len(t.Args) == 0
 	}
-	return t.Kind == types.Float || t.Kind == types.Any || t.TypeParameter
+	return t.Kind == types.Float || t.Kind == types.String || t.Kind == types.StringLiteral || t.Kind == types.Any || t.TypeParameter
 }
 
 func (g *generator) outputRuntimeSupport() {
 	// Track the current path by identity, so repeated siblings print in full.
 	g.b.WriteString(`def __trb_output_text(value, active = nil)
   return ` + portableFloatString("value") + ` if value.is_a?(::Float)
+  if active && value.is_a?(::String)
+    text = value.gsub(/["\\\u0000-\u001f\u007f-\u00a0\u200b\ufeff\u2028\u2029]|#(?=\{)/) do |c|
+      case c
+      when "\n" then '\n'
+      when "\r" then '\r'
+      when "\t" then '\t'
+      when '"', "\\", "#" then "\\" + c
+      else "\\u%04x" % c.ord
+      end
+    end
+    return '"' + text + '"'
+  end
   unless value.is_a?(::Array)
     return (active || value.nil?) ? value.inspect : value
   end

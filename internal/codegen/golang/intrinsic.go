@@ -966,6 +966,20 @@ func hasOptionalArray(t types.Type) bool {
 	return false
 }
 
+func (g *generator) quoteName() string {
+	return "trbQuote_" + naming.PrivateSuffix("quote:"+g.modulePath)
+}
+
+func (g *generator) quoteCall(value string) string {
+	g.quotedOutput = true
+	return g.quoteName() + "(" + value + ")"
+}
+
+func (g *generator) quotedOutputSupport() {
+	g.requireImport("strings", "")
+	g.line(stringliteral.QuoteFunction(g.quoteName()))
+}
+
 func (g *generator) dynamicOutputName() string {
 	return "trbDynamicOutput_" + naming.PrivateSuffix("dynamic-output:"+g.modulePath)
 }
@@ -986,7 +1000,7 @@ func (g *generator) dynamicOutputSupport() {
 	format = func(item any, nested bool) string {
 		switch scalar := item.(type) {
 		case string:
-			if nested { return strconv.Quote(scalar) }
+			if nested { return ` + g.quoteCall("scalar") + ` }
 			return scalar
 		case float64:
 			return ` + g.portableFloatString("scalar") + `
@@ -1029,8 +1043,7 @@ func (g *generator) portableUnionString(value string, typ types.Type, element bo
 	// decimal point. Only strings inside arrays need quotes.
 	var cases strings.Builder
 	if element {
-		g.requireImport("strconv", "")
-		cases.WriteString("case string: return strconv.Quote(item); ")
+		cases.WriteString("case string: return " + g.quoteCall("item") + "; ")
 	}
 	if types.HasAlternative(typ, types.Float) {
 		cases.WriteString("case float64: return " + g.portableFloatString("item") + "; ")
@@ -1085,8 +1098,7 @@ func (g *generator) arrayElementString(value string, typ types.Type) string {
 	}
 	switch typ.Kind {
 	case types.String, types.StringLiteral:
-		g.requireImport("strconv", "")
-		return "strconv.Quote(" + value + ")"
+		return g.quoteCall(value)
 	case types.Int:
 		g.requireImport("strconv", "")
 		return "strconv.Itoa(" + value + ")"

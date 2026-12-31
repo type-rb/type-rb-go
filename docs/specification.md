@@ -299,6 +299,12 @@ and typed IR signatures, and must not create mode-dependent source semantics.
   including `\{` and `\q`, are compile-time errors in every mode, both in plain
   Strings and in literal segments surrounding interpolation. REPL evaluation
   follows the same rule.
+- In printed arrays, including nested arrays, `puts` and `IO.puts` display
+  each String as a double-quoted TypeRB literal. Use `\"`, `\\`, `\n`, `\t`,
+  `\r` and `\#{`. Use four-digit `\uXXXX` escapes with lowercase hexadecimal
+  digits for all remaining C0 and C1 controls, DEL, U+00A0, U+200B, U+FEFF,
+  U+2028 and U+2029. Other characters, including Japanese text, emoji, `#$`
+  and `#@`, remain literal. Direct String output and JSON use their own rules.
 - Portable Symbol spellings such as `:ready`, `:"a b"`, and `:'a b'` produce `String`
   values. Keyword names stay literal: `:if` is the String `"if"` and does not
   open a conditional or extend REPL input. A double-quoted Symbol uses the same

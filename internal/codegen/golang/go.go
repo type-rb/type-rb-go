@@ -76,6 +76,7 @@ type generator struct {
 	oidcRuntime       bool
 	arrayRuntime      bool
 	dynamicOutput     bool
+	quotedOutput      bool
 	genericAny        bool
 	iterableRuntime   bool
 	arrayIndexRuntime bool
@@ -249,6 +250,9 @@ func generatePass(program *ir.Program, projectNames *goProjectNames, ormRuntime 
 	}
 	if g.dynamicOutput {
 		g.dynamicOutputSupport()
+	}
+	if g.quotedOutput {
+		g.quotedOutputSupport()
 	}
 	if g.arrayRuntime {
 		g.arrayRuntimeSupport()
@@ -2324,6 +2328,7 @@ func (g *generator) absorbRuntimeRequirements(child *generator) {
 	g.oidcRuntime = g.oidcRuntime || child.oidcRuntime
 	g.arrayRuntime = g.arrayRuntime || child.arrayRuntime
 	g.dynamicOutput = g.dynamicOutput || child.dynamicOutput
+	g.quotedOutput = g.quotedOutput || child.quotedOutput
 	g.genericAny = g.genericAny || child.genericAny
 	g.iterableRuntime = g.iterableRuntime || child.iterableRuntime
 	g.arrayIndexRuntime = g.arrayIndexRuntime || child.arrayIndexRuntime
