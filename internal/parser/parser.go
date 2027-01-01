@@ -39,6 +39,10 @@ func ParseWithSymbolNames(source []byte) (*ast.Program, []diagnostic.Diagnostic,
 
 func parseSource(source []byte, names map[int]bool) (*ast.Program, []diagnostic.Diagnostic) {
 	tokens, lexDiags := lexer.Lex(source)
+	return parseTokens(source, tokens, lexDiags, names)
+}
+
+func parseTokens(source []byte, tokens []token.Token, lexDiags []diagnostic.Diagnostic, names map[int]bool) (*ast.Program, []diagnostic.Diagnostic) {
 	p := &Parser{source: source, tokens: tokens, diags: append([]diagnostic.Diagnostic(nil), lexDiags...), symbolNames: names}
 	program := &ast.Program{Tokens: tokens}
 	if len(tokens) > 0 {
