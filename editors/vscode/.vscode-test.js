@@ -21,4 +21,11 @@ const common = {
 module.exports = defineConfig([
 	{ ...common, label: "stable", version: "stable" },
 	{ ...common, label: "insiders", version: "insiders" },
+	{
+		...common,
+		label: "go-debug",
+		version: "stable",
+		files: "test/debug/go-debug.test.js",
+		workspaceFolder: "test/fixtures/go-debug",
+	},
 ]);

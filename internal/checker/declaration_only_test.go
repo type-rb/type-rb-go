@@ -65,7 +65,7 @@ end
 			if !loweredCall.DeclarationOnly {
 				t.Fatal("declaration-only call did not cross typed IR")
 			}
-			generated, err := codegen.Generate(lowered)
+			generated, err := codegen.Generate(lowered, false)
 			if err != nil {
 				t.Fatal(err)
 			}

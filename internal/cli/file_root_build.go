@@ -12,7 +12,7 @@ import (
 )
 
 func (c *CLI) buildGoFileRootExecutable(config *project.Config, graph *fileRootSourceGraph, outfile string, debug bool) error {
-	compiled, err := compileProjectSources(config, graph.Sources)
+	compiled, err := compileProjectSources(config, graph.Sources, debug)
 	if err != nil {
 		return err
 	}

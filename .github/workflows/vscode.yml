@@ -15,6 +15,12 @@ on:
       - "internal/cli/lsp.go"
       - "internal/cli/child_process*.go"
       - "internal/cli/generated_workspace*.go"
+      - "internal/cli/file_root_build.go"
+      - "internal/codegen/codegen.go"
+      - "internal/codegen/golang/go.go"
+      - "internal/codegen/golang/names.go"
+      - "internal/compiler/compiler.go"
+      - "internal/sourcemap/**"
       - "internal/compilerservice/**"
       - "internal/languageservice/**"
       - "internal/lsp/**"
@@ -33,6 +39,12 @@ on:
       - "internal/cli/lsp.go"
       - "internal/cli/child_process*.go"
       - "internal/cli/generated_workspace*.go"
+      - "internal/cli/file_root_build.go"
+      - "internal/codegen/codegen.go"
+      - "internal/codegen/golang/go.go"
+      - "internal/codegen/golang/names.go"
+      - "internal/compiler/compiler.go"
+      - "internal/sourcemap/**"
       - "internal/compilerservice/**"
       - "internal/languageservice/**"
       - "internal/lsp/**"
@@ -78,3 +90,9 @@ jobs:
 
       - name: Verify Stable Extension Host
         run: xvfb-run -a npm run test:integration --prefix editors/vscode
+
+      - name: Verify Go application and test debugging with Delve
+        working-directory: editors/vscode
+        run: |
+          go install github.com/go-delve/delve/cmd/dlv@v1.27.1
+          xvfb-run -a ./node_modules/.bin/vscode-test --label go-debug

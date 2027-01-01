@@ -40,7 +40,7 @@ func analyzeGoEnumLayout(programs []*ir.Program) goEnumLayout {
 				}
 				declarations[node.Declaration] = entry
 			case *ir.TypeAlias:
-				declarations[node.Declaration] = ir.InlineDeclaration{node.TypeParameters, []types.Type{node.Target}}
+				declarations[node.Declaration] = ir.InlineDeclaration{Parameters: node.TypeParameters, Fields: []types.Type{node.Target}}
 			case *ir.Newtype:
 				declarations[node.Declaration] = ir.InlineDeclaration{Fields: []types.Type{node.Target}}
 			}

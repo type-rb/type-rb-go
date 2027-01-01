@@ -103,10 +103,16 @@ and Debug. A standalone entry additionally provides **Debug** above its
 `main()` and **TypeRB: Debug File** in the Command Palette. TypeRB emits Go
 debug information that refers directly to the original TypeRB source, so
 Visual Studio Code's standard stepping, call stack, variables, watches, and
-debug console are available. Each standalone debug session uses a private
-temporary executable that is removed after the session. Ruby and TypeScript
-programs currently support Run Without Debugging while their source-debugger
-adapters are developed.
+debug console are available. Try adding a local such as `saved_title` to
+**Watch**. Go debug builds keep source spellings for local names that can
+be used safely in Go. For a reserved or conflicting name, use the name
+shown in **Variables**.
+
+Each application or test debug session gets its own temporary executable.
+You can leave an application paused at a breakpoint while debugging a test.
+**Restart** above `main()` targets the application and reuses its executable.
+Stop a session to remove its executable. Ruby and TypeScript programs support Run
+Without Debugging while their source-debugger adapters are developed.
 
 Open the Testing view to run every TypeRB test, a nested `describe` suite, or
 one `test` case. The extension also shows **▶ Run Test** above individual test
@@ -258,15 +264,18 @@ npm ci --prefix editors/vscode
 npm test --prefix editors/vscode
 npm run test:integration --prefix editors/vscode
 npm run test:integration:insiders --prefix editors/vscode
+# Requires dlv on PATH. CI uses Delve v1.27.1.
+npm run test:integration:debug --prefix editors/vscode
 npm run package --prefix editors/vscode
 ```
 
 The Stable and Insiders suites cover standalone import graphs, unsaved-file
 diagnostics, and execution through the real language-client and debug-adapter
-lifecycle. Focused unit tests cover private Go debug artifact creation and
-cleanup. Pull requests run the Stable suite only when the extension or its CLI
-and language-service boundaries change. Insiders remains a local
-forward-compatibility check.
+lifecycle. The separate Stable debug suite exercises concurrent sessions,
+restart, executable cleanup, watches, and selection of same-name tests in
+different files with Delve. Pull requests run the Stable suites when the
+extension or its compiler and language-service boundaries change.
+Insiders remains a local forward-compatibility check.
 
 ## Documentation
 

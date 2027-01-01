@@ -532,6 +532,7 @@ func (c *CLI) runTest(args []string) (resultErr error) {
 	}
 	runner.WriteString("\tfinish()\n\treturn\nend\n")
 	units = append(units, compiler.SourceUnit{Filename: runnerFilename, Source: []byte(runner.String()), ModulePath: runnerModule, Package: runnerPackage, CompilerOwned: true})
+	options.GoDebugBindings = *debug
 	artifacts, err := compiler.CompileProject(units, options)
 	if err != nil {
 		return err
@@ -1025,7 +1026,7 @@ func (c *CLI) runBuild(args []string) error {
 		return err
 	}
 	projectFiles = productionTRBFiles(projectFiles)
-	compiled, err := compileProject(config, projectFiles)
+	compiled, err := compileProject(config, projectFiles, false)
 	if err != nil {
 		return err
 	}
@@ -1187,7 +1188,7 @@ func (c *CLI) buildGoExecutable(config *project.Config, outfile string, debug bo
 	if len(files) == 0 {
 		return errors.New("no .trb files found")
 	}
-	compiled, err := compileProject(config, files)
+	compiled, err := compileProject(config, files, debug)
 	if err != nil {
 		return err
 	}
@@ -1310,9 +1311,9 @@ func (c *CLI) runProgramWithJobs(args []string, invocation jobsInvocation) (resu
 	}
 	var compiled map[string]*compiler.Artifact
 	if sourceGraph != nil {
-		compiled, err = compileProjectSources(config, sourceGraph.Sources)
+		compiled, err = compileProjectSources(config, sourceGraph.Sources, false)
 	} else {
-		compiled, err = compileProject(config, files)
+		compiled, err = compileProject(config, files, false)
 	}
 	if err != nil {
 		return err
@@ -2725,19 +2726,21 @@ func loadConfig(explicit, start string) (*project.Config, error) {
 	return project.Find(start)
 }
 
-func compileProject(config *project.Config, files []string) (map[string]*compiler.Artifact, error) {
+func compileProject(config *project.Config, files []string, debug bool) (map[string]*compiler.Artifact, error) {
 	units, options, err := projectCompilation(config, files)
 	if err != nil {
 		return nil, err
 	}
+	options.GoDebugBindings = debug
 	return compileSourceUnits(units, options)
 }
 
-func compileProjectSources(config *project.Config, sources []fileRootSource) (map[string]*compiler.Artifact, error) {
+func compileProjectSources(config *project.Config, sources []fileRootSource, debug bool) (map[string]*compiler.Artifact, error) {
 	units, options, err := projectCompilationSources(config, sources)
 	if err != nil {
 		return nil, err
 	}
+	options.GoDebugBindings = debug
 	return compileSourceUnits(units, options)
 }
 

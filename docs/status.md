@@ -274,8 +274,9 @@ receive isolated file-root language-server
 sessions that follow explicit local imports and editor overlays without
 including unrelated siblings. Local Extension Development Host tests exercise
 standalone language services and execution against current Stable and Insiders
-builds without a Marketplace install. Focused unit tests cover private Go debug
-artifact creation and cleanup. Command details belong in the
+builds without a Marketplace install. Stable also exercises independent Go
+debug sessions, restarts, cleanup, and same-name test selection with Delve.
+Command details belong in the
 [CLI reference](cli.md).
 
 Explicit tooling can consume the same compiler service through
@@ -651,8 +652,10 @@ Debug Console reports the launch command, process identifier, program output,
 and exit status immediately. Invoking the CodeLens again requests a DAP
 restart. Go debug builds project the shared source map into Go line directives,
 and the VS Code client connects directly to Delve DAP for TypeRB breakpoints,
-stepping, stack frames, variables, watches, and evaluation. Ruby and TypeScript
-source-debugger adapters remain staged; both modes retain Run Without Debugging.
+stepping, stack frames, variables, watches, and evaluation. Go debug builds
+retain safe source identifiers for watches. Concurrent application and test
+sessions each own their executable and reuse it on restart. Ruby and TypeScript
+source-debugger adapters remain staged. Both modes retain Run Without Debugging.
 Portable colocated tests use `*_test.trb`, nested `describe` suites, explicit
 `test` cases, and typed expectations from `trb/std/test`. `trb test` executes
 the same source through Go, Ruby, and TypeScript process backends, supports

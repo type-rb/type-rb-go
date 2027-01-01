@@ -59,7 +59,7 @@ func TestStandaloneGoModulePreservesOfficialDependencyVersions(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "provider.trb")); err != nil {
 		t.Fatal(err)
 	}
-	compiled, err := compileProjectSources(config, graph.Sources)
+	compiled, err := compileProjectSources(config, graph.Sources, false)
 	if err != nil {
 		t.Fatal(err)
 	}
