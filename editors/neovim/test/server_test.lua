@@ -117,6 +117,30 @@ local function check_import_action(buf, client)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, previous)
 end
 
+local function check_inlay_hints(buf, client)
+	assert(client:supports_method("textDocument/inlayHint", buf))
+	local filter = { bufnr = buf }
+	local original = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+	vim.lsp.inlay_hint.enable(true, filter)
+	local function expect(label)
+		assert(vim.wait(10000, function()
+			for _, item in ipairs(vim.lsp.inlay_hint.get(filter)) do
+				local hint = item.inlay_hint
+				if item.client_id == client.id and hint.position.line == 1 and hint.position.character == 4
+					and hint.kind == 1 and hint.label == label then
+					return true
+				end
+			end
+		end, 25), "missing inlay hint " .. label)
+	end
+	expect(": String")
+	assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), original))
+	vim.api.nvim_buf_set_lines(buf, 1, 3, false, { "name := 1", "puts(name)" })
+	expect(": Integer")
+	vim.lsp.inlay_hint.enable(false, filter)
+	vim.api.nvim_buf_set_lines(buf, 0, -1, false, original)
+end
+
 local function check_implementation(buf, client)
 	assert(client:supports_method("textDocument/implementation", buf))
 	assert(client:supports_method("textDocument/typeDefinition", buf))
@@ -180,6 +204,7 @@ local function exercise(configured)
 	assert(edit and edit.newText == "upcase()", vim.inspect(response))
 	vim.lsp.util.apply_text_edits({ edit }, buf, client.offset_encoding)
 	assert(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1] == "puts(name.upcase())")
+	check_inlay_hints(buf, client)
 	check_buffer_completions(buf, client)
 	check_import_action(buf, client)
 	check_implementation(buf, client)
@@ -207,4 +232,4 @@ for _, client in ipairs(vim.lsp.get_clients()) do
 end
 vim.fn.delete(root, "rf")
 assert(ok, err)
-print("Neovim standalone and project completion, REPL and formatting passed")
+print("Neovim standalone and project completion, type hints, REPL and formatting passed")
