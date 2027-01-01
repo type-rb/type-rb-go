@@ -26,6 +26,24 @@ func TestLexPreservesCommentsAndSpans(t *testing.T) {
 	}
 }
 
+func TestLexFragmentKeepsOriginalPositions(t *testing.T) {
+	base := token.Position{Offset: 20, Line: 4, Column: 12}
+	tokens, ok := LexFragment([]byte("名前\n  x"), base)
+	if !ok || len(tokens) != 4 || tokens[0].Span.Start != base ||
+		tokens[0].Span.End != (token.Position{Offset: 26, Line: 4, Column: 14}) ||
+		tokens[2].Span.Start != (token.Position{Offset: 29, Line: 5, Column: 3}) ||
+		tokens[3].Kind != token.EOF || tokens[3].Span.Start != tokens[2].Span.End {
+		t.Fatalf("fragment: %v, ok=%v", tokens, ok)
+	}
+	line, diagnostics := Lex([]byte(`"📚" 名前`))
+	if len(diagnostics) != 0 || line[1].Span.Start != (token.Position{Offset: 7, Line: 1, Column: 5}) {
+		t.Fatalf("position after string: %v, %v", line, diagnostics)
+	}
+	if tokens, ok := LexFragment([]byte{'"'}, base); ok || tokens != nil {
+		t.Fatalf("malformed fragment: %v, ok=%v", tokens, ok)
+	}
+}
+
 func TestLexUnicodeIdentifier(t *testing.T) {
 	tokens, diags := Lex([]byte("名前 := \"太郎\"\n"))
 	if len(diags) != 0 || tokens[0].Lexeme != "名前" {

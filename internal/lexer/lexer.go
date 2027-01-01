@@ -63,6 +63,30 @@ func Lex(source []byte) ([]token.Token, []diagnostic.Diagnostic) {
 	return l.tokens, diagnostic.Normalize(l.diags, "", diagnostic.SyntaxError)
 }
 
+// LexFragment tokenizes code embedded in a larger token. Keep its EOF for
+// nested parsers and locate every token in the original source file.
+func LexFragment(source []byte, base token.Position) ([]token.Token, bool) {
+	tokens, diagnostics := Lex(source)
+	if len(diagnostics) != 0 {
+		return nil, false
+	}
+	for i := range tokens {
+		tokens[i].Span.Start = shiftEmbeddedPosition(tokens[i].Span.Start, base)
+		tokens[i].Span.End = shiftEmbeddedPosition(tokens[i].Span.End, base)
+	}
+	return tokens, true
+}
+
+func shiftEmbeddedPosition(position, base token.Position) token.Position {
+	result := position
+	result.Offset += base.Offset
+	result.Line += base.Line - 1
+	if position.Line == 1 {
+		result.Column += base.Column - 1
+	}
+	return result
+}
+
 func invalidUTF8Span(source []byte) token.Span {
 	position := token.Position{Line: 1, Column: 1}
 	for position.Offset < len(source) {
@@ -650,7 +674,7 @@ func (l *Lexer) advance() {
 	if l.source[l.offset] == '\n' {
 		l.line++
 		l.column = 1
-	} else {
+	} else if utf8.RuneStart(l.source[l.offset]) {
 		l.column++
 	}
 	l.offset++

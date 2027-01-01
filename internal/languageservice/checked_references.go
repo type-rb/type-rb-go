@@ -7,6 +7,7 @@ import (
 	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/checker"
 	"github.com/type-rb/type-rb-go/internal/identity"
+	"github.com/type-rb/type-rb-go/internal/lexer"
 	"github.com/type-rb/type-rb-go/internal/token"
 	"github.com/type-rb/type-rb-go/internal/types"
 )
@@ -239,6 +240,21 @@ func (s *checkedSource) declare(tokens []token.Token, name string, span token.Sp
 
 func declarationToken(tokens []token.Token, name string, span token.Span) (token.Token, bool) {
 	i := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Offset >= span.Start.Offset })
+	// A checked block or local can be inside an interpolation. Lex only its
+	// declaration span, excluding literal text and neighboring expressions
+	// that might use the same name.
+	if i > 0 && tokens[i-1].Kind == token.String {
+		outer := tokens[i-1]
+		start := span.Start.Offset - outer.Span.Start.Offset
+		end := span.End.Offset - outer.Span.Start.Offset
+		if start > 0 && start < end && end < len(outer.Lexeme) {
+			inner, ok := lexer.LexFragment([]byte(outer.Lexeme[start:end]), span.Start)
+			if !ok {
+				return token.Token{}, false
+			}
+			tokens, i = inner, 0
+		}
+	}
 	for ; i < len(tokens) && tokens[i].Span.End.Offset <= span.End.Offset; i++ {
 		t := tokens[i]
 		if t.Kind == token.Identifier && t.Lexeme == name {

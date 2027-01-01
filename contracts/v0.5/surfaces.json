@@ -8051,6 +8051,7 @@
       "TestStringEscapeDiagnosticsAcrossModes (internal/compiler/string_escape_test.go)",
       "TestStringEscapesInLiteralTypes (internal/compiler/string_escape_test.go)",
       "TestStringInterpolationAcceptsExplicitStringsAcrossModes (internal/compiler/compiler_test.go)",
+      "TestStringInterpolationEvaluatesCollectionBlocks (internal/compiler/compiler_test.go)",
       "TestStringInterpolationRequiresNonNullableStringAcrossModes (internal/compiler/compiler_test.go)",
       "TestStructuredErrorTypeNamesStillRequireExplicitImports (internal/compiler/imports_test.go)",
       "TestStructuredSafeOperationsRejectStringErrorAnnotationsAcrossBackends (internal/compiler/imports_test.go)",
@@ -8445,6 +8446,7 @@
     "kind": "existing test owner",
     "source": "internal/lexer",
     "members": [
+      "TestLexFragmentKeepsOriginalPositions (internal/lexer/lexer_test.go)",
       "TestLexKeepsUnicodeLiteralAndIdentifierBoundaries (internal/lexer/lexer_test.go)",
       "TestLexPreservesCommentsAndSpans (internal/lexer/lexer_test.go)",
       "TestLexRangeOperatorsLongestFirst (internal/lexer/lexer_test.go)",
@@ -8773,6 +8775,7 @@
       "TestBraceBodiesPreserveStatementsCommentsAndOrigins (internal/parser/brace_body_test.go)",
       "TestBraceBodyRejectsMissingInnerTerminator (internal/parser/brace_body_test.go)",
       "TestControlExpressionSpanExcludesEnclosingCall (internal/parser/control_expression_tail_test.go)",
+      "TestIncompleteStringExpressionReportsItsSourceRange (internal/parser/interpolation_test.go)",
       "TestJSXComponentIdentifierAtFindsNestedAndClosingNames (internal/parser/jsx_test.go)",
       "TestNestedFunctionAnnotationsPreserveTypeStructureAndOrigins (internal/parser/nested_function_annotations_test.go)",
       "TestNestedFunctionAnnotationsRetainRemovedFailsDiagnostic (internal/parser/nested_function_annotations_test.go)",
