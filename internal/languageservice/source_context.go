@@ -6,17 +6,20 @@ import (
 	"strings"
 
 	"github.com/type-rb/type-rb-go/internal/ast"
+	"github.com/type-rb/type-rb-go/internal/diagnostic"
 	"github.com/type-rb/type-rb-go/internal/identity"
 	"github.com/type-rb/type-rb-go/internal/ir"
 	"github.com/type-rb/type-rb-go/internal/lexer"
 	"github.com/type-rb/type-rb-go/internal/parser"
 	"github.com/type-rb/type-rb-go/internal/resolver"
+	"github.com/type-rb/type-rb-go/internal/token"
 	"github.com/type-rb/type-rb-go/internal/types"
 )
 
-// Retain byte and line offsets for edits within an interpolation. The editor
-// converts them to UTF-16 against the original document, including any emoji.
-func cursorSource(source string, cursor int) (string, bool) {
+// Retain byte and line offsets for edits within an interpolation. Only the
+// query's copy of the context sees the projected literal names. The editor
+// converts offsets to UTF-16 against the original document, including emoji.
+func (c *Context) cursorSource(source string, cursor int) (string, bool) {
 	prefix := source[:cursor]
 	if !strings.ContainsAny(prefix, "\"'\x60#%/") && !strings.Contains(prefix, "<<") {
 		return source, false
@@ -27,9 +30,21 @@ func cursorSource(source string, cursor int) (string, bool) {
 	for offset := 0; ; {
 		position := lexer.ContextAtEnd(text[offset:cursor])
 		if position.ExpressionStart == 0 {
+			// An unfinished string may have no parsed interpolations. The
+			// projected expression uses the same offsets as the document.
+			if offset != 0 && !position.Text {
+				c.literalNames = editorLiteralNames(string(text))
+			}
 			return string(text), position.Text
 		}
 		start := offset + position.StringStart
+		// A quoted Symbol stores #{...} as data. Parse an empty quoted
+		// value at this position so even an unfinished input is unambiguous
+		// after an argument label, Hash key or conditional colon.
+		if prefix := string(text[:start]); strings.HasSuffix(strings.TrimRight(prefix, " \t\r"), ":") &&
+			(c.literalNames[start] || editorLiteralNames(prefix + `""`)[start]) {
+			return string(text), true
+		}
 		offset += position.ExpressionStart
 		for i := start; i < offset-1; i++ {
 			if text[i] != '\n' && text[i] != '\r' {
@@ -62,15 +77,66 @@ func (c Context) WithoutSources(changed map[string]bool) Context {
 	return withoutHiddenTypes(c, hidden)
 }
 
+// A brace block is parsed only after its closing brace arrives. Recover
+// literal names for editor queries on an open block, without changing the
+// actual syntax tree, diagnostic list or any real source offsets.
+func parseEditorSource(source string) (*ast.Program, []diagnostic.Diagnostic, map[int]bool) {
+	program, problems, names := parser.ParseWithSymbolNames([]byte(source))
+	if len(problems) == 0 || !strings.Contains(source, ":") {
+		return program, problems, names
+	}
+	depth := 0
+	for _, item := range program.Tokens {
+		switch item.Lexeme {
+		case "{":
+			depth++
+		case "}":
+			if depth == 0 {
+				return program, problems, names
+			}
+			depth--
+		}
+	}
+	if depth > 0 {
+		maps.Copy(names, parser.SymbolNameOffsets([]byte(source+strings.Repeat("}", depth))))
+	}
+	return program, problems, names
+}
+
+func editorLiteralNames(source string) map[int]bool {
+	if !strings.Contains(source, ":") {
+		return nil
+	}
+	_, _, names := parseEditorSource(source)
+	return names
+}
+
+// Keep the original byte spans and spelling on a query's own token slice.
+// An identifier used as a Symbol or a Hash label is a string value. In
+// particular, :end must not close the surrounding lexical scope.
+func classifyLiteralNames(tokens []token.Token, literals map[int]bool) {
+	if len(literals) == 0 {
+		return
+	}
+	for i, item := range tokens {
+		if item.Kind == token.Identifier && literals[item.Span.Start.Offset] {
+			tokens[i].Kind = token.String
+		}
+	}
+}
+
 // A file may already end in an unfinished access when the server opens it.
 // Use the resolver's source contracts for declarations that have no checked
 // snapshot yet. Keep the shared checked context immutable across queries.
+// The same parse identifies Symbol names and Hash labels. Their offsets
+// are local to this edit, including when no checked program is available.
 func withSourceDeclarations(context Context, source string, cursor int, mode string) Context {
 	hasVariables := strings.Contains(source, ":=")
-	if !hasVariables && !strings.Contains(source, "end") && !strings.Contains(source, "newtype") && !strings.Contains(source, "alias") && !strings.Contains(source, "class") {
+	if !strings.Contains(source, ":") && !strings.Contains(source, "end") && !strings.Contains(source, "newtype") && !strings.Contains(source, "alias") && !strings.Contains(source, "class") {
 		return context
 	}
-	program, problems := parser.Parse([]byte(source))
+	program, problems, literals := parseEditorSource(source)
+	context.literalNames = literals
 	if hasVariables {
 		// Checked module types are only valid for the exact source snapshot.
 		// A pending buffer gets a single in-memory check with no source root.
@@ -79,7 +145,7 @@ func withSourceDeclarations(context Context, source string, cursor int, mode str
 		} else {
 			active := program
 			if len(problems) > 0 {
-				active = variablePrefix(source, cursor)
+				active = variablePrefix(source, cursor, literals)
 			}
 			if active != nil {
 				checked := checkEditorProgram(active, mode)

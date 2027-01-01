@@ -194,6 +194,59 @@ func TestRenameCheckedOccurrencesPreservesBehavior(t *testing.T) {
 	}
 }
 
+func TestRenameSkipsLiteralNames(t *testing.T) {
+	// Only the marked identifiers should move. Rechecking a changed Hash
+	// label or Symbol can still succeed while changing the data.
+	const marked = `def @greet(): String
+	return "Ada"
+end
+
+def main()
+	@name := @greet()
+	puts("name")
+	puts(:name)
+	puts(:message)
+	puts(:"#{greet()}")
+	labels := {name: @name, (greet): :greet, "extra" => :welcome}
+	puts(labels["name"])
+	puts(labels["greet"])
+	values := {@name => @name}
+	puts(values["Ada"])
+	puts("📚 #{@name} #{ @greet() } / #{ :name }")
+end
+`
+	source := strings.ReplaceAll(marked, "@", "")
+	unit := compiler.SourceUnit{Filename: filepath.Join(t.TempDir(), "main.trb"), ModulePath: "main", Package: "main", Source: []byte(source)}
+	before := renameOutput(t, unit)
+	for _, tc := range []struct{ from, to, at string }{
+		{"name", "message", "name :="},
+		{"name", "message", "name} #{"},
+		{"greet", "welcome", "greet(): String"},
+		{"greet", "welcome", "greet() }"},
+	} {
+		t.Run(tc.at, func(t *testing.T) {
+			offset := strings.Index(source, tc.at)
+			if offset < 0 {
+				t.Fatal("missing cursor")
+			}
+			units := []compiler.SourceUnit{unit}
+			refs, prepare, changes := renameAt(t, units, unit.Filename, offset+1, tc.to)
+			count := strings.Count(marked, "@"+tc.from)
+			if len(refs) != count || prepare.Placeholder != tc.from || len(changes.Changes[uriFromPath(unit.Filename)]) != count {
+				t.Fatalf("want %d occurrences, got references %v, prepare %+v and changes %v", count, refs, prepare, changes)
+			}
+			got := applyRename(t, units, changes)[0]
+			want := strings.ReplaceAll(strings.ReplaceAll(marked, "@"+tc.from, tc.to), "@", "")
+			if string(got.Source) != want {
+				t.Fatalf("rename changed literal data or missed a binding:\n%s\nwant:\n%s", got.Source, want)
+			}
+			if after := renameOutput(t, got); after != before {
+				t.Fatalf("output changed from %q to %q", before, after)
+			}
+		})
+	}
+}
+
 func TestRenameSeparatesConstructorLabelFieldAndReader(t *testing.T) {
 	const source = `class Entry
 	@title: String

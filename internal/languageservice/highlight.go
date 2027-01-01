@@ -11,6 +11,8 @@ import (
 // Lexical diagnostics override ordinary token classifications.
 func Highlight(request HighlightRequest) []HighlightSpan {
 	tokens, diagnostics := lexer.Lex([]byte(request.Source))
+	request.Context.literalNames = editorLiteralNames(request.Source)
+	classifyLiteralNames(tokens, request.Context.literalNames)
 	typeNames := map[string]bool{}
 	semanticKinds := map[string]CompletionKind{}
 	for _, name := range builtInTypes {

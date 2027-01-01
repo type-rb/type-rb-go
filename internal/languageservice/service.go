@@ -133,6 +133,7 @@ type TypeInfo struct {
 type Context struct {
 	checked             *checkedSource
 	variables           map[int]types.Type
+	literalNames        map[int]bool
 	enclosingClass      *sourceClassScope
 	iterationParameters map[int]ir.IterationBinding
 	Symbols             []Symbol

@@ -56,6 +56,50 @@ func TestSemanticHoverUsesCheckedSymbolsAcrossModes(t *testing.T) {
 	}
 }
 
+func TestLiteralNamesInUncheckedSource(t *testing.T) {
+	const source = `def main()
+	name := 2
+	puts(:end)
+	puts(:name)
+	puts(:"#{name}")
+	puts({(name): name})
+	puts("#{name}")
+end
+`
+	req := languageservice.SemanticRequest{Source: source, Mode: "go", Path: "main.trb"}
+	docs := []languageservice.SemanticDocument{{Path: req.Path, Source: source, Mode: req.Mode}}
+	lookup := func(string) (languageservice.SemanticDocument, bool) {
+		return languageservice.SemanticDocument{}, false
+	}
+	for _, needle := range []string{":name", `:"#{name}`, "(name):"} {
+		req.Cursor = strings.Index(source, needle) + strings.Index(needle, "name") + 1
+		if got, ok := languageservice.Hover(req); !ok || got.Detail != "String" {
+			t.Errorf("%s: hover = %+v, want String", needle, got)
+		}
+		if got, found := languageservice.Definition(req); found {
+			t.Errorf("%s: unexpected definition %+v", needle, got)
+		}
+		if got, found := languageservice.RecoverDefinition(req, lookup); found {
+			t.Errorf("%s: unexpected recovered definition %+v", needle, got)
+		}
+		if got, found := languageservice.References(req, docs, true); found {
+			t.Errorf("%s: unexpected references %+v", needle, got)
+		}
+	}
+	req.Cursor = strings.LastIndex(source, "name") + 1
+	if got, ok := languageservice.Hover(req); !ok || got.Detail != "name: Integer" {
+		t.Errorf("hover after :end = %+v, want name: Integer", got)
+	}
+	if got, ok := languageservice.RecoverDefinition(req, lookup); !ok || got.Range.Start != strings.Index(source, "name :=") {
+		t.Errorf("recovered reference after :end = %+v", got)
+	}
+	got, ok := languageservice.References(req, docs, true)
+	if !ok || len(got) != 3 || !got[0].Declaration ||
+		got[1].Range.Start != strings.Index(source, "name})") || got[2].Range.Start != req.Cursor-1 {
+		t.Errorf("references including declaration, Hash value and interpolation = %+v", got)
+	}
+}
+
 func TestSemanticHoverUsesAssignmentNarrowedNullableType(t *testing.T) {
 	const source = `def display_name(mut name: String?): String
 	if name == nil

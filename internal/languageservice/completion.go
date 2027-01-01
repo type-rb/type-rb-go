@@ -74,11 +74,14 @@ func Complete(request CompletionRequest) []CompletionItem {
 	// For general suggestions, preserve cursor offsets while exposing only
 	// the active expression inside an unfinished interpolation.
 	var text bool
-	request.Source, text = cursorSource(request.Source, request.Cursor)
+	request.Source, text = request.Context.cursorSource(request.Source, request.Cursor)
 	if text {
 		return nil
 	}
 	replacement := completionRange(request.Source, request.Cursor)
+	if request.Context.literalNames[replacement.Start] {
+		return nil
+	}
 	if items, active := completeExplicitImport(request, replacement); active || request.ImportPathOnly {
 		return items
 	}
@@ -86,6 +89,9 @@ func Complete(request CompletionRequest) []CompletionItem {
 	typePosition := typeCompletionPosition(request.Source, replacement.Start)
 
 	if marker, receiver := memberReceiver(request.Source, replacement.Start); marker != "" {
+		if strings.HasPrefix(receiver, ":") {
+			typePosition = false
+		}
 		if typePosition && marker != "::" {
 			return nil
 		}
@@ -909,6 +915,9 @@ func resolveCompletionTokens(tokens []token.Token, lookup func(string) (Symbol, 
 	} else if (first.Lexeme == "-" || first.Lexeme == "+") && len(tokens) > 1 && tokens[1].Kind == token.Number {
 		current, ok = Symbol{Type: simpleTokenType(tokens[1])}, true
 		index++
+	} else if first.Lexeme == ":" && len(tokens) > 1 && (tokens[1].Kind == token.Identifier || tokens[1].Kind == token.String) {
+		current, ok = Symbol{Type: types.FromName("String")}, true
+		index++
 	} else if scalar := simpleTokenType(first); scalar.Kind != "" {
 		current, ok = Symbol{Name: first.Lexeme, Type: scalar}, true
 	} else if first.Kind == token.Identifier {
@@ -1723,7 +1732,13 @@ func receiverStart(source string, end int) int {
 	if len(items) == 0 {
 		return end
 	}
-	return items[receiverTokenStart(items)].Span.Start.Offset
+	first := receiverTokenStart(items)
+	// Include the colon only for a Symbol. An unquoted Symbol can have
+	// the same spelling as a variable of a completely different type.
+	if first > 0 && items[first-1].Lexeme == ":" && editorLiteralNames(source[:end])[items[first].Span.Start.Offset] {
+		first--
+	}
+	return items[first].Span.Start.Offset
 }
 
 // A spaced call or index is still part of the receiver. A grouping or
@@ -1826,6 +1841,7 @@ func lexicalSymbols(source string, cursor int, context Context) []Symbol {
 
 func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Symbol, map[string]bool) {
 	tokens, _ := lexer.Lex([]byte(source))
+	classifyLiteralNames(tokens, context.literalNames)
 	significant := make([]token.Token, 0, len(tokens))
 	// Ignore locals from closed scopes, including a nested block that
 	// temporarily shadowed the receiver. Keep completed declarations visible.

@@ -38,6 +38,16 @@ func TestHighlightMarksLexicallyInvalidInputWithoutPanicking(t *testing.T) {
 	}
 }
 
+func TestHighlightLiteralNamesAsStrings(t *testing.T) {
+	const source = "puts([:end, :String, :true, :return, :if])\nlabels := {name: :value, (tag): :number}\n"
+	spans := languageservice.Highlight(languageservice.HighlightRequest{Source: source, Mode: "go"})
+	for _, name := range []string{"end", "String", "true", "return", "if", "name", "value", "tag", "number"} {
+		if !hasHighlight(source, spans, name, languageservice.HighlightString) {
+			t.Errorf("missing string highlight for %q", name)
+		}
+	}
+}
+
 func TestHighlightDoesNotClassifyLegacyEffectWordsAsKeywords(t *testing.T) {
 	source := "attempt\nfails"
 	spans := languageservice.Highlight(languageservice.HighlightRequest{Source: source, Mode: "go"})

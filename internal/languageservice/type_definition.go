@@ -6,7 +6,6 @@ import (
 	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/checker"
 	"github.com/type-rb/type-rb-go/internal/identity"
-	"github.com/type-rb/type-rb-go/internal/lexer"
 	"github.com/type-rb/type-rb-go/internal/token"
 )
 
@@ -53,8 +52,9 @@ func (s *checkedSource) typeUseAt(cursor int) (typeUse, bool) {
 // bare local receiver to its checked declaration in the current file.
 // Preserve the use as the origin of the navigation link.
 func (s *checkedSource) unfinishedReceiver(request SemanticRequest) (typeUse, bool) {
-	tokens, _ := lexer.Lex([]byte(request.Source))
-	tokens, item, ok := definitionTokenAt(request, tokens)
+	program, _, literals := parseEditorSource(request.Source)
+	request.Context.literalNames = literals
+	tokens, item, ok := definitionTokenAt(request, program.Tokens)
 	if !ok || item.Kind != token.Identifier {
 		return typeUse{}, false
 	}

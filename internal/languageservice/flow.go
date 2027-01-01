@@ -85,7 +85,7 @@ func (names typeSpellings) variableTypes(checked checker.Result) map[int]types.T
 // An unfinished call can prevent parsing the file around the cursor.
 // Keep complete preceding statements and close only the pending blocks
 // in this query. No declarations after the cursor enter lexical scope.
-func variablePrefix(source string, cursor int) *ast.Program {
+func variablePrefix(source string, cursor int, literals map[int]bool) *ast.Program {
 	if cursor < 0 || cursor > len(source) {
 		return nil
 	}
@@ -95,6 +95,7 @@ func variablePrefix(source string, cursor int) *ast.Program {
 	}
 	prefix := source[:end]
 	tokens, _ := lexer.Lex([]byte(prefix))
+	classifyLiteralNames(tokens, literals)
 	scopes := lexicalScopeRanges(tokens)
 	suffix := strings.Builder{}
 	for _, scope := range scopes[1:] {
