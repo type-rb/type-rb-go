@@ -497,7 +497,7 @@
     "source": "editors/vscode/package.json",
     "members": [
       "name \"typerb\"",
-      "contributes {\"breakpoints\":[{\"language\":\"trb\"}],\"commands\":[{\"category\":\"TypeRB\",\"command\":\"typerb.startRepl\",\"title\":\"Start REPL\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runProject\",\"icon\":\"$(play)\",\"title\":\"Run Project or File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugFile\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runTest\",\"icon\":\"$(testing-run-icon)\",\"title\":\"Run Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugTest\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.stopProject\",\"icon\":\"$(debug-stop)\",\"title\":\"Stop Project\"}],\"configuration\":{\"properties\":{\"typerb.debug.go.path\":{\"default\":\"dlv\",\"description\":\"Path to the Delve executable used for source debugging in mode: go.\",\"type\":\"string\"},\"typerb.repl.path\":{\"default\":\"\",\"description\":\"Executable for Start REPL. Uses an explicitly configured server path if set. Otherwise uses trbg for Go, Ruby and TypeScript modes and trb by default.\",\"scope\":\"resource\",\"type\":\"string\"},\"typerb.server.config\":{\"default\":\"\",\"description\":\"Optional additional path to trbconfig.jsonc when automatic workspace discovery is not sufficient. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.server.path\":{\"default\":\"trb\",\"description\":\"Path to the trb executable used for language services. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.standalone.mode\":{\"default\":\"go\",\"description\":\"Target mode for TypeRB files that are not owned by trbconfig.jsonc.\",\"enum\":[\"go\",\"ruby\",\"typescript\",\"trb\"],\"type\":\"string\"},\"typerb.standalone.typescript.runtime\":{\"default\":\"node\",\"description\":\"Runtime for standalone TypeScript-mode files.\",\"enum\":[\"node\",\"bun\"],\"type\":\"string\"}},\"title\":\"TypeRB\"},\"configurationDefaults\":{\"[trb]\":{\"editor.quickSuggestions\":{\"comments\":\"off\",\"other\":\"on\",\"strings\":\"off\"},\"editor.suggestOnTriggerCharacters\":true}},\"debuggers\":[{\"configurationAttributes\":{\"launch\":{\"properties\":{\"args\":{\"default\":[],\"description\":\"Arguments passed to the TypeRB program.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"config\":{\"description\":\"Path to trbconfig.jsonc. The active TypeRB project is used when omitted.\",\"type\":\"string\"},\"env\":{\"additionalProperties\":{\"type\":\"string\"},\"default\":{},\"description\":\"Environment variables passed to the TypeRB program.\",\"type\":\"object\"}},\"type\":\"object\"}},\"configurationSnippets\":[{\"body\":{\"config\":\"${workspaceFolder}/trbconfig.jsonc\",\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"},\"description\":\"Debug a configured TypeRB Go project.\",\"label\":\"TypeRB: Debug project\"}],\"initialConfigurations\":[{\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"}],\"label\":\"TypeRB\",\"languages\":[\"trb\"],\"type\":\"typerb\"}],\"grammars\":[{\"language\":\"trb\",\"path\":\"./syntaxes/typerb.tmLanguage.json\",\"scopeName\":\"source.trb\"}],\"languages\":[{\"aliases\":[\"TypeRB\",\"trb\"],\"configuration\":\"./language-configuration.json\",\"extensions\":[\".trb\"],\"id\":\"trb\"},{\"filenames\":[\"trbconfig.jsonc\",\"trbpackage.jsonc\"],\"id\":\"jsonc\"},{\"filenames\":[\"trb.lock\"],\"id\":\"json\"}],\"snippets\":[{\"language\":\"trb\",\"path\":\"./snippets/typerb.json\"}]}",
+      "contributes {\"breakpoints\":[{\"language\":\"trb\"}],\"commands\":[{\"category\":\"TypeRB\",\"command\":\"typerb.startRepl\",\"title\":\"Start REPL\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runProject\",\"icon\":\"$(play)\",\"title\":\"Run Project or File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugFile\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug File\"},{\"category\":\"TypeRB\",\"command\":\"typerb.runTest\",\"icon\":\"$(testing-run-icon)\",\"title\":\"Run Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.debugTest\",\"icon\":\"$(debug-alt)\",\"title\":\"Debug Test\"},{\"category\":\"TypeRB\",\"command\":\"typerb.stopProject\",\"icon\":\"$(debug-stop)\",\"title\":\"Stop Project\"}],\"configuration\":{\"properties\":{\"typerb.debug.go.path\":{\"default\":\"dlv\",\"description\":\"Path to the Delve executable used for source debugging in mode: go.\",\"type\":\"string\"},\"typerb.repl.path\":{\"default\":\"\",\"description\":\"Executable for Start REPL. Uses an explicitly configured server path if set. Otherwise uses trbg for Go, Ruby and TypeScript modes and trb by default.\",\"scope\":\"resource\",\"type\":\"string\"},\"typerb.server.config\":{\"default\":\"\",\"description\":\"Optional additional path to trbconfig.jsonc when automatic workspace discovery is not sufficient. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.server.path\":{\"default\":\"trb\",\"description\":\"Path to the trb executable used for language services. Relative paths are resolved from the workspace folder.\",\"type\":\"string\"},\"typerb.standalone.mode\":{\"default\":\"go\",\"description\":\"Target mode for TypeRB files that are not owned by trbconfig.jsonc.\",\"enum\":[\"go\",\"ruby\",\"typescript\",\"trb\"],\"type\":\"string\"},\"typerb.standalone.typescript.runtime\":{\"default\":\"node\",\"description\":\"Runtime for standalone TypeScript-mode files.\",\"enum\":[\"node\",\"bun\"],\"type\":\"string\"}},\"title\":\"TypeRB\"},\"configurationDefaults\":{\"[trb]\":{\"editor.insertSpaces\":false,\"editor.quickSuggestions\":{\"comments\":\"off\",\"other\":\"on\",\"strings\":\"off\"},\"editor.suggestOnTriggerCharacters\":true}},\"debuggers\":[{\"configurationAttributes\":{\"launch\":{\"properties\":{\"args\":{\"default\":[],\"description\":\"Arguments passed to the TypeRB program.\",\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"config\":{\"description\":\"Path to trbconfig.jsonc. The active TypeRB project is used when omitted.\",\"type\":\"string\"},\"env\":{\"additionalProperties\":{\"type\":\"string\"},\"default\":{},\"description\":\"Environment variables passed to the TypeRB program.\",\"type\":\"object\"}},\"type\":\"object\"}},\"configurationSnippets\":[{\"body\":{\"config\":\"${workspaceFolder}/trbconfig.jsonc\",\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"},\"description\":\"Debug a configured TypeRB Go project.\",\"label\":\"TypeRB: Debug project\"}],\"initialConfigurations\":[{\"name\":\"Debug TypeRB\",\"request\":\"launch\",\"type\":\"typerb\"}],\"label\":\"TypeRB\",\"languages\":[\"trb\"],\"type\":\"typerb\"}],\"grammars\":[{\"language\":\"trb\",\"path\":\"./syntaxes/typerb.tmLanguage.json\",\"scopeName\":\"source.trb\"}],\"languages\":[{\"aliases\":[\"TypeRB\",\"trb\"],\"configuration\":\"./language-configuration.json\",\"extensions\":[\".trb\"],\"id\":\"trb\"},{\"filenames\":[\"trbconfig.jsonc\",\"trbpackage.jsonc\"],\"id\":\"jsonc\"},{\"filenames\":[\"trb.lock\"],\"id\":\"json\"}],\"snippets\":[{\"language\":\"trb\",\"path\":\"./snippets/typerb.json\"}]}",
       "activationEvents [\"onLanguage:trb\",\"onDebug:typerb\",\"workspaceContains:trbconfig.jsonc\"]",
       "engines {\"vscode\":\"^1.130.0\"}",
       "scripts {\"build\":\"esbuild extension.js --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js\",\"build:production\":\"esbuild extension.js --bundle --minify --platform=node --format=cjs --external:vscode --outfile=dist/extension.js\",\"package\":\"npm run build:production \\u0026\\u0026 vsce package --out dist/typerb.vsix\",\"test\":\"node --test test/*.test.js\",\"test:integration\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label stable\",\"test:integration:insiders\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label insiders\",\"test:integration:latest\":\"npm run test:integration:prepare \\u0026\\u0026 vscode-test --label stable \\u0026\\u0026 vscode-test --label insiders\",\"test:integration:prepare\":\"npm run build \\u0026\\u0026 node test/integration/prepare.js\"}"
@@ -2668,6 +2668,11 @@
     "source": "internal/lsp/server.go"
   },
   {
+    "id": "lsp:textDocument/onTypeFormatting",
+    "kind": "LSP input",
+    "source": "internal/lsp/server.go"
+  },
+  {
     "id": "lsp:textDocument/prepareRename",
     "kind": "LSP input",
     "source": "internal/lsp/server.go"
@@ -4615,6 +4620,26 @@
     ]
   },
   {
+    "id": "protocol:internal/lsp/types.go:onTypeFormattingOptions",
+    "kind": "structured contract",
+    "source": "internal/lsp/types.go",
+    "members": [
+      "firstTriggerCharacter: string",
+      "moreTriggerCharacter: []string"
+    ]
+  },
+  {
+    "id": "protocol:internal/lsp/types.go:onTypeFormattingParams",
+    "kind": "structured contract",
+    "source": "internal/lsp/types.go",
+    "members": [
+      "ch: string",
+      "options: struct {\n\tTabSize      int  `json:\"tabSize\"`\n\tInsertSpaces bool `json:\"insertSpaces\"`\n}",
+      "position: position",
+      "textDocument: textDocumentIdentifier"
+    ]
+  },
+  {
     "id": "protocol:internal/lsp/types.go:optionalVersionedTextDocumentIdentifier",
     "kind": "structured contract",
     "source": "internal/lsp/types.go",
@@ -4782,6 +4807,7 @@
       "definitionProvider: bool",
       "documentFormattingProvider: bool",
       "documentHighlightProvider: bool",
+      "documentOnTypeFormattingProvider: onTypeFormattingOptions",
       "documentSymbolProvider: bool",
       "foldingRangeProvider: bool",
       "hoverProvider: bool",
@@ -6969,6 +6995,7 @@
       "TestReplFailureFlowTracksChangingImportPrelude (internal/cli/repl_failure_test.go)",
       "TestReplInfersAndNarrowsUnionTypesAcrossModes (internal/cli/cli_test.go)",
       "TestReplInfersCommonNumericCollectionTypesAcrossModes (internal/cli/cli_test.go)",
+      "TestReplKeepsLiteralBodiesInOneSubmission (internal/cli/cli_test.go)",
       "TestReplKeepsModuleMethodOwnersAcrossModes (internal/cli/repl_module_test.go)",
       "TestReplLoadsLockedTypeRBPackages (internal/cli/package_system_test.go)",
       "TestReplLoadsPortableORMAssociationProperties (internal/cli/cli_test.go)",
@@ -8380,7 +8407,8 @@
       "TestLexRegexMayStartAfterStatementSeparator (internal/lexer/lexer_test.go)",
       "TestLexRejectsInvalidUTF8AtTheFirstInvalidByte (internal/lexer/lexer_test.go)",
       "TestLexRejectsUnsupportedUnicodeAsOneCharacter (internal/lexer/lexer_test.go)",
-      "TestLexUnicodeIdentifier (internal/lexer/lexer_test.go)"
+      "TestLexUnicodeIdentifier (internal/lexer/lexer_test.go)",
+      "TestPercentLiteralsAndRemaindersInPartialBuffers (internal/lexer/lexer_test.go)"
     ]
   },
   {
@@ -8447,6 +8475,7 @@
       "TestServerOffersDiagnosticFixesAsCodeActions (internal/lsp/server_test.go)",
       "TestServerOffersNoRunCodeLensForTRBMode (internal/lsp/trb_mode_test.go)",
       "TestServerOmitsRunCodeLensForBrowserProjects (internal/lsp/server_test.go)",
+      "TestServerOnTypeFormattingUsesOnlyOpenLeadingWhitespace (internal/lsp/server_test.go)",
       "TestServerOnlyOffersAutoImportForUndeclaredNameDiagnostics (internal/lsp/server_test.go)",
       "TestServerProvidesHoverAndSignatureHelp (internal/lsp/server_test.go)",
       "TestServerPublishesDiagnosticsAndServesCompletionAndFormatting (internal/lsp/server_test.go)",

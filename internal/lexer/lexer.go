@@ -27,9 +27,12 @@ type Lexer struct {
 // buffer. An open interpolation resumes code inside a string. Offsets are
 // relative to the original UTF-8 source, including text before the string.
 type PrefixContext struct {
-	Text            bool
-	StringStart     int
-	ExpressionStart int
+	// ContinuesLiteral is set when the next line still belongs to a
+	// lexical unit. A comment or a single-line regex ends at the newline.
+	ContinuesLiteral bool
+	Text             bool
+	StringStart      int
+	ExpressionStart  int
 }
 
 func ContextAtEnd(source []byte) PrefixContext {
@@ -99,7 +102,7 @@ func (l *Lexer) run() {
 			// scanHeredoc emitted the token.
 		case b == '%' && l.scanPercentLiteral(start):
 			// scanPercentLiteral emitted the token.
-		case b == '/' && l.canStartRegex():
+		case b == '/' && l.atExpressionStart():
 			l.scanRegex(start)
 		case b == '\'' || b == '"' || b == '`':
 			l.scanString(start, b)
@@ -251,6 +254,7 @@ func (l *Lexer) scanJSX(start token.Position) bool {
 		}
 	}
 	l.emit(token.JSXLiteral, string(l.source[begin:l.offset]), start)
+	l.end.ContinuesLiteral = true
 	l.diags = append(l.diags, diagnostic.Diagnostic{Severity: diagnostic.Error, Message: "unterminated JSX element", Span: token.Span{Start: start, End: l.position()}})
 	return true
 }
@@ -364,7 +368,7 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 		}
 		l.advance()
 	}
-	l.end = PrefixContext{Text: interpolationDepth == 0 || innerQuote != 0, StringStart: begin, ExpressionStart: expressionStart}
+	l.end = PrefixContext{ContinuesLiteral: true, Text: interpolationDepth == 0 || innerQuote != 0, StringStart: begin, ExpressionStart: expressionStart}
 	l.emit(kind, string(l.source[begin:l.offset]), start)
 	l.diags = append(l.diags, diagnostic.Diagnostic{
 		Severity: diagnostic.Error,
@@ -379,11 +383,18 @@ func (l *Lexer) scanHeredoc(start token.Position) bool {
 	if l.offset+2 >= len(l.source) || l.source[l.offset+2] == ' ' || l.source[l.offset+2] == '\t' {
 		return false
 	}
-	lineEndRel := bytes.IndexByte(l.source[l.offset:], '\n')
-	if lineEndRel < 0 {
-		return false
+	// Keep compact shifts such as n<<amount and 1<<2 as operators.
+	// A command can still take a separated argument, e.g. puts <<~SQL.
+	if !l.atExpressionStart() {
+		prev := l.tokens[len(l.tokens)-1]
+		if prev.Kind != token.Identifier || prev.Span.End.Offset == l.offset {
+			return false
+		}
 	}
-	headerEnd := l.offset + lineEndRel
+	headerEnd := len(l.source)
+	if end := bytes.IndexByte(l.source[l.offset:], '\n'); end >= 0 {
+		headerEnd = l.offset + end
+	}
 	header := string(l.source[l.offset:headerEnd])
 	rest := strings.TrimSpace(strings.TrimPrefix(header, "<<"))
 	rest = strings.TrimPrefix(rest, "~")
@@ -398,6 +409,9 @@ func (l *Lexer) scanHeredoc(start token.Position) bool {
 			marker = marker[1 : i+1]
 		}
 	} else {
+		if isDigit(marker[0]) {
+			return false
+		}
 		for i, r := range marker {
 			if !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_') {
 				marker = marker[:i]
@@ -409,7 +423,7 @@ func (l *Lexer) scanHeredoc(start token.Position) bool {
 		return false
 	}
 	begin := l.offset
-	for l.offset <= headerEnd {
+	for l.offset <= headerEnd && l.offset < len(l.source) {
 		l.advance()
 	}
 	for l.offset < len(l.source) {
@@ -431,6 +445,8 @@ func (l *Lexer) scanHeredoc(start token.Position) bool {
 		}
 	}
 	l.emit(token.NativeLiteral, string(l.source[begin:l.offset]), start)
+	l.end.Text = true
+	l.end.ContinuesLiteral = true
 	l.diags = append(l.diags, diagnostic.Diagnostic{Severity: diagnostic.Error, Message: "unterminated heredoc", Span: token.Span{Start: start, End: l.position()}})
 	return true
 }
@@ -449,6 +465,25 @@ func (l *Lexer) scanPercentLiteral(start token.Position) bool {
 	}
 	if l.offset+openerOffset >= len(l.source) {
 		return false
+	}
+	// A percent sign immediately following an operand is a remainder,
+	// including in n%q and n%(q+1). Preserve separated command arguments
+	// such as puts %q{hello}, but do not consume the next word or line.
+	if !l.atExpressionStart() {
+		prev := l.tokens[len(l.tokens)-1]
+		switch prev.Kind {
+		case token.Number, token.String, token.NativeLiteral:
+			return false
+		case token.Identifier:
+			first, _ := utf8.DecodeRune(l.source[l.offset+openerOffset:])
+			if prev.Span.End.Offset == l.offset || isIdentifierPart(first) || unicode.IsSpace(first) || strings.ContainsRune(")]},;", first) {
+				return false
+			}
+		case token.Punct:
+			if prev.Lexeme == ")" || prev.Lexeme == "]" || prev.Lexeme == "}" {
+				return false
+			}
+		}
 	}
 	opener := l.source[l.offset+openerOffset]
 	closer := opener
@@ -489,10 +524,16 @@ func (l *Lexer) scanPercentLiteral(start token.Position) bool {
 		}
 		l.advance()
 	}
-	return false
+	// The opener has already consumed input. Preserve it as one unfinished
+	// literal so partial formatting never reindents its contents.
+	l.emit(token.NativeLiteral, string(l.source[begin:l.offset]), start)
+	l.end.Text = true
+	l.end.ContinuesLiteral = true
+	l.diags = append(l.diags, diagnostic.Diagnostic{Severity: diagnostic.Error, Message: "unterminated percent literal", Span: token.Span{Start: start, End: l.position()}})
+	return true
 }
 
-func (l *Lexer) canStartRegex() bool {
+func (l *Lexer) atExpressionStart() bool {
 	for i := len(l.tokens) - 1; i >= 0; i-- {
 		previous := l.tokens[i]
 		if previous.Kind == token.Newline {
@@ -541,6 +582,9 @@ func (l *Lexer) scanRegex(start token.Position) {
 		l.advance()
 	}
 	l.emit(token.NativeLiteral, string(l.source[begin:l.offset]), start)
+	if l.offset == len(l.source) && l.source[l.offset-1] != '\n' {
+		l.end.Text = true
+	}
 	l.diags = append(l.diags, diagnostic.Diagnostic{Severity: diagnostic.Error, Message: "unterminated regular expression", Span: token.Span{Start: start, End: l.position()}})
 }
 

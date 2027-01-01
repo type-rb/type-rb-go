@@ -382,6 +382,11 @@ func TestMemberCompletionEditsOnlyTheMethodToken(t *testing.T) {
 		{"spaced type query", ":type \"Ada\" . upc ()" + strings.Repeat("\x1b[D", 3) + "\t\r", `:type "Ada" . upcase ()`},
 		{"spaced predicate", ":type \"Ada\".emp?  ()" + strings.Repeat("\x1b[D", 5) + "\t\r", `:type "Ada".empty?  ()`},
 		{"interpolation", "\"answer #{42.pos\t}\"\r", `"answer #{42.positive?()}"`},
+		{"percent text", ":type %q{put\t}\r", ":type %q{put}"},
+		{"continued percent text", ":type %q{one\rput\t}\r", ":type %q{one\nput}"},
+		{"continued quote", ":type \"one\rput\t\"\r", ":type \"one\nput\""},
+		{"regular expression", ":type /put\t/\r", ":type /put/"},
+		{"backtick text", ":type `put\t`\r", ":type `put`"},
 		{"indexed receiver", "[\"Ada\"][0].upc\t\r", `["Ada"][0].upcase()`},
 		{"qualified type", "row: Proc\t? := nil\r", "row: Process::Output? := nil"},
 		{"empty member prefix", "true.\t\r", "true.to_s()"},
@@ -393,7 +398,7 @@ func TestMemberCompletionEditsOnlyTheMethodToken(t *testing.T) {
 		{"type query excludes missing import", ":type math.sq\t(9)\r", `:type math.sq(9)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			output := runCompletionPTY(t, tc.input)
+			output := bytes.ReplaceAll(runCompletionPTY(t, tc.input), []byte("\r\n"), []byte("\n"))
 			if !bytes.Contains(output, []byte("[LINE:"+tc.want+"]")) {
 				t.Fatalf("completed input %q, want %q", output, tc.want)
 			}

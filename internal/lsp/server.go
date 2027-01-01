@@ -253,6 +253,9 @@ func (s *Server) handle(request message) (bool, error) {
 					Legend: semanticTokensLegend{TokenTypes: semanticTokenTypes, TokenModifiers: semanticTokenModifiers},
 					Full:   true,
 				},
+				DocumentOnTypeFormattingProvider: onTypeFormattingOptions{
+					FirstTriggerCharacter: "\n", MoreTriggerCharacter: []string{")", "]", "}"},
+				},
 				DocumentFormattingProvider: true, CodeActionProvider: true,
 				CodeLensProvider: &codeLensOptions{ResolveProvider: false},
 			},
@@ -333,6 +336,8 @@ func (s *Server) handle(request message) (bool, error) {
 		return false, s.workspaceSymbols(request)
 	case "typerb/discoverTests":
 		return false, s.discoverTests(request)
+	case "textDocument/onTypeFormatting":
+		return false, s.formatOnType(request)
 	case "textDocument/formatting":
 		return false, s.format(request)
 	case "textDocument/codeAction":
@@ -1288,6 +1293,74 @@ func (s *Server) rename(request message) error {
 		changes[editPath] = append(changes[editPath], textEdit{Range: offsetRange(source, item.Range.Start, item.Range.End), NewText: params.NewName})
 	}
 	return s.stream.write(success(request.ID, s.workspaceEdit(changes)))
+}
+
+func (s *Server) formatOnType(request message) error {
+	params, err := decodeParams[onTypeFormattingParams](request.Params)
+	if err != nil {
+		return s.stream.write(failure(request.ID, -32602, err))
+	}
+	path, err := pathFromURI(params.TextDocument.URI)
+	if err != nil {
+		return s.stream.write(failure(request.ID, -32602, err))
+	}
+	edits := []textEdit{}
+	doc, ok := s.document(path)
+	if _, open := s.documents[cleanPath(path)]; ok && open {
+		if edit, changed := indentEdit(doc.source, params); changed {
+			edits = append(edits, edit)
+		}
+	}
+	return s.stream.write(success(request.ID, edits))
+}
+
+func indentEdit(source []byte, params onTypeFormattingParams) (textEdit, bool) {
+	pos := params.Position
+	if pos.Line <= 0 || pos.Character < 0 {
+		return textEdit{}, false
+	}
+	start, ok := exactOffsetAt(source, position{Line: pos.Line})
+	if !ok {
+		return textEdit{}, false
+	}
+	body := start
+	for body < len(source) && (source[body] == ' ' || source[body] == '\t') {
+		body++
+	}
+	// Only a newline inside leading whitespace or a closer typed as
+	// the first token can change the indent. Ignore stale positions.
+	switch params.Ch {
+	case "\n":
+		if pos.Character > body-start {
+			return textEdit{}, false
+		}
+	case ")", "]", "}":
+		if body >= len(source) || source[body] != params.Ch[0] || pos.Character != body-start+1 {
+			return textEdit{}, false
+		}
+	default:
+		return textEdit{}, false
+	}
+	indentation := "\t"
+	if params.Options.InsertSpaces {
+		if params.Options.TabSize < 1 || params.Options.TabSize > 64 {
+			return textEdit{}, false
+		}
+		indentation = strings.Repeat(" ", params.Options.TabSize)
+	}
+	finish := len(source)
+	if offset := bytes.IndexAny(source[body:], "\r\n"); offset >= 0 {
+		finish = body + offset
+	}
+	replacement, ok := formatter.PartialLineIndent(source[:finish], indentation)
+	if !ok || string(source[start:body]) == replacement {
+		return textEdit{}, false
+	}
+	// Leading spaces and tabs each occupy a single UTF-16 code unit.
+	return textEdit{
+		Range:   rangeValue{Start: position{Line: pos.Line}, End: position{Line: pos.Line, Character: body - start}},
+		NewText: replacement,
+	}, true
 }
 
 func (s *Server) format(request message) error {
