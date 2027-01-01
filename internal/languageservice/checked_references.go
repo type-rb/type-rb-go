@@ -24,6 +24,7 @@ type checkedSource struct {
 	starts     []int
 	variables  map[int]types.Type
 	typeUses   []typeUse
+	hints      []TypeHint
 }
 
 type checkedOccurrence struct {
@@ -55,7 +56,7 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 	parents := map[identity.Declaration]identity.Declaration{}
 	for module, file := range files {
 		context := contexts[module]
-		source := &checkedSource{path: file.Path, text: file.Source, names: map[int]checkedOccurrence{}, variables: variableTypes(file.Result)}
+		source := &checkedSource{path: file.Path, text: file.Source, names: map[int]checkedOccurrence{}}
 		context.checked = source
 		contexts[module] = context
 		checked := file.Result
@@ -190,7 +191,7 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 			}
 		}
 		sort.Ints(source.starts)
-		source.indexTypeUses(checked, typeDefinitions)
+		source.indexTypes(checked, typeDefinitions)
 	}
 }
 

@@ -632,10 +632,11 @@ server serves that complete project instead and standalone mode or runtime
 overrides are rejected.
 
 The language server provides project-wide live diagnostics, completion, checked
-hover information, signature help, document formatting, and quick fixes backed
-by structured compiler suggestions. It applies ordered incremental edits using
-UTF-16 LSP positions at the protocol boundary, then gives the compiler a
-complete UTF-8 source snapshot. Dependency-level recompilation remains a
+hover information, signature help, inferred type inlay hints, document
+formatting, and quick fixes backed by structured compiler suggestions. It
+applies ordered incremental edits using UTF-16 LSP positions at the protocol
+boundary, then gives the compiler a complete UTF-8 source snapshot.
+Dependency-level recompilation remains a
 performance follow-up. Definition, reference, document highlight and rename
 queries follow checked project declarations, receiver members, parameters and
 local bindings. Go to Type Definition follows a checked value to its project

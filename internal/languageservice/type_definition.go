@@ -45,15 +45,21 @@ type typeUseIndex struct {
 	checked     *checker.Result
 	definitions map[identity.Declaration]*DefinitionLocation
 	uses        map[int]typeUse
+	hints       []TypeHint
+	spellings   typeSpellings
 }
 
-func (s *checkedSource) indexTypeUses(checked checker.Result, definitions map[identity.Declaration]*DefinitionLocation) {
+func (s *checkedSource) indexTypes(checked checker.Result, definitions map[identity.Declaration]*DefinitionLocation) {
+	x := typeUseIndex{text: s.text, checked: &checked, definitions: definitions, uses: map[int]typeUse{}, spellings: localTypeNames(checked.Resolution)}
+	s.variables = x.spellings.variableTypes(checked)
+	if len(definitions) > 0 {
+		x.declarations()
+	}
+	x.bindings()
+	s.hints = x.sortedHints()
 	if len(definitions) == 0 {
 		return
 	}
-	x := typeUseIndex{text: s.text, checked: &checked, definitions: definitions, uses: map[int]typeUse{}}
-	x.declarations()
-	x.bindings()
 	x.references()
 	x.values()
 	s.typeUses = make([]typeUse, 0, len(x.uses))
@@ -128,25 +134,25 @@ func (x *typeUseIndex) declarations() {
 
 func (x *typeUseIndex) bindings() {
 	for variable, typ := range x.checked.Variables {
-		x.declare(variable.Span(), variable.Name, typ.Declaration)
+		x.binding(variable.Span(), variable.Name, typ, variable.Type.Empty())
 	}
 	for block, bindings := range x.checked.IterationBindings {
 		for i, typ := range bindings {
 			if block.Block != nil && i < len(block.Block.Parameters) {
-				x.declare(block.Block.Span(), block.Block.Parameters[i], typ.Declaration)
+				x.binding(block.Block.Span(), block.Block.Parameters[i], typ, true)
 			}
 		}
 	}
 	for _, pattern := range x.checked.CasePatterns {
 		for _, b := range pattern.Bindings {
-			x.add(b.NameSpan.Start.Offset, b.Name, b.Field.Type.Declaration)
+			x.binding(b.NameSpan, b.Name, b.Field.Type, true)
 			if b.LabelSpan.End.Offset > 0 {
 				x.add(b.LabelSpan.Start.Offset, b.Field.Name, b.Field.Type.Declaration)
 			}
 		}
 	}
 	for expr, arm := range x.checked.ResultCatches {
-		x.declare(expr.Binding.Span(), expr.Binding.Name, arm.ErrorType.Declaration)
+		x.binding(expr.Binding.Span(), expr.Binding.Name, arm.ErrorType, true)
 	}
 }
 

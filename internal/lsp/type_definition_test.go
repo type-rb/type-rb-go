@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +88,12 @@ end
 
 def credit(line: Byline): String
 	return line.signature
+end
+
+def group_name(): String
+	group := [Author.new(name: "Ada")]
+	member := group[0]
+	return member.name
 end
 `
 	root := filepath.Join(t.TempDir(), "a+b %20")
@@ -174,6 +181,49 @@ end
 					}
 				}
 			}
+			// The same spelling can denote both a local record and the
+			// original name of an import. Keep aliases through containers.
+			doc := textDocumentIdentifier{URI: uri}
+			var hints []inlayHint
+			rawHints := request("textDocument/inlayHint", inlayHintParams{
+				TextDocument: doc, Range: &rangeValue{End: positionAt([]byte(source), len(source))},
+			})
+			if err := json.Unmarshal(rawHints, &hints); err != nil {
+				t.Fatal(err)
+			}
+			for needle, want := range map[string]string{
+				"author := Author": "Author", "user := User": "User",
+				"group := [Author": "Array<Author>", "member := group": "Author",
+				"Found(person": "Author",
+			} {
+				end := strings.Index(source, needle) + len(strings.SplitN(needle, " ", 2)[0])
+				p := positionAt([]byte(source), end)
+				if !slices.Contains(hints, inlayHint{p, ": " + want, 1}) {
+					t.Errorf("missing %s for %s: %s", want, needle, rawHints)
+				}
+			}
+			member := strings.LastIndex(source, "member.name")
+			query := documentPositionParams{TextDocument: doc, Position: positionAt([]byte(source), member+1)}
+			var hover hoverResult
+			if err := json.Unmarshal(request("textDocument/hover", query), &hover); err != nil || !strings.Contains(hover.Contents.Value, "member: Author") {
+				t.Errorf("inferred alias hover: %+v (%v)", hover, err)
+			}
+			query.Position = positionAt([]byte(source), member+len("member."))
+			var list completionList
+			if err := json.Unmarshal(request("textDocument/completion", query), &list); err != nil {
+				t.Fatal(err)
+			}
+			foundName := false
+			for _, item := range list.Items {
+				if item.Label == "id" || item.Label == "signature" {
+					t.Errorf("leaked member of a different record: %s", item.Label)
+				}
+				foundName = foundName || item.Label == "name"
+			}
+			if !foundName {
+				t.Error("missing member of the imported record")
+			}
+
 			check("person: Author", "person", people, 0, 7, "User")
 			check("person: Author", "Author", people, 0, 7, "User")
 			check("author: person", "person", people, 0, 7, "User")

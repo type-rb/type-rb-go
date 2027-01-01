@@ -2581,6 +2581,11 @@
     "source": "internal/lsp/server.go"
   },
   {
+    "id": "lsp-output:workspace/inlayHint/refresh",
+    "kind": "LSP server request",
+    "source": "internal/lsp/server.go"
+  },
+  {
     "id": "lsp:$/cancelRequest",
     "kind": "LSP input",
     "source": "internal/lsp/server.go"
@@ -2672,6 +2677,11 @@
   },
   {
     "id": "lsp:textDocument/implementation",
+    "kind": "LSP input",
+    "source": "internal/lsp/server.go"
+  },
+  {
+    "id": "lsp:textDocument/inlayHint",
     "kind": "LSP input",
     "source": "internal/lsp/server.go"
   },
@@ -4591,7 +4601,7 @@
     "kind": "structured contract",
     "source": "internal/lsp/types.go",
     "members": [
-      "capabilities: struct {\n\tTextDocument struct {\n\t\tDefinition struct {\n\t\t\tLinkSupport bool `json:\"linkSupport\"`\n\t\t} `json:\"definition\"`\n\t\tTypeDefinition struct {\n\t\t\tLinkSupport bool `json:\"linkSupport\"`\n\t\t} `json:\"typeDefinition\"`\n\t} `json:\"textDocument\"`\n\tWorkspace struct {\n\t\tWorkspaceEdit struct {\n\t\t\tDocumentChanges bool `json:\"documentChanges\"`\n\t\t} `json:\"workspaceEdit\"`\n\t} `json:\"workspace\"`\n}"
+      "capabilities: struct {\n\tTextDocument struct {\n\t\tDefinition struct {\n\t\t\tLinkSupport bool `json:\"linkSupport\"`\n\t\t} `json:\"definition\"`\n\t\tTypeDefinition struct {\n\t\t\tLinkSupport bool `json:\"linkSupport\"`\n\t\t} `json:\"typeDefinition\"`\n\t} `json:\"textDocument\"`\n\tWorkspace struct {\n\t\tInlayHint struct {\n\t\t\tRefreshSupport bool `json:\"refreshSupport\"`\n\t\t} `json:\"inlayHint\"`\n\t\tWorkspaceEdit struct {\n\t\t\tDocumentChanges bool `json:\"documentChanges\"`\n\t\t} `json:\"workspaceEdit\"`\n\t} `json:\"workspace\"`\n}"
     ]
   },
   {
@@ -4601,6 +4611,25 @@
     "members": [
       "capabilities: serverCapabilities",
       "serverInfo: serverInfo"
+    ]
+  },
+  {
+    "id": "protocol:internal/lsp/types.go:inlayHint",
+    "kind": "structured contract",
+    "source": "internal/lsp/types.go",
+    "members": [
+      "kind: int",
+      "label: string",
+      "position: position"
+    ]
+  },
+  {
+    "id": "protocol:internal/lsp/types.go:inlayHintParams",
+    "kind": "structured contract",
+    "source": "internal/lsp/types.go",
+    "members": [
+      "range: *rangeValue",
+      "textDocument: textDocumentIdentifier"
     ]
   },
   {
@@ -4825,6 +4854,7 @@
       "foldingRangeProvider: bool",
       "hoverProvider: bool",
       "implementationProvider: bool",
+      "inlayHintProvider: bool",
       "referencesProvider: bool",
       "renameProvider: renameOptions",
       "selectionRangeProvider: bool",
@@ -8486,6 +8516,7 @@
       "TestServerIgnoresNonFileNotifications (internal/lsp/client_capabilities_test.go)",
       "TestServerIgnoresOpenDocumentsOutsideSourceRoot (internal/lsp/server_test.go)",
       "TestServerImportQuickFixSelectionAndKinds (internal/lsp/server_test.go)",
+      "TestServerInlayHints (internal/lsp/inlay_hints_test.go)",
       "TestServerNavigatesFromJSXUseToImportedComponentDefinition (internal/lsp/server_test.go)",
       "TestServerNavigatesToImportedTypeAndMemberDefinitions (internal/lsp/server_test.go)",
       "TestServerOffersDiagnosticFixesAsCodeActions (internal/lsp/server_test.go)",

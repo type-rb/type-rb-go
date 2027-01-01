@@ -82,7 +82,8 @@ func withSourceDeclarations(context Context, source string, cursor int, mode str
 				active = variablePrefix(source, cursor)
 			}
 			if active != nil {
-				context.variables = variableTypes(checkEditorProgram(active, mode))
+				checked := checkEditorProgram(active, mode)
+				context.variables = localTypeNames(checked.Resolution).variableTypes(checked)
 			}
 		}
 	}

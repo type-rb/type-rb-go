@@ -92,6 +92,7 @@ func TestRequestsDuringBackgroundAnalysis(t *testing.T) {
 	send("textDocument/didOpen", "", didOpenParams{TextDocument: textDocumentItem{URI: target.URI, Version: 2, Text: "\n" + helper}})
 	send("textDocument/definition", "3", point)
 	send("textDocument/typeDefinition", "8", point)
+	send("textDocument/inlayHint", "9", inlayHintParams{TextDocument: doc, Range: &rangeValue{End: position{Line: 6}}})
 	send("textDocument/references", "4", referenceParams{TextDocument: doc, Position: point.Position})
 	outdated := analysis()
 	drain()
@@ -99,7 +100,7 @@ func TestRequestsDuringBackgroundAnalysis(t *testing.T) {
 		TextDocument:   versionedTextDocumentIdentifier{URI: target.URI, Version: 3},
 		ContentChanges: []contentChange{{Text: "\n\n" + helper}},
 	})
-	for id, reply := range drain("3", "4", "8") {
+	for id, reply := range drain("3", "4", "8", "9") {
 		if string(reply["result"]) != "null" {
 			t.Fatalf("stale request %s returned %s", id, reply["result"])
 		}

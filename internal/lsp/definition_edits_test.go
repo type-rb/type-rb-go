@@ -23,6 +23,7 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 	const callerWithField = "import { User as Person } from helper\n\nrecord User\n\tid: Integer\nend\n\ndef main()\n\tperson := Person.new(name: \"Ada\")\n\tputs(person.name.upcase())\nend\n"
 	const movedPerson = "# 📚\r\nrecord User\n\tname: Integer\nend\n"
 	unfinished := strings.Replace(callerWithField, ".upcase()", ".upc", 1)
+	interpolated := strings.Replace(unfinished, "person.name.upc", `"📚 #{person.name.upc}"`, 1)
 	for _, tc := range []struct {
 		name, caller, edit, word                 string
 		cold, implementation, local, references  bool
@@ -31,6 +32,10 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 		line, character                          int
 	}{
 		{name: "unfinished receiver", caller: unfinished, initialCaller: callerWithField, edit: person, initialHelper: person, word: "name", targetName: "name", line: 1, character: 1},
+		{name: "interpolated field", caller: interpolated, initialCaller: callerWithField, edit: person, initialHelper: person, word: "name", targetName: "name", line: 1, character: 1},
+		{name: "interpolated local", caller: interpolated, edit: person, cold: true, local: true, word: "person", targetName: "person", line: 7, character: 1},
+		{name: "interpolated function", caller: strings.Replace(entry, "greet()", `"📚 #{greet()}"`, 1), edit: moved, cold: true, line: 2, character: 4},
+		{name: "literal after interpolation", caller: strings.Replace(entry, "greet()", `"#{1} greet()"`, 1), edit: moved, cold: true, line: -1},
 		{name: "cold field", caller: unfinished, edit: person, cold: true, word: "name", targetName: "name", line: 1, character: 1},
 		{name: "moved field", caller: callerWithField, edit: movedPerson, initialHelper: person, word: "name", targetName: "name", line: 2, character: 1},
 		{name: "moved type", caller: callerWithField, edit: movedPerson, initialHelper: person, word: "person", typeDefinition: true, targetName: "User", line: 1, character: 7},

@@ -24,6 +24,15 @@ func TestDiscoveryIncludesPortablePlatformReceiverAndCommandContracts(t *testing
 			t.Errorf("missing existing public contract %s", id)
 		}
 	}
+	for id, kind := range map[string]string{
+		"lsp:textDocument/inlayHint":                 "LSP input",
+		"lsp-output:workspace/inlayHint/refresh":     "LSP server request",
+		"lsp-output:textDocument/publishDiagnostics": "LSP notification",
+	} {
+		if got := byID[id].Kind; got != kind {
+			t.Errorf("%s: got %q, want %q", id, got, kind)
+		}
+	}
 	path := strings.Join(byID["package:trb/std/path"].Members, "\n")
 	for _, expected := range []string{"Path#join(", "private new RelativePath", "RelativePath::def self.parse", "RelativePath::def parent()"} {
 		if !strings.Contains(path, expected) {

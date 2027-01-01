@@ -19,7 +19,7 @@ func (s *Server) waitForAnalysis(request message) bool {
 	}
 	switch request.Method {
 	case "textDocument/definition", "textDocument/typeDefinition", "textDocument/implementation", "textDocument/references",
-		"textDocument/prepareRename", "textDocument/rename", "textDocument/codeAction":
+		"textDocument/prepareRename", "textDocument/rename", "textDocument/codeAction", "textDocument/inlayHint":
 		s.pending.requests = append(s.pending.requests, request)
 		return true
 	}

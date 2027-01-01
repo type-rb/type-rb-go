@@ -237,6 +237,17 @@ type markupContent struct {
 	Value string `json:"value"`
 }
 
+type inlayHintParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Range        *rangeValue            `json:"range"`
+}
+
+type inlayHint struct {
+	Position position `json:"position"`
+	Label    string   `json:"label"`
+	Kind     int      `json:"kind"`
+}
+
 type hoverResult struct {
 	Contents markupContent `json:"contents"`
 	Range    rangeValue    `json:"range"`
@@ -305,6 +316,9 @@ type initializeParams struct {
 			} `json:"typeDefinition"`
 		} `json:"textDocument"`
 		Workspace struct {
+			InlayHint struct {
+				RefreshSupport bool `json:"refreshSupport"`
+			} `json:"inlayHint"`
 			WorkspaceEdit struct {
 				DocumentChanges bool `json:"documentChanges"`
 			} `json:"workspaceEdit"`
@@ -328,6 +342,7 @@ type serverCapabilities struct {
 	HoverProvider                    bool                    `json:"hoverProvider"`
 	SignatureHelpProvider            signatureOptions        `json:"signatureHelpProvider"`
 	DefinitionProvider               bool                    `json:"definitionProvider"`
+	InlayHintProvider                bool                    `json:"inlayHintProvider"`
 	TypeDefinitionProvider           bool                    `json:"typeDefinitionProvider"`
 	ImplementationProvider           bool                    `json:"implementationProvider"`
 	ReferencesProvider               bool                    `json:"referencesProvider"`
