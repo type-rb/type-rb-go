@@ -16,7 +16,6 @@ import (
 
 func discoverDeclarationModels(input packageextension.ProjectDeclarationInput, schema *Schema) ([]Model, error) {
 	var models []Model
-	seen := map[string]bool{}
 	classes := map[string]packageextension.ProjectClass{}
 	enums, err := discoverDeclarationORMEnums(input)
 	if err != nil {
@@ -27,10 +26,9 @@ func discoverDeclarationModels(input packageextension.ProjectDeclarationInput, s
 			if class.Superclass == nil || class.Superclass.Authored.Kind != "named" || class.Superclass.Authored.Name != "Model" {
 				continue
 			}
-			if seen[class.Name] {
+			if _, duplicate := classes[class.Name]; duplicate {
 				return nil, fmt.Errorf("trb/orm model %s is declared more than once", class.Name)
 			}
-			seen[class.Name] = true
 			classes[class.Name] = class
 			tableName := TableName(class.Name)
 			table, exists := schema.Table(tableName)
@@ -50,12 +48,15 @@ func discoverDeclarationModels(input packageextension.ProjectDeclarationInput, s
 		}
 	}
 	byName := map[string]*Model{}
+	byDeclaration := map[packageextension.ProjectDeclarationIdentity]*Model{}
 	for index := range models {
-		byName[models[index].Name] = &models[index]
+		model := &models[index]
+		byName[model.Name] = model
+		byDeclaration[classes[model.Name].Identity] = model
 	}
 	specs := map[string][]associationSpec{}
 	for index := range models {
-		associations, err := discoverDeclarationAssociationSpecs(models[index], classes[models[index].Name], byName, classes)
+		associations, err := discoverDeclarationAssociationSpecs(models[index], classes[models[index].Name], byDeclaration)
 		if err != nil {
 			return nil, err
 		}
@@ -276,27 +277,30 @@ func declarationORMEnumRawValue(value packageextension.ProjectValue) (types.Type
 	}
 }
 
-func discoverDeclarationAssociationSpecs(source Model, class packageextension.ProjectClass, models map[string]*Model, classes map[string]packageextension.ProjectClass) ([]associationSpec, error) {
+func discoverDeclarationAssociationSpecs(source Model, class packageextension.ProjectClass, models map[packageextension.ProjectDeclarationIdentity]*Model) ([]associationSpec, error) {
 	var result []associationSpec
 	seen := map[string]bool{}
 	for _, directive := range class.Directives {
 		if directive.Name != string(BelongsTo) && directive.Name != string(HasMany) && directive.Name != string(HasOne) {
 			continue
 		}
-		if len(directive.Arguments) == 0 || directive.Arguments[0].Name != "" {
-			return nil, fmt.Errorf("trb/orm %s.%s expects a model type as its first argument", source.Name, directive.Name)
+		span := directive.Span
+		if len(directive.Arguments) > 0 {
+			span = directive.Arguments[0].Span
 		}
-		targetName := declarationReferenceName(directive.Arguments[0].Value)
-		target := models[targetName]
+		location := importProjectSourceSpan(span)
+		if len(directive.Arguments) == 0 || directive.Arguments[0].Name != "" || directive.Arguments[0].Value.Kind != "reference" {
+			return nil, modelReferenceError(source.ModulePath, location, "trb/orm %s.%s expects a model type as its first argument", source.Name, directive.Name)
+		}
+		arg := directive.Arguments[0]
+		if arg.Value.Reference == nil {
+			return nil, modelReferenceError(source.ModulePath, location, "name %s is not declared or imported", arg.Value.Name)
+		}
+		target := models[arg.Value.Reference.Identity]
 		if target == nil {
-			return nil, fmt.Errorf("trb/orm %s.%s references unknown model %s", source.Name, directive.Name, targetName)
+			return nil, modelReferenceError(source.ModulePath, location, "trb/orm %s.%s requires a model, got %s", source.Name, directive.Name, arg.Value.Name)
 		}
-		if !sameModelGroup(source, *target) {
-			targetClass := classes[targetName]
-			targetSpan := importProjectSourceSpan(targetClass.Span)
-			return nil, associationModelGroupError(source, *target, &targetSpan, directive.Name, importProjectSourceSpan(directive.Arguments[0].Span))
-		}
-		spec := associationSpec{Kind: AssociationKind(directive.Name), TargetModel: targetName}
+		spec := associationSpec{Kind: AssociationKind(directive.Name), TargetModel: target.Name}
 		if directive.Block != nil {
 			if len(directive.Block.Parameters) != 1 || directive.Block.StatementCount != 1 {
 				return nil, fmt.Errorf("trb/orm %s.%s scope must have one query parameter and one result expression", source.Name, directive.Name)
@@ -305,6 +309,7 @@ func discoverDeclarationAssociationSpecs(source Model, class packageextension.Pr
 				return nil, fmt.Errorf("trb/orm %s.%s scope must return one query expression", source.Name, directive.Name)
 			}
 			spec.Scoped = true
+			spec.scopeOffset = arg.Span.Start.Offset
 		}
 		options := map[string]string{}
 		for _, argument := range directive.Arguments[1:] {
@@ -345,9 +350,9 @@ func discoverDeclarationAssociationSpecs(source Model, class packageextension.Pr
 		associationName := spec.Name
 		if associationName == "" {
 			if spec.Kind == HasMany {
-				associationName = models[targetName].Table
+				associationName = target.Table
 			} else {
-				associationName = modelBaseName(targetName)
+				associationName = modelBaseName(target.Name)
 			}
 		}
 		if seen[associationName] {

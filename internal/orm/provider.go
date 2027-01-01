@@ -2,15 +2,9 @@ package orm
 
 import (
 	"fmt"
-	"path"
-	"sort"
-	"strconv"
 	"strings"
 
-	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/declaration"
-	"github.com/type-rb/type-rb-go/internal/resolver"
-	"github.com/type-rb/type-rb-go/internal/stringliteral"
 	"github.com/type-rb/type-rb-go/internal/types"
 )
 
@@ -52,14 +46,6 @@ func declarationsForModels(models []Model, adapter string) *declaration.Catalog 
 		})
 	}
 	for _, model := range models {
-		targets := modelReferences(model, models)
-		for _, function := range []string{string(BelongsTo), string(HasMany), string(HasOne)} {
-			catalog.FunctionArgumentReferenceRules = append(catalog.FunctionArgumentReferenceRules, declaration.FunctionArgumentReferenceRule{
-				Package: PackageName, Function: function, Argument: 0,
-				Owner:   declaration.DeclarationReference{ModulePath: model.ModulePath, Name: model.Name},
-				Targets: append([]declaration.DeclarationReference(nil), targets...),
-			})
-		}
 		for _, function := range []string{string(BelongsTo), string(HasMany), string(HasOne), "enum_column"} {
 			catalog.ClassBodyDeclarationRules = append(catalog.ClassBodyDeclarationRules, declaration.ClassBodyDeclarationRule{
 				Package: PackageName, Function: function,
@@ -329,17 +315,6 @@ func declarationsForModels(models []Model, adapter string) *declaration.Catalog 
 		catalog.Types[model.ScopeType()] = scope
 	}
 	return catalog
-}
-
-func modelReferences(source Model, models []Model) []declaration.DeclarationReference {
-	result := []declaration.DeclarationReference{}
-	for _, target := range models {
-		if sameModelGroup(source, target) {
-			result = append(result, declaration.DeclarationReference{ModulePath: target.ModulePath, Name: target.Name})
-		}
-	}
-	sort.Slice(result, func(left, right int) bool { return result[left].Name < result[right].Name })
-	return result
 }
 
 func groupDeclaration(model Model, intrinsic string, class bool) declaration.Member {
@@ -791,298 +766,6 @@ func comparisonSignatures(column Column, queryType string) []declaration.Signatu
 	return result
 }
 
-func discoverModels(programs []*ast.Program, schema *Schema, packageAliasesByModule map[string]map[string]string) ([]Model, error) {
-	var models []Model
-	seen := map[string]bool{}
-	classes := map[string]*ast.ClassStatement{}
-	enums, err := discoverORMEnums(programs)
-	if err != nil {
-		return nil, err
-	}
-	for _, program := range programs {
-		for _, statement := range program.Statements {
-			class, ok := statement.(*ast.ClassStatement)
-			if !ok || expressionName(class.Superclass) != "Model" {
-				continue
-			}
-			if seen[class.Name] {
-				return nil, fmt.Errorf("trb/orm model %s is declared more than once", class.Name)
-			}
-			seen[class.Name] = true
-			classes[class.Name] = class
-			tableName := TableName(class.Name)
-			table, exists := schema.Table(tableName)
-			if !exists {
-				return nil, fmt.Errorf("trb/orm model %s expects table %s, but it was not found", class.Name, tableName)
-			}
-			model := Model{
-				Name: class.Name, QueryType: class.Name + "Query", Table: table.Name,
-				ModulePath:        program.ModulePath,
-				Columns:           append([]Column(nil), table.Columns...),
-				UniqueConstraints: append([]UniqueConstraint(nil), table.UniqueConstraints...),
-			}
-			if err := applyEnumColumns(&model, class, program, enums, packageAliasesByModule); err != nil {
-				return nil, err
-			}
-			models = append(models, model)
-		}
-	}
-	byName := map[string]*Model{}
-	for index := range models {
-		byName[models[index].Name] = &models[index]
-	}
-	specs := map[string][]associationSpec{}
-	for index := range models {
-		associations, err := discoverAssociationSpecs(models[index], classes[models[index].Name], byName, classes)
-		if err != nil {
-			return nil, err
-		}
-		specs[models[index].Name] = associations
-		for _, spec := range associations {
-			if spec.Through != "" {
-				continue
-			}
-			target := byName[spec.TargetModel]
-			association, buildErr := buildAssociation(models[index], *target, spec, schema)
-			if buildErr != nil {
-				return nil, buildErr
-			}
-			models[index].Associations = append(models[index].Associations, association)
-		}
-	}
-	for index := range models {
-		for _, spec := range specs[models[index].Name] {
-			if spec.Through == "" {
-				continue
-			}
-			association, err := buildThroughAssociation(models[index], spec, byName)
-			if err != nil {
-				return nil, err
-			}
-			models[index].Associations = append(models[index].Associations, association)
-		}
-		if err := resolveAssociationInverses(&models[index], byName); err != nil {
-			return nil, err
-		}
-		sort.Slice(models[index].Associations, func(left, right int) bool {
-			return models[index].Associations[left].Name < models[index].Associations[right].Name
-		})
-	}
-	sort.Slice(models, func(i, j int) bool {
-		if models[i].ModulePath != models[j].ModulePath {
-			return models[i].ModulePath < models[j].ModulePath
-		}
-		return models[i].Name < models[j].Name
-	})
-	return models, nil
-}
-
-type ormEnumDefinition struct {
-	module  string
-	node    *ast.EnumStatement
-	mapping *EnumColumn
-}
-
-func discoverORMEnums(programs []*ast.Program) (map[string]map[string]*ormEnumDefinition, error) {
-	result := map[string]map[string]*ormEnumDefinition{}
-	for _, program := range programs {
-		module := result[program.ModulePath]
-		if module == nil {
-			module = map[string]*ormEnumDefinition{}
-			result[program.ModulePath] = module
-		}
-		for _, statement := range program.Statements {
-			enum, ok := statement.(*ast.EnumStatement)
-			if !ok {
-				continue
-			}
-			if module[enum.Name] != nil {
-				return nil, fmt.Errorf("trb/orm enum %s is declared more than once in %s", enum.Name, program.ModulePath)
-			}
-			module[enum.Name] = &ormEnumDefinition{module: program.ModulePath, node: enum}
-		}
-	}
-	return result, nil
-}
-
-func applyEnumColumns(model *Model, class *ast.ClassStatement, program *ast.Program, enums map[string]map[string]*ormEnumDefinition, packageAliasesByModule map[string]map[string]string) error {
-	seen := map[string]bool{}
-	for _, statement := range class.Body {
-		expression, ok := statement.(*ast.ExpressionStatement)
-		if !ok {
-			continue
-		}
-		call, ok := expression.Expression.(*ast.CallExpression)
-		if !ok || call.Block != nil {
-			continue
-		}
-		callee, ok := call.Callee.(*ast.Identifier)
-		if !ok || callee.Name != "enum_column" {
-			continue
-		}
-		if len(call.Arguments) != 2 || call.Arguments[0].Name != "" || call.Arguments[1].Name != "" {
-			return fmt.Errorf("trb/orm %s.enum_column expects a column name and enum type", model.Name)
-		}
-		columnName, ok := associationOptionValue(call.Arguments[0].Value)
-		if !ok {
-			return fmt.Errorf("trb/orm %s.enum_column column must be a symbol or string literal", model.Name)
-		}
-		if seen[columnName] {
-			return fmt.Errorf("trb/orm model %s maps enum column %s more than once", model.Name, columnName)
-		}
-		seen[columnName] = true
-		columnIndex := -1
-		for index := range model.Columns {
-			if model.Columns[index].Name == columnName {
-				columnIndex = index
-				break
-			}
-		}
-		if columnIndex < 0 {
-			return fmt.Errorf("trb/orm model %s has no column %s for enum_column", model.Name, columnName)
-		}
-		enumName := expressionName(call.Arguments[1].Value)
-		if enumName == "" {
-			return fmt.Errorf("trb/orm %s.enum_column enum type must be an enum name", model.Name)
-		}
-		definition := resolveORMEnum(program, enumName, enums, packageAliasesByModule)
-		if definition == nil {
-			return fmt.Errorf("trb/orm %s.enum_column references unknown enum %s", model.Name, enumName)
-		}
-		if definition.mapping == nil {
-			mapping, err := buildORMEnumMapping(definition.module, definition.node)
-			if err != nil {
-				return fmt.Errorf("trb/orm %s.enum_column %s: %w", model.Name, columnName, err)
-			}
-			definition.mapping = mapping
-		}
-		column := &model.Columns[columnIndex]
-		if column.Type.Kind != definition.mapping.StorageType.Kind {
-			return fmt.Errorf("trb/orm %s.enum_column %s uses %s storage, but the schema column is %s", model.Name, columnName, definition.mapping.StorageType, column.Type)
-		}
-		copy := *definition.mapping
-		copy.StorageType.Nullable = column.Nullable
-		column.Enum = &copy
-		column.Type = types.FromName(definition.node.Name)
-		column.Type.Nullable = column.Nullable
-	}
-	return nil
-}
-
-func resolveORMEnum(program *ast.Program, name string, enums map[string]map[string]*ormEnumDefinition, packageAliasesByModule map[string]map[string]string) *ormEnumDefinition {
-	if local := enums[program.ModulePath][name]; local != nil {
-		return local
-	}
-	for _, statement := range program.Statements {
-		imported, ok := statement.(*ast.ImportStatement)
-		if !ok {
-			continue
-		}
-		if len(imported.Symbols) == 0 {
-			modulePath := resolver.CanonicalPackageImport(imported.Path, packageAliasesByModule[program.ModulePath])
-			definitions := enums[modulePath]
-			if definitions == nil {
-				definitions = enums[path.Join(modulePath, "index")]
-			}
-			for exported, definition := range definitions {
-				if resolver.MatchesDeclarationRoot(imported.Path, exported) &&
-					(imported.Alias == name || imported.Alias == "" && exported == name) {
-					return definition
-				}
-			}
-			continue
-		}
-		for _, symbol := range imported.Symbols {
-			if symbol == name {
-				modulePath := resolver.CanonicalPackageImport(imported.Path, packageAliasesByModule[program.ModulePath])
-				if definition := enums[modulePath][name]; definition != nil {
-					return definition
-				}
-				return enums[path.Join(modulePath, "index")][name]
-			}
-		}
-	}
-	return nil
-}
-
-func buildORMEnumMapping(module string, enum *ast.EnumStatement) (*EnumColumn, error) {
-	if len(enum.TypeParameters) > 0 {
-		return nil, fmt.Errorf("enum %s must not be generic", enum.Name)
-	}
-	members := []*ast.EnumMemberStatement{}
-	raw := false
-	for _, statement := range enum.Body {
-		member, ok := statement.(*ast.EnumMemberStatement)
-		if !ok {
-			continue
-		}
-		if len(member.Parameters) > 0 {
-			return nil, fmt.Errorf("enum %s must contain only payloadless members", enum.Name)
-		}
-		raw = raw || member.RawValue != nil
-		members = append(members, member)
-	}
-	if len(members) == 0 {
-		return nil, fmt.Errorf("enum %s has no members", enum.Name)
-	}
-	mapping := &EnumColumn{Name: enum.Name, ModulePath: module, StorageType: types.FromName("String")}
-	seen := map[string]string{}
-	for _, member := range members {
-		value := EnumColumnValue{Name: member.Name, StringValue: EnumMemberStorageName(member.Name)}
-		key := "string:" + value.StringValue
-		if raw {
-			if member.RawValue == nil {
-				return nil, fmt.Errorf("raw-value enum %s requires a raw value for every member", enum.Name)
-			}
-			storageType, stringValue, integerValue, ok := ormEnumRawValue(member.RawValue)
-			if !ok {
-				return nil, fmt.Errorf("raw-value enum %s member %s must use a String or Integer literal", enum.Name, member.Name)
-			}
-			if len(mapping.Values) == 0 {
-				mapping.StorageType = storageType
-			} else if mapping.StorageType.Kind != storageType.Kind {
-				return nil, fmt.Errorf("raw-value enum %s must use one storage type", enum.Name)
-			}
-			value.StringValue = stringValue
-			value.IntegerValue = integerValue
-			if storageType.Kind == types.Int {
-				key = "integer:" + strconv.FormatInt(integerValue, 10)
-			} else {
-				key = "string:" + stringValue
-			}
-		} else if member.RawValue != nil {
-			return nil, fmt.Errorf("enum %s cannot mix raw and ordinary members", enum.Name)
-		}
-		if previous := seen[key]; previous != "" {
-			return nil, fmt.Errorf("enum %s members %s and %s use the same storage value", enum.Name, previous, member.Name)
-		}
-		seen[key] = member.Name
-		mapping.Values = append(mapping.Values, value)
-	}
-	return mapping, nil
-}
-
-func ormEnumRawValue(expression ast.Expression) (types.Type, string, int64, bool) {
-	switch value := expression.(type) {
-	case *ast.Literal:
-		switch value.Kind {
-		case ast.StringLiteral:
-			decoded, err := stringliteral.Unquote(value.Raw)
-			return types.FromName("String"), decoded, 0, err == nil
-		case ast.IntegerLiteral:
-			parsed, err := strconv.ParseInt(strings.ReplaceAll(value.Raw, "_", ""), 10, 64)
-			return types.FromName("Integer"), "", parsed, err == nil
-		}
-	case *ast.UnaryExpression:
-		literal, ok := value.Operand.(*ast.Literal)
-		if value.Operator == "-" && ok && literal.Kind == ast.IntegerLiteral {
-			parsed, err := strconv.ParseInt(strings.ReplaceAll(literal.Raw, "_", ""), 10, 64)
-			return types.FromName("Integer"), "", -parsed, err == nil
-		}
-	}
-	return types.Type{}, "", 0, false
-}
-
 func EnumMemberStorageName(name string) string {
 	var result strings.Builder
 	for index, character := range name {
@@ -1113,104 +796,7 @@ type associationSpec struct {
 	Source      string
 	Dependent   DependentAction
 	Scoped      bool
-}
-
-func discoverAssociationSpecs(source Model, class *ast.ClassStatement, models map[string]*Model, classes map[string]*ast.ClassStatement) ([]associationSpec, error) {
-	if class == nil {
-		return nil, nil
-	}
-	var result []associationSpec
-	seen := map[string]bool{}
-	for _, statement := range class.Body {
-		expression, ok := statement.(*ast.ExpressionStatement)
-		if !ok {
-			continue
-		}
-		call, ok := expression.Expression.(*ast.CallExpression)
-		if !ok {
-			continue
-		}
-		callee, ok := call.Callee.(*ast.Identifier)
-		if !ok || callee.Name != string(BelongsTo) && callee.Name != string(HasMany) && callee.Name != string(HasOne) {
-			continue
-		}
-		if len(call.Arguments) == 0 || call.Arguments[0].Name != "" {
-			return nil, fmt.Errorf("trb/orm %s.%s expects a model type as its first argument", source.Name, callee.Name)
-		}
-		targetName := expressionName(call.Arguments[0].Value)
-		target := models[targetName]
-		if target == nil {
-			return nil, fmt.Errorf("trb/orm %s.%s references unknown model %s", source.Name, callee.Name, targetName)
-		}
-		if !sameModelGroup(source, *target) {
-			targetClass := classes[targetName]
-			if targetClass == nil {
-				return nil, associationModelGroupError(source, *target, nil, callee.Name, call.Arguments[0].Value.Span())
-			}
-			targetSpan := targetClass.Span()
-			return nil, associationModelGroupError(source, *target, &targetSpan, callee.Name, call.Arguments[0].Value.Span())
-		}
-		spec := associationSpec{Kind: AssociationKind(callee.Name), TargetModel: targetName}
-		if call.Block != nil {
-			if len(call.Block.Parameters) != 1 || len(call.Block.Body) != 1 {
-				return nil, fmt.Errorf("trb/orm %s.%s scope must have one query parameter and one result expression", source.Name, callee.Name)
-			}
-			if _, ok := call.Block.Body[0].(*ast.ExpressionStatement); !ok {
-				return nil, fmt.Errorf("trb/orm %s.%s scope must return one query expression", source.Name, callee.Name)
-			}
-			spec.Scoped = true
-		}
-		options := map[string]string{}
-		for _, argument := range call.Arguments[1:] {
-			if argument.Name == "" {
-				return nil, fmt.Errorf("trb/orm %s.%s accepts only one positional model type", source.Name, callee.Name)
-			}
-			if _, duplicate := options[argument.Name]; duplicate {
-				return nil, fmt.Errorf("trb/orm %s.%s option %s is specified more than once", source.Name, callee.Name, argument.Name)
-			}
-			value, ok := associationOptionValue(argument.Value)
-			if !ok {
-				return nil, fmt.Errorf("trb/orm %s.%s option %s must be a symbol or string literal", source.Name, callee.Name, argument.Name)
-			}
-			options[argument.Name] = value
-		}
-		for name := range options {
-			if !associationOptionAllowed(spec.Kind, name) {
-				return nil, fmt.Errorf("trb/orm %s.%s does not accept option %s", source.Name, callee.Name, name)
-			}
-		}
-		spec.Name = options["name"]
-		spec.ForeignKey = options["foreign_key"]
-		spec.References = options["references"]
-		spec.Inverse = options["inverse"]
-		spec.Through = options["through"]
-		spec.Source = options["source"]
-		if spec.Source != "" && spec.Through == "" {
-			return nil, fmt.Errorf("trb/orm %s.%s option source requires through", source.Name, callee.Name)
-		}
-		if dependent := options["dependent"]; dependent != "" {
-			spec.Dependent = DependentAction(dependent)
-			switch spec.Dependent {
-			case DependentDestroy, DependentDelete, DependentNullify, DependentRestrict:
-			default:
-				return nil, fmt.Errorf("trb/orm %s.%s dependent must be destroy, delete, nullify, or restrict", source.Name, callee.Name)
-			}
-		}
-		associationName := spec.Name
-		if associationName == "" {
-			if spec.Kind == HasMany {
-				associationName = models[targetName].Table
-			} else {
-				associationName = modelBaseName(targetName)
-			}
-		}
-		if seen[associationName] {
-			return nil, fmt.Errorf("trb/orm model %s declares association %s more than once", source.Name, associationName)
-		}
-		seen[associationName] = true
-		result = append(result, spec)
-	}
-	return result, nil
+	scopeOffset int
 }
 
 func associationOptionAllowed(kind AssociationKind, name string) bool {
@@ -1224,21 +810,6 @@ func associationOptionAllowed(kind AssociationKind, name string) bool {
 	}
 }
 
-func associationOptionValue(expression ast.Expression) (string, bool) {
-	switch value := expression.(type) {
-	case *ast.SymbolLiteral:
-		return value.Name, true
-	case *ast.Literal:
-		if value.Kind != ast.StringLiteral {
-			return "", false
-		}
-		decoded, err := stringliteral.Unquote(value.Raw)
-		return decoded, err == nil
-	default:
-		return "", false
-	}
-}
-
 func buildAssociation(source, target Model, spec associationSpec, schema *Schema) (Association, error) {
 	sourceTable, _ := schema.Table(source.Table)
 	targetTable, _ := schema.Table(target.Table)
@@ -1249,7 +820,7 @@ func buildAssociation(source, target Model, spec associationSpec, schema *Schema
 	}
 	association := Association{
 		Name: spec.Name, Kind: spec.Kind, TargetModel: target.Name, TargetQuery: target.QueryType,
-		Inverse: spec.Inverse, Dependent: spec.Dependent, Scoped: spec.Scoped,
+		Inverse: spec.Inverse, Dependent: spec.Dependent, Scoped: spec.Scoped, scopeOffset: spec.scopeOffset,
 	}
 	var foreignKeys []ForeignKey
 	foreignTable, foreignColumn := "", ""
@@ -1322,11 +893,11 @@ func buildAssociation(source, target Model, spec associationSpec, schema *Schema
 			}
 		}
 		if spec.Kind == BelongsTo && foreignKey.Column == association.SourceColumn && foreignKey.ReferencedTable == target.Table && referencedColumn == association.TargetColumn {
-			association.Preloadable = sameModelGroup(source, target) && preloadKeyCompatible(source, target, association)
+			association.Preloadable = preloadKeyCompatible(source, target, association)
 			return association, nil
 		}
 		if (spec.Kind == HasMany || spec.Kind == HasOne) && foreignKey.Column == association.TargetColumn && foreignKey.ReferencedTable == source.Table && referencedColumn == association.SourceColumn {
-			association.Preloadable = sameModelGroup(source, target) && preloadKeyCompatible(source, target, association)
+			association.Preloadable = preloadKeyCompatible(source, target, association)
 			return association, nil
 		}
 	}
@@ -1375,21 +946,9 @@ func buildThroughAssociation(source Model, spec associationSpec, models map[stri
 	}
 	return Association{
 		Name: name, Kind: spec.Kind, TargetModel: spec.TargetModel, TargetQuery: models[spec.TargetModel].QueryType,
-		Inverse: spec.Inverse, Through: spec.Through, Source: sourceName, Dependent: spec.Dependent, Scoped: spec.Scoped,
-		Preloadable: sameModelGroup(source, *middle) && sameModelGroup(*middle, *models[spec.TargetModel]) && through.Preloadable && via.Preloadable,
+		Inverse: spec.Inverse, Through: spec.Through, Source: sourceName, Dependent: spec.Dependent, Scoped: spec.Scoped, scopeOffset: spec.scopeOffset,
+		Preloadable: through.Preloadable && via.Preloadable,
 	}, nil
-}
-
-func sameModelGroup(left, right Model) bool {
-	return modelGroup(left.ModulePath) == modelGroup(right.ModulePath)
-}
-
-func modelGroup(modulePath string) string {
-	group := path.Dir(path.Clean(modulePath))
-	if group == "." {
-		return ""
-	}
-	return group
 }
 
 func resolveAssociationInverses(source *Model, models map[string]*Model) error {
@@ -1447,13 +1006,6 @@ func preloadKeyCompatible(source, target Model, association Association) bool {
 
 func modelBaseName(model string) string {
 	return strings.Join(splitIdentifier(model), "_")
-}
-
-func expressionName(expression ast.Expression) string {
-	if identifier, ok := expression.(*ast.Identifier); ok {
-		return identifier.Name
-	}
-	return ""
 }
 
 func arrayOf(name string) types.Type {

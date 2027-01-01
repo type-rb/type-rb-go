@@ -34,6 +34,10 @@ func (g *generator) ormRuntime() {
 		g.b.WriteString("Transaction = TrbOrmRuntime::Transaction\n")
 		return
 	}
+	// In a cycle the class is defined by its preparation action.
+	if len(g.initializationActions) != 0 {
+		return
+	}
 	for _, model := range g.orm.ModelsForModule(g.modulePath) {
 		g.ormRegisterModel(model)
 	}

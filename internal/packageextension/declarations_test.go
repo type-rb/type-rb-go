@@ -90,16 +90,6 @@ func TestDeclarationCatalogRejectsInvalidVersionAndDuplicateMembers(t *testing.T
 			t.Fatalf("unexpected %s error: %v", name, err)
 		}
 	}
-	invalidRule := DeclarationCatalog{
-		ProtocolVersion: DeclarationProtocolVersion,
-		Provider:        "test.provider",
-		FunctionArgumentReferenceRules: []DeclaredFunctionArgumentReferenceRule{{
-			Package: "test.provider", Function: "connect", Argument: 0,
-		}},
-	}
-	if err := ValidateDeclarationCatalog(invalidRule); err == nil || !strings.Contains(err.Error(), "invalid owner") {
-		t.Fatalf("unexpected reference rule error: %v", err)
-	}
 	invalidClassBodyRule := DeclarationCatalog{
 		ProtocolVersion: DeclarationProtocolVersion,
 		Provider:        "test.provider",

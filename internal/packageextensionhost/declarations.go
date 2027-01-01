@@ -63,16 +63,6 @@ func ExportDeclarationCatalog(provider string, catalog *declaration.Catalog) (pa
 			TypeArgument: rule.TypeArgument, ParameterTypeSuffix: rule.ParameterTypeSuffix,
 		})
 	}
-	for _, rule := range catalog.FunctionArgumentReferenceRules {
-		converted := packageextension.DeclaredFunctionArgumentReferenceRule{
-			Package: rule.Package, Function: rule.Function, Argument: rule.Argument,
-			Owner: exportReference(rule.Owner),
-		}
-		for _, target := range rule.Targets {
-			converted.Targets = append(converted.Targets, exportReference(target))
-		}
-		result.FunctionArgumentReferenceRules = append(result.FunctionArgumentReferenceRules, converted)
-	}
 	for _, rule := range catalog.ClassBodyDeclarationRules {
 		result.ClassBodyDeclarationRules = append(result.ClassBodyDeclarationRules, packageextension.DeclaredClassBodyDeclarationRule{
 			Package: rule.Package, Function: rule.Function, Owner: exportReference(rule.Owner),
@@ -120,16 +110,6 @@ func ImportDeclarationCatalog(source packageextension.DeclarationCatalog) (*decl
 			Package: rule.Package, Function: rule.Function, EnclosingSuperclass: rule.EnclosingSuperclass,
 			TypeArgument: rule.TypeArgument, ParameterTypeSuffix: rule.ParameterTypeSuffix,
 		})
-	}
-	for _, rule := range source.FunctionArgumentReferenceRules {
-		converted := declaration.FunctionArgumentReferenceRule{
-			Package: rule.Package, Function: rule.Function, Argument: rule.Argument,
-			Owner: importReference(rule.Owner),
-		}
-		for _, target := range rule.Targets {
-			converted.Targets = append(converted.Targets, importReference(target))
-		}
-		result.FunctionArgumentReferenceRules = append(result.FunctionArgumentReferenceRules, converted)
 	}
 	for _, rule := range source.ClassBodyDeclarationRules {
 		result.ClassBodyDeclarationRules = append(result.ClassBodyDeclarationRules, declaration.ClassBodyDeclarationRule{

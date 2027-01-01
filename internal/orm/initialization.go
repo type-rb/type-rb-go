@@ -2,7 +2,7 @@ package orm
 
 import "sort"
 
-// Model registration retains its documented directory-group discovery rules.
+// Every model must register before the application starts.
 func (m *Manifest) InitializationDependencies(_ string) []string {
 	modules := map[string]bool{}
 	for _, model := range m.Models {

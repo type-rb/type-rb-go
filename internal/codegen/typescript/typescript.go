@@ -993,7 +993,11 @@ func (g *generator) statement(statement ir.Statement) {
 			}
 			g.line("export type " + n.Name + parameters + " = InstanceType<typeof " + n.Name + arguments + ">;")
 			g.line("export let " + n.Name + ": ReturnType<typeof __trb_create_" + action + ">;")
-			g.line("export function __trb_" + action + "() { " + n.Name + " = __trb_create_" + action + "(); }")
+			prepare := n.Name + " = __trb_create_" + action + "();"
+			if model, ok := g.orm.Model(n.Name); ok && model.ModulePath == g.modulePath {
+				prepare += " " + g.ormRegistration(model)
+			}
+			g.line("export function __trb_" + action + "() { " + prepare + " }")
 		}
 		popTypeParameters()
 	case *ir.Record:

@@ -75,9 +75,6 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 			}
 		}
 	}
-	if symbol, found := callArgumentReferenceSymbol(request, item); found {
-		return HoverInfo{Range: range_, Detail: semanticDetail(symbol)}, true
-	}
 
 	if symbol, found := semanticSymbol(item.Lexeme, request.Source, analysisCursor, request.Context); found {
 		if symbol.Type.Nullable {
@@ -174,9 +171,6 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 			}
 		}
 		return DefinitionInfo{}, false
-	}
-	if symbol, found := callArgumentReferenceSymbol(request, item); found && symbol.Definition != nil {
-		return definitionInfo(symbol.Definition), true
 	}
 	if param := callArgumentLabel(request, tokens, item); param != nil {
 		if param.Definition != nil {

@@ -1456,6 +1456,8 @@ func TestPortableORMResolvesAssociationTargetsAcrossModelModules(t *testing.T) {
 	category := SourceUnit{
 		Filename: filepath.Join(root, "src", "models", "category.trb"), ModulePath: "models/category", Package: "models",
 		Source: []byte(`import { Model, has_many, has_one } from trb/orm
+import { CrossModuleProduct } from models/product
+import { CrossModuleProfile } from models/profile
 
 class CrossModuleCategory < Model
 	has_many(CrossModuleProduct, foreign_key: :category_id, inverse: :cross_module_category, dependent: :destroy)
@@ -1466,15 +1468,17 @@ end
 	product := SourceUnit{
 		Filename: filepath.Join(root, "src", "models", "product.trb"), ModulePath: "models/product", Package: "models",
 		Source: []byte(`import { Model, belongs_to } from trb/orm
+import { CrossModuleCategory as Owner } from models/category
 
 class CrossModuleProduct < Model
-	belongs_to(CrossModuleCategory, foreign_key: :category_id, inverse: :cross_module_products)
+	belongs_to(Owner, foreign_key: :category_id, inverse: :cross_module_products)
 end
 `),
 	}
 	profile := SourceUnit{
 		Filename: filepath.Join(root, "src", "models", "profile.trb"), ModulePath: "models/profile", Package: "models",
 		Source: []byte(`import { Model, belongs_to } from trb/orm
+import { CrossModuleCategory } from models/category
 
 record CrossModuleProfileSnapshot
 	id: Integer
@@ -1607,16 +1611,19 @@ func TestPortableORMResolvesThroughAssociationsAcrossModelModules(t *testing.T) 
 		{
 			Filename: filepath.Join(root, "src", "models", "user.trb"), ModulePath: "models/user", Package: "models",
 			Source: []byte(`import { Model, has_many } from trb/orm
+import { CrossFileMembership } from models/membership
+import { CrossFileProject as Destination } from models/project
 
 class CrossFileUser < Model
 	has_many(CrossFileMembership, foreign_key: :user_id)
-	has_many(CrossFileProject, through: :cross_file_memberships, source: :cross_file_project)
+	has_many(Destination, through: :cross_file_memberships, source: :cross_file_project)
 end
 `),
 		},
 		{
 			Filename: filepath.Join(root, "src", "models", "project.trb"), ModulePath: "models/project", Package: "models",
 			Source: []byte(`import { Model, has_many } from trb/orm
+import { CrossFileMembership } from models/membership
 
 class CrossFileProject < Model
 	has_many(CrossFileMembership, foreign_key: :project_id)
@@ -1626,6 +1633,8 @@ end
 		{
 			Filename: filepath.Join(root, "src", "models", "membership.trb"), ModulePath: "models/membership", Package: "models",
 			Source: []byte(`import { Model, belongs_to } from trb/orm
+import { CrossFileProject } from models/project
+import { CrossFileUser } from models/user
 
 class CrossFileMembership < Model
 	belongs_to(CrossFileUser, foreign_key: :user_id)
@@ -1718,7 +1727,7 @@ end
 	}
 }
 
-func TestPortableORMRejectsAssociationTargetsOutsideModelDirectory(t *testing.T) {
+func TestPortableORMRequiresResolvedAssociationTarget(t *testing.T) {
 	root := t.TempDir()
 	database, err := sql.Open("sqlite", filepath.Join(root, "application.sqlite3"))
 	if err != nil {
@@ -1750,25 +1759,46 @@ func TestPortableORMRejectsAssociationTargetsOutsideModelDirectory(t *testing.T)
 	}
 	for _, mode := range []string{"go", "ruby", "typescript"} {
 		t.Run(mode, func(t *testing.T) {
-			_, compileErrValue := CompileProject(sources, Options{
+			options := Options{
 				Mode: mode, GoModule: "example.com/orm", TypeScriptRuntime: "bun",
 				SourceRoot: filepath.Join(root, "src"), ProjectRoot: root,
 				PackageOptions: map[string][]byte{"trb/orm": []byte(`{"adapter":"sqlite","database":"application.sqlite3"}`)},
-			})
-			var compileErr *CompileError
-			if !errors.As(compileErrValue, &compileErr) || len(compileErr.Diagnostics) != 1 {
-				t.Fatalf("expected one structured cross-directory diagnostic, got %v", compileErrValue)
 			}
-			item := compileErr.Diagnostics[0]
-			wantOffset := strings.Index(string(sources[0].Source), "CrossDirectoryProduct")
-			if item.Code != diagnostic.ProjectIntegration || item.Path != sources[0].Filename || item.Span.Start.Offset != wantOffset {
-				t.Fatalf("unexpected cross-directory diagnostic: %#v", item)
+			checkDiagnostic := func(input []SourceUnit, argument, message string) {
+				t.Helper()
+				_, err := CompileProject(input, options)
+				var compileErr *CompileError
+				if !errors.As(err, &compileErr) || len(compileErr.Diagnostics) != 1 {
+					t.Fatalf("expected one structured association diagnostic, got %v", err)
+				}
+				item := compileErr.Diagnostics[0]
+				wantOffset := strings.Index(string(input[0].Source), "has_many("+argument) + len("has_many(")
+				if item.Code != diagnostic.TypeError || item.Path != input[0].Filename || item.Span.Start.Offset != wantOffset ||
+					item.Span.End.Offset != wantOffset+len(argument) || item.Message != message {
+					t.Fatalf("unexpected association diagnostic for %s: %#v", argument, item)
+				}
 			}
-			if len(item.Related) != 1 || item.Related[0].Location.Path != sources[1].Filename {
-				t.Fatalf("missing target model location: %#v", item.Related)
+			checkDiagnostic(sources, "CrossDirectoryProduct", "name CrossDirectoryProduct is not declared or imported")
+			invalid := sources[0]
+			invalid.Source = []byte(strings.Replace(string(invalid.Source), "CrossDirectoryProduct", "42", 1))
+			checkDiagnostic([]SourceUnit{invalid, sources[1]}, "42", "trb/orm CrossDirectoryCategory.has_many expects a model type as its first argument")
+			imported := append([]SourceUnit(nil), sources...)
+			imported[0].Source = append([]byte("import { CrossDirectoryProduct } from inventory/product\n"), sources[0].Source...)
+			if _, err := CompileProject(imported, options); err != nil {
+				t.Fatal(err)
 			}
-			if !strings.Contains(item.Message, `model group "inventory"`) || !strings.Contains(item.Message, `is in "models"`) || !strings.Contains(item.Message, "query through an application repository") {
-				t.Fatalf("cross-directory diagnostic does not explain the boundary: %q", item.Message)
+			other := SourceUnit{Filename: filepath.Join(root, "src", "other.trb"), ModulePath: "other", Package: "other",
+				Source: []byte("class Other\nend\n")}
+			shadow := sources[0]
+			shadow.Source = append([]byte("import { Other as CrossDirectoryProduct } from other\n"), shadow.Source...)
+			checkDiagnostic([]SourceUnit{shadow, sources[1], other}, "CrossDirectoryProduct", "trb/orm CrossDirectoryCategory.has_many requires a model, got CrossDirectoryProduct")
+			other.Source = sources[1].Source
+			alias := sources[0]
+			alias.Source = []byte("import { CrossDirectoryProduct as Pick } from other\n" + strings.ReplaceAll(string(alias.Source), "has_many(CrossDirectoryProduct", "has_many(Pick"))
+			for _, order := range [][]SourceUnit{{alias, sources[1], other}, {other, sources[1], alias}} {
+				if _, err := CompileProject(order, options); err == nil || !strings.Contains(err.Error(), "CrossDirectoryProduct is declared more than once") {
+					t.Fatalf("duplicate model name accepted or misdiagnosed: %v", err)
+				}
 			}
 		})
 	}

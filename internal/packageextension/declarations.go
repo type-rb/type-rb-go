@@ -11,14 +11,13 @@ const DeclarationProtocolVersion = 3
 // declaration provider. It contains semantic data only: the compiler host
 // validates and converts it before resolution and checking.
 type DeclarationCatalog struct {
-	ProtocolVersion                int                                     `json:"protocolVersion"`
-	Provider                       string                                  `json:"provider"`
-	Types                          []DeclaredType                          `json:"types,omitempty"`
-	Modules                        []DeclaredModule                        `json:"modules,omitempty"`
-	FunctionBlockRules             []DeclaredFunctionBlockRule             `json:"functionBlockRules,omitempty"`
-	FunctionArgumentReferenceRules []DeclaredFunctionArgumentReferenceRule `json:"functionArgumentReferenceRules,omitempty"`
-	ClassBodyDeclarationRules      []DeclaredClassBodyDeclarationRule      `json:"classBodyDeclarationRules,omitempty"`
-	RuntimeTypes                   []DeclaredModuleRuntimeTypes            `json:"runtimeTypes,omitempty"`
+	ProtocolVersion           int                                `json:"protocolVersion"`
+	Provider                  string                             `json:"provider"`
+	Types                     []DeclaredType                     `json:"types,omitempty"`
+	Modules                   []DeclaredModule                   `json:"modules,omitempty"`
+	FunctionBlockRules        []DeclaredFunctionBlockRule        `json:"functionBlockRules,omitempty"`
+	ClassBodyDeclarationRules []DeclaredClassBodyDeclarationRule `json:"classBodyDeclarationRules,omitempty"`
+	RuntimeTypes              []DeclaredModuleRuntimeTypes       `json:"runtimeTypes,omitempty"`
 }
 
 type DeclaredType struct {
@@ -88,14 +87,6 @@ type DeclaredReference struct {
 	Name       string `json:"name"`
 }
 
-type DeclaredFunctionArgumentReferenceRule struct {
-	Package  string              `json:"package"`
-	Function string              `json:"function"`
-	Argument int                 `json:"argument"`
-	Owner    DeclaredReference   `json:"owner"`
-	Targets  []DeclaredReference `json:"targets,omitempty"`
-}
-
 type DeclaredClassBodyDeclarationRule struct {
 	Package  string            `json:"package"`
 	Function string            `json:"function"`
@@ -146,25 +137,6 @@ func ValidateDeclarationCatalog(catalog DeclarationCatalog) error {
 		}
 		if rule.TypeArgument < 0 {
 			return fmt.Errorf("declaration catalog block rule %s.%s has a negative type argument", rule.Package, rule.Function)
-		}
-	}
-	for _, rule := range catalog.FunctionArgumentReferenceRules {
-		if strings.TrimSpace(rule.Package) == "" || strings.TrimSpace(rule.Function) == "" {
-			return fmt.Errorf("declaration catalog contains a reference rule without a package or function")
-		}
-		if rule.Package != catalog.Provider {
-			return fmt.Errorf("declaration catalog reference rule %s.%s does not belong to provider %s", rule.Package, rule.Function, catalog.Provider)
-		}
-		if rule.Argument < 0 {
-			return fmt.Errorf("declaration catalog reference rule %s.%s has a negative argument", rule.Package, rule.Function)
-		}
-		if !validDeclaredReference(rule.Owner) {
-			return fmt.Errorf("declaration catalog reference rule %s.%s has an invalid owner", rule.Package, rule.Function)
-		}
-		for _, target := range rule.Targets {
-			if !validDeclaredReference(target) {
-				return fmt.Errorf("declaration catalog reference rule %s.%s has an invalid target", rule.Package, rule.Function)
-			}
 		}
 	}
 	for _, rule := range catalog.ClassBodyDeclarationRules {

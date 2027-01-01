@@ -13,6 +13,60 @@ import (
 	"github.com/type-rb/type-rb-go/internal/project"
 )
 
+func TestRunORMImportedModelDefaultsAcrossBackends(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			requireORMApplicationRuntime(t, mode, "sqlite")
+			config := ormAssociationWriteProject(t, mode, `import awards/badge
+import { DbResult } from trb/orm
+
+def exercise(): DbResult<Integer>
+	badge := try Badge.where(id: 11).preload(:member).first()
+	if badge == nil
+		return DbResult<Integer>::Ok(0)
+	end
+	member := try badge.member
+	mentor := try member.mentor
+	if mentor == nil
+		return DbResult<Integer>::Ok(0)
+	end
+	badges := try mentor.badges
+	return DbResult<Integer>::Ok(badges[0].id)
+end
+
+def main()
+	case exercise()
+	when DbResult::Ok(value)
+		puts(value)
+	when DbResult::Err(error)
+		puts(error.message)
+	end
+end
+`)
+			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "awards/badge.trb"), `import people/member as Owner
+import { Model, belongs_to } from trb/orm
+
+class Badge < Model
+	belongs_to(Owner)
+end
+`)
+			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "people/member.trb"), `import awards/badge as Award
+import { Model, belongs_to, has_many } from trb/orm
+
+class Member < Model
+	has_many(Award)
+	belongs_to(Member, name: :mentor, foreign_key: :mentor_id)
+end
+`)
+			var stdout, stderr bytes.Buffer
+			command := &CLI{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr}
+			if status := command.Run([]string{"run", "--config", config.Path}); status != 0 || stdout.String() != "10\n" {
+				t.Fatalf("run status=%d stdout=%s stderr=%s", status, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
 // Every target must agree on absent association keys and on the rows that a
 // relation write may touch.
 func TestRunORMNullableAssociationsAndRelationWritesAcrossBackends(t *testing.T) {
