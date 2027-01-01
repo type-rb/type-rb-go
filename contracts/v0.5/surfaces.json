@@ -7108,6 +7108,7 @@
       "TestRunORMOrRejectsModifiedQueriesAcrossBackends (internal/cli/orm_association_write_test.go)",
       "TestRunORMResultStreamingAcrossBackends (internal/cli/orm_result_streaming_test.go)",
       "TestRunORMResultTransactionControlFlowAcrossBackends (internal/cli/orm_result_transaction_runtime_test.go)",
+      "TestRunORMThroughPreloadPreservesTargetRows (internal/cli/orm_through_preload_test.go)",
       "TestRunOfficialHTTPValuesAcrossAvailableBackends (internal/cli/cli_test.go)",
       "TestRunOfficialWebCORSAcrossAvailableBackends (internal/cli/cli_test.go)",
       "TestRunOfficialWebCatchAllRoutesAcrossAvailableBackends (internal/cli/cli_test.go)",
