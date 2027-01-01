@@ -938,7 +938,7 @@ func (s *Server) completion(request message) error {
 	}
 	snapshot := s.currentSnapshot()
 	isIncomplete := snapshot.Version == 0 || snapshot.Version != s.compiler.Generation()
-	context, _ := snapshot.Context(document.unit.ModulePath)
+	context := s.editorContext(snapshot, document)
 	candidates := s.candidatesForCompletion(snapshot, document.unit.ModulePath)
 	cursor := offsetAt(document.source, params.Position)
 	items := languageservice.Complete(languageservice.CompletionRequest{
@@ -979,7 +979,7 @@ func (s *Server) hover(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	snapshot := s.currentSnapshot()
-	context, _ := snapshot.Context(document.unit.ModulePath)
+	context := s.editorContext(snapshot, document)
 	context = languageservice.WithVisibleImports(context, s.candidatesForCompletion(snapshot, document.unit.ModulePath), string(document.source))
 	info, ok := languageservice.Hover(languageservice.SemanticRequest{
 		Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
@@ -1008,7 +1008,7 @@ func (s *Server) signatureHelp(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	snapshot := s.currentSnapshot()
-	context, _ := snapshot.Context(document.unit.ModulePath)
+	context := s.editorContext(snapshot, document)
 	context = languageservice.WithVisibleImports(context, s.candidatesForCompletion(snapshot, document.unit.ModulePath), string(document.source))
 	info, ok := languageservice.Signatures(languageservice.SemanticRequest{
 		Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
@@ -1781,6 +1781,31 @@ func (s *Server) setSnapshot(snapshot compilerservice.Snapshot) {
 		s.completionCandidates = completionCandidateCache{}
 	}
 	s.snapshot = snapshot
+}
+
+// Hover, completion and signature help can run before analysis finishes.
+// Retain checked declarations only while their source is still current.
+func (s *Server) editorContext(snapshot compilerservice.Snapshot, doc document) languageservice.Context {
+	context, ok := snapshot.Context(doc.unit.ModulePath)
+	if !ok || !snapshot.Stale && snapshot.Version == s.compiler.Generation() {
+		return context
+	}
+	changed := make(map[string]bool)
+	callerChanged := !context.MatchesSource(cleanPath(doc.unit.Filename), string(doc.source))
+	if callerChanged {
+		changed[doc.unit.Filename] = true
+	}
+	for _, path := range context.ModulePaths {
+		// The import itself may have changed. Project candidates rebind
+		// these names from current syntax. Package contracts stay checked.
+		if target, found := s.document(path); found && (target.unit.CompilerOwned || target.unit.Official || target.unit.ExternalPackage) {
+			continue
+		}
+		if callerChanged || !s.checkedTarget(snapshot, path) {
+			changed[path] = true
+		}
+	}
+	return context.WithoutSources(changed)
 }
 
 func (s *Server) candidatesForCompletion(snapshot compilerservice.Snapshot, modulePath string) languageservice.Context {

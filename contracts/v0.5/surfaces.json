@@ -8445,6 +8445,7 @@
       "TestClientDocumentEditsAndDefinitionFallback (internal/lsp/client_capabilities_test.go)",
       "TestCompletionInUnfinishedIterationBeforeAnalysis (internal/lsp/server_test.go)",
       "TestDefinitionAcrossBrokenEdits (internal/lsp/definition_edits_test.go)",
+      "TestEditorReadsCurrentProjectSignatures (internal/lsp/edited_signatures_test.go)",
       "TestFileRootServerHandlesImportCycles (internal/lsp/server_test.go)",
       "TestFileRootServerOmitsRunCodeLensFromImportedHelper (internal/lsp/server_test.go)",
       "TestFileRootServerRebuildsImportsFromOpenBuffers (internal/lsp/server_test.go)",

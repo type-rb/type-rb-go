@@ -528,11 +528,10 @@ func (c ProjectImportCandidates) WithSourceChanges(previous, current map[string]
 		}
 		program, _ := parser.Parse(source)
 		path := projectImportPath(module, paths)
-		for name, exported := range resolver.CollectExports(program.Statements) {
+		for name, symbol := range sourceSymbols(program, nil) {
 			if name == "main" || privateName(name) {
 				continue
 			}
-			symbol := standardExportSymbol(exported)
 			result.byName[name] = append(result.byName[name], withImportFromModule(symbol, path, module))
 		}
 	}
@@ -652,6 +651,9 @@ func (imports sourceImports) localName(symbol Symbol) string {
 		return ""
 	}
 	names := imports[symbol.Import.Path]
+	if names == nil && symbol.Import.ModulePath != "" {
+		names = imports[symbol.Import.ModulePath]
+	}
 	if name := names[symbol.Name]; name != "" {
 		return name
 	}
@@ -681,11 +683,15 @@ func sourceVisibility(source string) (map[string]bool, sourceImports) {
 		if !ok {
 			continue
 		}
-		if imports[imported.Path] == nil {
-			imports[imported.Path] = map[string]string{}
+		path := imported.Path
+		if candidates, ok := resolver.ProjectImportModuleCandidates(path); ok && !stdlib.IsReservedPath(path) {
+			path = candidates[0]
+		}
+		if imports[path] == nil {
+			imports[path] = map[string]string{}
 		}
 		if len(imported.Symbols) == 0 {
-			imports[imported.Path][""] = imported.Alias
+			imports[path][""] = imported.Alias
 			if imported.Alias != "" {
 				visible[imported.Alias] = true
 			}
@@ -696,7 +702,7 @@ func sourceVisibility(source string) (map[string]bool, sourceImports) {
 				local = alias
 			}
 			visible[local] = true
-			imports[imported.Path][name] = local
+			imports[path][name] = local
 		}
 	}
 	return visible, imports

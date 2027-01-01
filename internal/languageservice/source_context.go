@@ -40,6 +40,28 @@ func cursorSource(source string, cursor int) (string, bool) {
 	}
 }
 
+// WithoutSources drops checked declarations from edited files. Locals in
+// an unchanged caller can still depend on an imported function's old result.
+// Recompute those bindings on demand without mutating the shared snapshot.
+func (c Context) WithoutSources(changed map[string]bool) Context {
+	if len(changed) == 0 {
+		return c
+	}
+	c.checked = nil
+	c.iterationParameters = nil
+	hidden := map[string]bool{}
+	c.Symbols = slices.DeleteFunc(slices.Clone(c.Symbols), func(s Symbol) bool {
+		if s.Definition == nil || !changed[s.Definition.Path] {
+			return false
+		}
+		if s.Kind == CompletionType || s.Kind == CompletionModule {
+			hidden[s.Name] = true
+		}
+		return true
+	})
+	return withoutHiddenTypes(c, hidden)
+}
+
 // A file may already end in an unfinished access when the server opens it.
 // Use the resolver's source contracts for declarations that have no checked
 // snapshot yet. Keep the shared checked context immutable across queries.
@@ -65,17 +87,14 @@ func withSourceDeclarations(context Context, source string, cursor int, mode str
 		}
 	}
 	context.enclosingClass = classScopeAt(program.Statements, "", cursor)
-	exports := resolver.CollectExports(program.Statements)
-	for _, checked := range context.Symbols {
-		delete(exports, checked.Name)
-	}
+	exports := sourceSymbols(program, context.Symbols)
 	if len(exports) == 0 {
 		return context
 	}
 	first := len(context.Symbols)
 	context.Symbols = slices.Clone(context.Symbols)
 	for _, name := range slices.Sorted(maps.Keys(exports)) {
-		symbol := standardExportSymbol(exports[name])
+		symbol := exports[name]
 		if symbol.Kind == CompletionType {
 			symbol.Detail += " " + name
 		}
@@ -157,6 +176,31 @@ func classReceiver(node *ast.ClassStatement, name string, static bool) Symbol {
 		self.Members = append(self.Members, constructor)
 	}
 	return self
+}
+
+// Source methods preserve authored parameter names and defaults while a
+// body is incomplete. Catalog signatures only retain public argument labels.
+func sourceSymbols(program *ast.Program, checked []Symbol) map[string]Symbol {
+	exports := resolver.CollectExports(program.Statements)
+	for _, symbol := range checked {
+		delete(exports, symbol.Name)
+	}
+	if len(exports) == 0 {
+		return nil
+	}
+	symbols := make(map[string]Symbol, len(exports))
+	for _, statement := range program.Statements {
+		if node, ok := statement.(*ast.MethodStatement); ok && exports[node.Name].Kind == resolver.FunctionExport {
+			symbol := sourceMethod(node)
+			symbol.Kind = CompletionFunction
+			symbols[node.Name] = symbol
+			delete(exports, node.Name)
+		}
+	}
+	for name, exported := range exports {
+		symbols[name] = standardExportSymbol(exported)
+	}
+	return symbols
 }
 
 func sourceMethod(node *ast.MethodStatement) Symbol {

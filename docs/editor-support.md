@@ -127,6 +127,11 @@ If an imported function has an error in its body, you can still use
 the current declaration, including unsaved edits. If you remove the function
 or add a second definition, the server leaves the cursor in place.
 
+Try changing the return type of `greet` from `String` to `Integer` without
+saving the file. Hover and signature help in the caller show the new
+declaration. For `label := greet()`, completion on `label.` also uses the
+new result type.
+
 You can navigate, rename a symbol or request a quick fix as soon as you
 open a file. The server finishes checking the project before answering
 those requests. You can continue typing and using completion while you
