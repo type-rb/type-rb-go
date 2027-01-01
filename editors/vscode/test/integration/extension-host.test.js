@@ -117,15 +117,22 @@ suite("TypeRB Extension Host", () => {
 				completions?.items?.some((item) => item.label === "greet" || item.label?.label === "greet"),
 				"the exact helper client should provide completion"
 			);
-			const definitions = await vscode.commands.executeCommand(
+			const definitions = () => vscode.commands.executeCommand(
 				"vscode.executeDefinitionProvider",
 				sourceURI,
 				new vscode.Position(3, 7)
 			);
-			assert.ok(definitions?.some((item) => item.uri.toString() === helperURI.toString()), "entry definition should resolve to its helper");
+			const pointsToHelper = async (line) => (await definitions())?.some((item) =>
+				item.uri.toString() === helperURI.toString() && item.range.isEqual(new vscode.Range(line, 4, line, 9))
+			);
+			await waitFor(() => pointsToHelper(0), "entry definition at the helper declaration");
 			await waitFor(() => vscode.languages.getDiagnostics(helperURI).length > 0, "exact helper diagnostics");
 			const diagnostics = vscode.languages.getDiagnostics(helperURI);
 			assert.equal(new Set(diagnosticIdentities(diagnostics)).size, diagnostics.length, "diagnostic ownership handoff must not duplicate errors");
+			await replaceDocument(helper, "# Move the declaration beyond its old range.\n\n" + invalidHelper);
+			await waitFor(() => pointsToHelper(2), "moved unsaved declaration in the imported file");
+			await replaceDocument(helper, invalidHelper.replace("greet", "other"));
+			await waitFor(async () => (await definitions())?.length === 0, "renamed helper has no old target");
 			await replaceDocument(helper, originalHelper);
 			await waitFor(() => vscode.languages.getDiagnostics(helperURI).length === 0, "cleared exact helper diagnostics");
 			assert.equal(await helper.save(), true);

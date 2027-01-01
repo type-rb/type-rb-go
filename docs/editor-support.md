@@ -122,6 +122,11 @@ Use **Go to Definition** anywhere inside an import path to open the file.
 Clients with definition link support can highlight the whole path. Other
 clients receive the destination directly.
 
+If an imported function has an error in its body, you can still use
+**Go to Definition** on a direct call such as `greet()`. The server follows
+the current declaration, including unsaved edits. If you remove the function
+or add a second definition, the server leaves the cursor in place.
+
 You can navigate, rename a symbol or request a quick fix as soon as you
 open a file. The server finishes checking the project before answering
 those requests. You can continue typing and using completion while you
@@ -149,6 +154,8 @@ the same command opens the corresponding methods. For example, if
 `Plain` implements `Labeler` imported as `Source`, the method in
 `value.label()` on a `Source` parameter leads to `Plain.label`. An
 unrelated interface named `Labeler` in a second module has its own results.
+Implementation results and project-wide references resume after a successful
+project check. You can still find references to local variables while editing.
 
 ## Finding references and renaming
 
