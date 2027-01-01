@@ -414,6 +414,15 @@ end
 			);
 			return definition?.some((item) => item.uri.toString() === apiURI.toString());
 		}, "nested API checked definition");
+		const types = await vscode.commands.executeCommand(
+			"vscode.executeTypeDefinitionProvider",
+			apiURI,
+			apiDocument.positionAt(original.indexOf("message.text") + 2)
+		);
+		assert.ok(types?.some((item) =>
+			(item.uri ?? item.targetUri).toString() === apiURI.toString()
+			&& apiDocument.getText(item.range ?? item.targetSelectionRange) === "ApiMessage"
+		), "the inferred message type should open its project record");
 		const completions = await vscode.commands.executeCommand(
 			"vscode.executeCompletionItemProvider",
 			apiURI,
@@ -476,6 +485,13 @@ end
 					&& implementations[0].uri.toString() === adapterURI.toString()
 					&& adapter.getText(implementations[0].range) === "render";
 			}, "unsaved interface call through an import alias");
+			const types = await vscode.commands.executeCommand(
+				"vscode.executeTypeDefinitionProvider",
+				adapterURI,
+				adapter.positionAt(aliased.indexOf("value.render") + 2)
+			);
+			assert.equal(types?.length, 1);
+			assert.equal((types[0].uri ?? types[0].targetUri).toString(), interfaceURI.toString());
 		} finally {
 			await replaceDocument(adapter, adapterSource);
 		}

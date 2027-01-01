@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "cfe9b6710ba96f33e57b7c9c071bf67d522db42d7e647e781cb0120649702761",
+  "catalogSHA256": "748524346d4ef78d8226e2fd3da3d67632d607019262ff20b18d9692f2c1a145",
   "hosts": [
     "darwin-amd64",
     "darwin-arm64",
@@ -3700,6 +3700,7 @@
         "lsp:textDocument/selectionRange",
         "lsp:textDocument/semanticTokens/full",
         "lsp:textDocument/signatureHelp",
+        "lsp:textDocument/typeDefinition",
         "lsp:typerb/discoverTests",
         "lsp:typerb/fileRootFiles",
         "lsp:workspace/didChangeConfiguration",
@@ -3842,6 +3843,7 @@
         "document:docs/editor-support.md#exploring-collections",
         "document:docs/editor-support.md#finding-implementations",
         "document:docs/editor-support.md#finding-references-and-renaming",
+        "document:docs/editor-support.md#finding-the-type-of-a-value",
         "document:docs/editor-support.md#portable-syntax-highlighting"
       ],
       "implementations": [

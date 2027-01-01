@@ -128,6 +128,19 @@ those requests. You can continue typing and using completion while you
 wait. If you edit the source during the check, repeat the command at the
 new position.
 
+## Finding the type of a value
+
+Use **Go to Type Definition** on a variable, parameter, field or call
+to open its type in the project. For example, in `entry := post(author)`
+the command on `entry` or `post` opens the declared result type of `post`.
+On `entry.author`, place the cursor on `author` to open the field's type.
+**Go to Definition** on the same field still opens the field declaration.
+
+The server follows checked identities across files and import aliases.
+It returns no location for built-in types such as `String`, for a union
+without a single declaration, or while project errors prevent a fresh
+type check.
+
 ## Finding implementations
 
 Use **Go to Implementation** on an interface to list the classes that
