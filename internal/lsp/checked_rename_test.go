@@ -47,6 +47,7 @@ def main()
 	item := build()
 	entries := [item]
 	puts("📦 item #{item.title}")
+	puts("📦 item #{entries.map { |item| item.title }[0]}")
 	puts(entries[0].title)
 	flag := [1].size() == 1
 	puts(flag ? MAX : 0)
@@ -160,8 +161,9 @@ func TestRenameCheckedOccurrencesPreservesBehavior(t *testing.T) {
 		{"instance field", "n", "value", "n: Integer\n\tdef initialize", 3},
 		{"local", "item", "row", "item :=", 3},
 		{"from interpolation", "item", "row", "item.title", 3},
-		{"field", "title", "label", "title: String", 4},
-		{"from index", "title", "label", "title)", 4},
+		{"interpolated block", "item", "entry", "item| item.title", 2},
+		{"field", "title", "label", "title: String", 5},
+		{"from index", "title", "label", "title)", 5},
 		{"constant", "MAX", "LIMIT", "MAX :=", 2},
 		{"named parameter", "offset", "extra", "offset: Integer", 3},
 		{"from call label", "offset", "extra", "offset: 3", 3},

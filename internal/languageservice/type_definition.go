@@ -6,6 +6,7 @@ import (
 	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/checker"
 	"github.com/type-rb/type-rb-go/internal/identity"
+	"github.com/type-rb/type-rb-go/internal/lexer"
 	"github.com/type-rb/type-rb-go/internal/token"
 )
 
@@ -20,22 +21,61 @@ type typeUse struct {
 // a stale buffer, an ambiguous union or a built-in has no project target.
 func TypeDefinition(request SemanticRequest) (DefinitionInfo, bool) {
 	s := request.Context.checked
-	if !s.matches(request.Path, request.Source) {
+	if !s.matches(request.Path, request.Source) || len(s.typeUses) == 0 || request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return DefinitionInfo{}, false
 	}
-	i := sort.Search(len(s.typeUses), func(i int) bool {
-		return s.typeUses[i].origin.Start > request.Cursor
-	}) - 1
-	if i < 0 || request.Cursor > s.typeUses[i].origin.End {
-		return DefinitionInfo{}, false
+	use, ok := s.typeUseAt(request.Cursor)
+	if !ok {
+		use, ok = s.unfinishedReceiver(request)
+		if !ok {
+			return DefinitionInfo{}, false
+		}
 	}
-	use := s.typeUses[i]
 	info := definitionInfo(use.target)
 	if s.text[use.origin.Start] == '@' {
 		use.origin.Start++
 	}
 	info.Origin = &use.origin
 	return info, true
+}
+
+func (s *checkedSource) typeUseAt(cursor int) (typeUse, bool) {
+	i := sort.Search(len(s.typeUses), func(i int) bool {
+		return s.typeUses[i].origin.Start > cursor
+	}) - 1
+	if i < 0 || cursor > s.typeUses[i].origin.End {
+		return typeUse{}, false
+	}
+	return s.typeUses[i], true
+}
+
+// A trailing dot can leave a block with no checked body. Follow only a
+// bare local receiver to its checked declaration in the current file.
+// Preserve the use as the origin of the navigation link.
+func (s *checkedSource) unfinishedReceiver(request SemanticRequest) (typeUse, bool) {
+	tokens, _ := lexer.Lex([]byte(request.Source))
+	tokens, item, ok := definitionTokenAt(request, tokens)
+	if !ok || item.Kind != token.Identifier {
+		return typeUse{}, false
+	}
+	if marker, _ := memberReceiver(request.Source, item.Span.Start.Offset); marker != "" {
+		return typeUse{}, false
+	}
+	i := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Offset >= item.Span.End.Offset })
+	if i >= len(tokens) || (tokens[i].Lexeme != "." && tokens[i].Lexeme != "&.") ||
+		i+1 < len(tokens) && tokens[i+1].Kind == token.Identifier {
+		return typeUse{}, false
+	}
+	local, ok := lexicalDeclaration(tokens, item)
+	if !ok {
+		return typeUse{}, false
+	}
+	use, ok := s.typeUseAt(local.Span.Start.Offset)
+	if !ok || use.origin != tokenOffsetRange(local.Span) {
+		return typeUse{}, false
+	}
+	use.origin = tokenOffsetRange(item.Span)
+	return use, true
 }
 
 // The builder lives for one file. Store only exact locations in the

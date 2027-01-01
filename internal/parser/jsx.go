@@ -178,45 +178,23 @@ func (p *jsxParser) element() (*ast.JSXElement, bool) {
 }
 
 func (p *jsxParser) recordComponentTokens(name string, relativeStart int) {
-	tokens, diagnostics := lexer.Lex([]byte(name))
-	if len(diagnostics) > 0 {
+	tokens, ok := lexer.LexFragment([]byte(name), p.position(relativeStart))
+	if !ok {
 		return
 	}
-	base := p.position(relativeStart)
 	for _, item := range tokens {
-		if item.Kind != token.Identifier {
-			continue
+		if item.Kind == token.Identifier {
+			p.componentTokens = append(p.componentTokens, item)
 		}
-		item.Span.Start = shiftJSXPosition(item.Span.Start, base)
-		item.Span.End = shiftJSXPosition(item.Span.End, base)
-		p.componentTokens = append(p.componentTokens, item)
 	}
 }
 
 func (p *jsxParser) expression(source string, relativeStart int) (ast.Expression, bool) {
-	tokens, diagnostics := lexer.Lex([]byte(source))
-	if len(diagnostics) > 0 {
+	tokens, ok := lexer.LexFragment([]byte(source), p.position(relativeStart))
+	if !ok {
 		return nil, false
 	}
-	if len(tokens) > 0 && tokens[len(tokens)-1].Kind == token.EOF {
-		tokens = tokens[:len(tokens)-1]
-	}
-	base := p.position(relativeStart)
-	for index := range tokens {
-		tokens[index].Span.Start = shiftJSXPosition(tokens[index].Span.Start, base)
-		tokens[index].Span.End = shiftJSXPosition(tokens[index].Span.End, base)
-	}
-	return parseExpressionTokensReporting(tokens, nil, p.report, nil)
-}
-
-func shiftJSXPosition(position, base token.Position) token.Position {
-	result := position
-	result.Offset += base.Offset
-	result.Line += base.Line - 1
-	if position.Line == 1 {
-		result.Column += base.Column - 1
-	}
-	return result
+	return parseExpressionTokensReporting(tokens[:len(tokens)-1], nil, p.report, nil)
 }
 
 func (p *jsxParser) braced() (string, int, bool) {
@@ -347,15 +325,5 @@ func (p *jsxParser) span(start, end int) token.Span {
 }
 
 func (p *jsxParser) position(relative int) token.Position {
-	position := p.root.Span.Start
-	position.Offset += relative
-	for index := 0; index < relative && index < len(p.raw); index++ {
-		if p.raw[index] == '\n' {
-			position.Line++
-			position.Column = 1
-		} else {
-			position.Column++
-		}
-	}
-	return position
+	return advancePosition(p.root.Span.Start, p.raw[:relative])
 }

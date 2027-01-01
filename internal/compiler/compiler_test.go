@@ -4355,6 +4355,28 @@ end
 	}
 }
 
+func TestStringInterpolationEvaluatesCollectionBlocks(t *testing.T) {
+	const source = `def main()
+	names := ["Ada"]
+	puts("📚 #{names.map { |item| item.upcase() }[0]}")
+	puts("first #{["one", "two"].map { |s| s.upcase() }[0]}, last #{names[0]}")
+	puts("#{} #{names[0]} #{} \#{untouched}")
+end
+`
+	const invalid = `def main()
+	puts("#{[1].map { |n| n + 1 }[0]}")
+end
+`
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			runEffectSource(t, mode, "interpolation.trb", []byte(source), "📚 ADA\nfirst ONE, last Ada\n#{} Ada #{} #{untouched}")
+			if _, err := Compile("invalid.trb", []byte(invalid), mode); err == nil || !strings.Contains(err.Error(), "string interpolation requires String, got Integer") {
+				t.Fatalf("unchecked block result: %v", err)
+			}
+		})
+	}
+}
+
 func TestStringInterpolationRequiresNonNullableStringAcrossModes(t *testing.T) {
 	tests := []struct {
 		name   string

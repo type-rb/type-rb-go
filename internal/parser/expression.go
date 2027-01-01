@@ -311,7 +311,7 @@ func (p *exprParser) parsePrefix() ast.Expression {
 		return &ast.SymbolLiteral{Base: ast.Base{SourceSpan: token.Span{Start: tok.Span.Start, End: name.Span.End}}, Name: value, Raw: raw}
 	}
 	if tok.Kind == token.String {
-		if interpolated, ok := parseInterpolatedString(tok, p.report); ok {
+		if interpolated, ok := p.parseInterpolatedString(tok); ok {
 			return interpolated
 		}
 		return &ast.Literal{Base: ast.Base{SourceSpan: tok.Span}, Kind: ast.StringLiteral, Raw: tok.Lexeme}
@@ -384,7 +384,7 @@ func (p *exprParser) reportRemovedSyntax(span token.Span, message string) {
 	}
 }
 
-func parseInterpolatedString(tok token.Token, report func(token.Span, string)) (ast.Expression, bool) {
+func (p *exprParser) parseInterpolatedString(tok token.Token) (ast.Expression, bool) {
 	raw := tok.Lexeme
 	if len(raw) < 2 || raw[0] != '"' || !strings.Contains(raw, "#{") {
 		return nil, false
@@ -397,7 +397,7 @@ func parseInterpolatedString(tok token.Token, report func(token.Span, string)) (
 			i++
 			continue
 		}
-		if content[i] != '#' || content[i+1] != '{' {
+		if content[i] != '#' || content[i+1] != '{' || i+2 < len(content) && content[i+2] == '}' {
 			continue
 		}
 		result.Parts = append(result.Parts, ast.StringPart{Text: content[textStart:i]})
@@ -433,19 +433,8 @@ func parseInterpolatedString(tok token.Token, report func(token.Span, string)) (
 		if depth != 0 {
 			return nil, false
 		}
-		innerTokens, diagnostics := lexer.Lex([]byte(content[expressionStart:j]))
-		if len(diagnostics) > 0 {
-			return nil, false
-		}
-		if len(innerTokens) > 0 && innerTokens[len(innerTokens)-1].Kind == token.EOF {
-			innerTokens = innerTokens[:len(innerTokens)-1]
-		}
 		base := advancePosition(tok.Span.Start, raw[:1+expressionStart])
-		for index := range innerTokens {
-			innerTokens[index].Span.Start = shiftEmbeddedPosition(innerTokens[index].Span.Start, base)
-			innerTokens[index].Span.End = shiftEmbeddedPosition(innerTokens[index].Span.End, base)
-		}
-		expression, ok := parseExpressionTokensReporting(innerTokens, nil, report, nil)
+		expression, ok := p.parseStringExpression(content[expressionStart:j], base)
 		if !ok {
 			return nil, false
 		}
@@ -461,9 +450,9 @@ func parseInterpolatedString(tok token.Token, report func(token.Span, string)) (
 }
 
 func advancePosition(position token.Position, source string) token.Position {
-	for index := 0; index < len(source); index++ {
-		position.Offset++
-		if source[index] == '\n' {
+	position.Offset += len(source)
+	for _, r := range source {
+		if r == '\n' {
 			position.Line++
 			position.Column = 1
 		} else {
@@ -473,14 +462,33 @@ func advancePosition(position token.Position, source string) token.Position {
 	return position
 }
 
-func shiftEmbeddedPosition(position, base token.Position) token.Position {
-	result := position
-	result.Offset += base.Offset
-	result.Line += base.Line - 1
-	if position.Line == 1 {
-		result.Column += base.Column - 1
+// Blocks read their bodies from the owning parser's unfiltered tokens.
+// The enclosing parser sees a single quoted token, so give the expression
+// its own stream while retaining the file's source and symbol locations.
+func (p *exprParser) parseStringExpression(inner string, base token.Position) (ast.Expression, bool) {
+	tokens, ok := lexer.LexFragment([]byte(inner), base)
+	if ok {
+		code := tokens[:len(tokens)-1]
+		if p.owner == nil {
+			return parseExpressionTokensReporting(code, nil, p.report, nil)
+		}
+		child := &Parser{
+			source: p.owner.source, tokens: tokens,
+			statementDepth: p.owner.statementDepth, symbolNames: p.owner.symbolNames,
+		}
+		expr, parsed := child.parseExpression(code)
+		p.owner.diags = append(p.owner.diags, child.diags...)
+		p.owner.nativeIslands = append(p.owner.nativeIslands, child.nativeIslands...)
+		if parsed || len(child.diags) != 0 {
+			return expr, parsed
+		}
 	}
-	return result
+	// An unfinished expression must not turn the whole string, including
+	// earlier valid interpolations, into unprocessed text.
+	if !strings.ContainsAny(inner, "\r\n") {
+		p.reportAt(token.Span{Start: base, End: advancePosition(base, inner)}, "invalid expression in string interpolation")
+	}
+	return nil, false
 }
 
 func (p *exprParser) parseArray(open token.Token) ast.Expression {

@@ -93,6 +93,7 @@ end
 def group_name(): String
 	group := [Author.new(name: "Ada")]
 	member := group[0]
+	puts("📚 #{group.map { |writer| writer.name }[0]}")
 	return member.name
 end
 `
@@ -149,16 +150,17 @@ end
 				t.Fatalf("invalid fixture: %v", snapshot.Diagnostics)
 			}
 
+			active := source
 			check := func(needle, name, target string, line, col int, want string) {
 				t.Helper()
-				base := strings.Index(source, needle)
+				base := strings.Index(active, needle)
 				i := strings.Index(needle, name)
 				if base < 0 || i < 0 {
 					t.Fatal(needle, name)
 				}
 				start := base + i
 				raw := request("textDocument/typeDefinition", documentPositionParams{
-					TextDocument: textDocumentIdentifier{URI: uri}, Position: positionAt([]byte(source), start+1),
+					TextDocument: textDocumentIdentifier{URI: uri}, Position: positionAt([]byte(active), start+1),
 				})
 				if target == "" {
 					if string(raw) != "null" {
@@ -169,7 +171,7 @@ end
 				dest := rangeValue{Start: position{Line: line, Character: col}, End: position{Line: line, Character: col + len(want)}}
 				if links {
 					var got []locationLink
-					origin := offsetRange([]byte(source), start, start+len(name))
+					origin := offsetRange([]byte(active), start, start+len(name))
 					if err := json.Unmarshal(raw, &got); err != nil || len(got) != 1 || got[0].OriginSelectionRange != origin ||
 						got[0].TargetURI != uriFromPath(target) || got[0].TargetSelectionRange != dest || got[0].TargetRange != dest {
 						t.Errorf("%s: link %s, want %v -> %s %v", needle, raw, origin, filepath.Base(target), dest)
@@ -194,7 +196,7 @@ end
 			for needle, want := range map[string]string{
 				"author := Author": "Author", "user := User": "User",
 				"group := [Author": "Array<Author>", "member := group": "Author",
-				"Found(person": "Author",
+				"Found(person": "Author", "|writer": "Author",
 			} {
 				end := strings.Index(source, needle) + len(strings.SplitN(needle, " ", 2)[0])
 				p := positionAt([]byte(source), end)
@@ -224,6 +226,8 @@ end
 				t.Error("missing member of the imported record")
 			}
 
+			check("|writer|", "writer", people, 0, 7, "User")
+			check("writer.name", "writer", people, 0, 7, "User")
 			check("person: Author", "person", people, 0, 7, "User")
 			check("person: Author", "Author", people, 0, 7, "User")
 			check("author: person", "person", people, 0, 7, "User")
@@ -262,6 +266,42 @@ end
 			check("items: Array<Post>", "Post", entry, 6, 7, "Post")
 			check("items[0]", "items", "", 0, 0, "")
 			check("items[0].author", "author", people, 0, 7, "User")
+
+			// The current project still knows the array element type while
+			// the imported field is being completed inside an interpolation.
+			changeCaller := func(version int, text string) {
+				t.Helper()
+				active = text
+				if err := server.change(didChangeParams{
+					TextDocument:   versionedTextDocumentIdentifier{URI: uri, Version: version},
+					ContentChanges: []contentChange{{Text: text}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i, field := range []string{"writer.na", "writer."} {
+				partial := strings.Replace(source, "writer.name", field, 1)
+				changeCaller(i+2, partial)
+				at := strings.Index(partial, field)
+				check(field, "writer", people, 0, 7, "User")
+				query.Position = positionAt([]byte(partial), at+1)
+				var info hoverResult
+				if err := json.Unmarshal(request("textDocument/hover", query), &info); err != nil || !strings.Contains(info.Contents.Value, "writer: Author") {
+					t.Errorf("%s: block hover: %+v (%v)", field, info, err)
+				}
+				query.Position = positionAt([]byte(partial), at+len(field))
+				var suggestions completionList
+				if err := json.Unmarshal(request("textDocument/completion", query), &suggestions); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.ContainsFunc(suggestions.Items, func(item completionItem) bool { return item.Label == "name" && item.Detail == "String" }) {
+					t.Errorf("%s: missing field of imported record: %v", field, suggestions.Items)
+				}
+			}
+			// A qualified member is not the same-named block binding.
+			changeCaller(4, strings.Replace(source, "writer.name", "member.writer.", 1))
+			check("member.writer.", "writer", "", 0, 0, "")
+			changeCaller(5, source)
 
 			open(people, "\n\n"+helper)
 			check("entry.author", "author", people, 2, 7, "User")

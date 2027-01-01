@@ -58,13 +58,20 @@ func (names typeSpellings) local(t types.Type) types.Type {
 	return t
 }
 
+// An isolated draft check can leave the element of an imported array
+// unresolved. Let lexical inference try the current import in that case.
+// Explicitly heterogeneous containers still have usable collection types.
+func incompleteBindingType(typ types.Type) bool {
+	return typ.Kind == "" || typ.Kind == types.Invalid || slices.ContainsFunc(typ.Args, incompleteBindingType)
+}
+
 // Keep the declaration's inferred type at the byte offset where its
 // statement starts. In particular, the first operand of a conditional
 // or comparison is not a reliable approximation of its result.
 func (names typeSpellings) variableTypes(checked checker.Result) map[int]types.Type {
 	result := make(map[int]types.Type, len(checked.Variables))
 	for variable, typ := range checked.Variables {
-		if typ.Kind == "" || typ.Kind == types.Invalid || typ.Kind == types.Any {
+		if typ.Kind == types.Any || incompleteBindingType(typ) {
 			continue
 		}
 		if base, ok := types.LiteralBase(typ); ok {
