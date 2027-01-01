@@ -103,7 +103,7 @@ approved release scope, not full parity. `unqualified`, `blocked`,
 - Cell: `row`, `implementation`, `output`, `host`, `status`, optional `reason` and
   `deferrals` (exact manifest IDs),
   and `observations`. The manifest expands every required row/output across
-  both implementations and retained Darwin/Linux amd64/arm64 hosts. `service`
+  both implementations and the Darwin arm64 and Linux amd64/arm64 hosts. `service`
   denotes CLI/protocol/distribution behavior independent of program output.
   Native-only qualification has no Go implementation cell. Go never acquires
   a Native output obligation.

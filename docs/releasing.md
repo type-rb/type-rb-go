@@ -7,8 +7,11 @@ procedure below describes the existing stable Go-based distribution. The Go
 companion alpha has a separate release workflow in `type-rb/type-rb-go`.
 Existing tags and release assets remain immutable.
 
-TypeRB publishes prebuilt `trb` binaries for macOS and Linux on Arm64 and
-x86-64. The Homebrew Formula selects the matching archive, so installing the
+Starting with the release after v0.5.0-alpha.7, the Go companion supports
+Apple Silicon on macOS and both Arm64 and x86-64 on Linux. The last Intel Mac
+archive remains available in the [alpha.7 release](https://github.com/type-rb/type-rb-go/releases/tag/v0.5.0-alpha.7).
+
+The Homebrew formula selects the matching archive, so installing the
 compiler does not require Go. Each stable release also publishes the Linux
 binary in a public multi-platform OCI image at `ghcr.io/type-rb/trb`.
 
@@ -76,7 +79,7 @@ The release workflow then:
 
 1. repeats the compiler tests;
 2. verifies that the source and changelog match the tag;
-3. builds four `trb_VERSION_OS_ARCH.tar.gz` binary archives;
+3. builds three `trb_VERSION_OS_ARCH.tar.gz` binary archives;
 4. writes `checksums.txt` and renders `trb.rb`;
 5. creates or updates the GitHub release using the changelog entry;
 6. commits the Formula to `type-rb/homebrew-tap`; and
@@ -136,7 +139,7 @@ To render a Formula without making a release:
 ./scripts/package-release.sh X.Y.Z /tmp/type-rb-release
 ```
 
-That directory contains the four archives, their checksums, and the rendered
+That directory contains the three archives, their checksums, and the rendered
 Formula. TypeRB does not publish a Homebrew `HEAD` build; tagged releases keep
 the installed compiler and Formula in sync.
 

@@ -3,7 +3,9 @@
 The Go implementation of [TypeRB](https://github.com/type-rb/type-rb) compiles
 TypeRB projects to Go, Ruby, and TypeScript. Its command is `trbg`.
 
-Install the companion with Homebrew:
+Install the companion with Homebrew on Apple Silicon or Linux (Arm64 or x86-64).
+The [v0.5.0-alpha.7 archives](https://github.com/type-rb/type-rb-go/releases/tag/v0.5.0-alpha.7)
+include the last Intel Mac build.
 
 ```sh
 brew install type-rb/tap/trbg

@@ -30,7 +30,8 @@ output_dir=$(CDPATH= cd -- "$output_dir" && pwd)
 staging_root=$(mktemp -d "${TMPDIR:-/tmp}/type-rb-release.XXXXXX")
 trap 'rm -rf "$staging_root"' EXIT HUP INT TERM
 
-for target in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
+targets="darwin_arm64 linux_arm64 linux_amd64"
+for target in $targets; do
   target_os=${target%_*}
   target_arch=${target#*_}
   staging_dir="$staging_root/$target"
@@ -50,11 +51,8 @@ done
 
 (
   cd "$output_dir"
-  for archive in \
-    "${command_name}_${version}_darwin_arm64.tar.gz" \
-    "${command_name}_${version}_darwin_amd64.tar.gz" \
-    "${command_name}_${version}_linux_arm64.tar.gz" \
-    "${command_name}_${version}_linux_amd64.tar.gz"; do
+  for target in $targets; do
+    archive="${command_name}_${version}_${target}.tar.gz"
     if command -v sha256sum >/dev/null 2>&1; then
       sha256sum "$archive"
     else

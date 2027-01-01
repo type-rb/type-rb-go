@@ -81,7 +81,11 @@ jobs:
           set -euo pipefail
           cd dist
           sha256sum -c checksums.txt
-          gh release create "$GITHUB_REF_NAME" trbg_*.tar.gz checksums.txt build-info.json \
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" \
+            "trbg_${version}_darwin_arm64.tar.gz" \
+            "trbg_${version}_linux_arm64.tar.gz" \
+            "trbg_${version}_linux_amd64.tar.gz" checksums.txt build-info.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Go companion ${GITHUB_REF_NAME}" \
             --notes 'The Go compiler is distributed as `trbg` for Go, Ruby, and TypeScript source workflows.'
