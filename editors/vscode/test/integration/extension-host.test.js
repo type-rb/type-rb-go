@@ -158,6 +158,29 @@ suite("TypeRB Extension Host", () => {
 		}
 	});
 
+	test("shows inferred types for an unchanged caller after a helper edit", async () => {
+		const helper = await vscode.workspace.openTextDocument(helperURI);
+		const source = originalSource.replace('puts(greet("Extension Host"))', 'greeting := greet("📚")\n\tputs(greeting)');
+		const hints = async (type) => {
+			const items = await vscode.commands.executeCommand(
+				"vscode.executeInlayHintProvider", sourceURI, new vscode.Range(0, 0, document.lineCount, 0)
+			);
+			return items?.length === 1 && items[0].position.isEqual(new vscode.Position(3, 9)) &&
+				items[0].kind === vscode.InlayHintKind.Type && items[0].label === `: ${type}`;
+		};
+		try {
+			await replaceDocument(document, source);
+			await waitFor(() => hints("String"), "inferred type after the local name");
+			await replaceDocument(helper, "def greet(name: String): Integer\n\treturn name.size()\nend\n");
+			await waitFor(() => hints("Integer"), "inlay hint from the unsaved helper");
+			assert.equal(document.getText(), source);
+			assert.equal(await readFile(helperURI.fsPath, "utf8"), originalHelper);
+		} finally {
+			await replaceDocument(helper, originalHelper);
+			await replaceDocument(document, originalSource);
+		}
+	});
+
 	test("hands closed-helper diagnostics to the remaining importing graph", async () => {
 		const firstURI = vscode.Uri.file(path.join(workspaceRoot, "handoff-first.trb"));
 		const secondURI = vscode.Uri.file(path.join(workspaceRoot, "handoff-second.trb"));
@@ -433,6 +456,11 @@ end
 			);
 			return definition?.some((item) => item.uri.toString() === apiURI.toString());
 		}, "nested API checked definition");
+		const hints = await vscode.commands.executeCommand(
+			"vscode.executeInlayHintProvider", apiURI, new vscode.Range(5, 0, 6, 0)
+		);
+		assert.ok(hints?.some((hint) => hint.label === ": ApiMessage" && hint.position.isEqual(new vscode.Position(5, 8))),
+			"the nested project should display the inferred record name");
 		const types = await vscode.commands.executeCommand(
 			"vscode.executeTypeDefinitionProvider",
 			apiURI,

@@ -14,6 +14,7 @@ Language support for [TypeRB](https://github.com/type-rb/type-rb).
   alias members, and call arguments
 - Auto-imports for unambiguous declaration roots and exact named declarations
 - Hover information and signature help
+- Inlay hints for inferred types on variables, block parameters and pattern bindings
 - Go to Definition from declarations, uses and complete project-import paths
 - Go to Type Definition from checked variables, parameters, fields and call results
 - Implementation navigation, references, symbol rename and project-wide symbol search

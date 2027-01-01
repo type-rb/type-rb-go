@@ -56,6 +56,16 @@ For a local such as `name := ready ? "Ada" : "Grace"`, the editor
 uses the type of the entire expression. Hover over `name` to see
 `String` or type `name.upc` on the next line to complete the call.
 
+To see inferred types while reading, enable **Editor: Inlay Hints** in
+VS Code. For example, `names := ["Ada", "Grace"]` shows `: Array<String>`
+after `names`, and `names.map { |item| item.upcase() }` shows `: String`
+after `item`. The hints also cover pattern bindings and `catch` parameters.
+They leave the file unchanged and skip explicit annotations, discards and
+unresolved types. An imported record's local name appears in the hint,
+including inside a collection. If an edit to an imported file changes a
+hint in an open caller, the server asks clients that support inlay hint
+refresh to update it.
+
 Completion also works inside a double-quoted string interpolation. For
 example, request it after the `upc` in `"hello #{names[0].upc}"`.
 Member edits preserve an existing argument list. When an unfinished file

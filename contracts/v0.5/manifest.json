@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "60c2061a9e868762fb8a136e6300b3d234d6b93bc287b801d3363164e7c745aa",
+  "catalogSHA256": "db2d739db08215544ffd67b025d565ba90c5c7581eb3bcd74efa0a46734b5039",
   "hosts": [
     "darwin-amd64",
     "darwin-arm64",
@@ -3659,7 +3659,7 @@
     {
       "id": "tooling.protocols",
       "title": "Diagnostics, compiler and LSP schemas",
-      "contract": "Preserve diagnostic codes/categories/spans/source maps, JSON service envelopes, capabilities, all LSP inputs/notifications and editor-facing result structures; reject malformed messages without corrupting retained state.",
+      "contract": "Preserve diagnostic codes/categories/spans/source maps, JSON service envelopes, capabilities, all LSP inputs, notifications, server requests and editor-facing result structures. Reject malformed messages without corrupting retained state.",
       "failure": "Reject invalid types, visibility, arguments and unsupported target operations with the specified category/origin; retain defined runtime errors and cleanup. Known disagreements require a specification decision, not changed expectations.",
       "surfaces": [
         "diagnostic:TRB1000",
@@ -3673,6 +3673,7 @@
         "lsp-output:textDocument/publishDiagnostics",
         "lsp-output:typerb/fileRootFilesChanged",
         "lsp-output:window/showMessage",
+        "lsp-output:workspace/inlayHint/refresh",
         "lsp:$/cancelRequest",
         "lsp:exit",
         "lsp:initialize",
@@ -3692,6 +3693,7 @@
         "lsp:textDocument/formatting",
         "lsp:textDocument/hover",
         "lsp:textDocument/implementation",
+        "lsp:textDocument/inlayHint",
         "lsp:textDocument/onTypeFormatting",
         "lsp:textDocument/prepareRename",
         "lsp:textDocument/references",
@@ -3745,6 +3747,8 @@
         "protocol:internal/lsp/types.go:hoverResult",
         "protocol:internal/lsp/types.go:initializeParams",
         "protocol:internal/lsp/types.go:initializeResult",
+        "protocol:internal/lsp/types.go:inlayHint",
+        "protocol:internal/lsp/types.go:inlayHintParams",
         "protocol:internal/lsp/types.go:location",
         "protocol:internal/lsp/types.go:locationLink",
         "protocol:internal/lsp/types.go:markupContent",

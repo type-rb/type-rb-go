@@ -4,6 +4,7 @@ package lsp
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -57,10 +58,11 @@ type Options struct {
 }
 
 type document struct {
-	uri     string
-	unit    compiler.SourceUnit
-	source  []byte
-	version int
+	uri            string
+	unit           compiler.SourceUnit
+	source         []byte
+	version        int
+	hintsRequested bool
 }
 
 type Server struct {
@@ -80,6 +82,7 @@ type Server struct {
 	published            map[string]string
 	definitionLinks      bool
 	typeDefinitionLinks  bool
+	refreshHints         bool
 	documentChanges      bool
 	snapshot             compilerservice.Snapshot
 	diagnostics          *diagnosticCoordinator
@@ -235,6 +238,7 @@ func (s *Server) handle(request message) (bool, error) {
 		}
 		s.definitionLinks = params.Capabilities.TextDocument.Definition.LinkSupport
 		s.typeDefinitionLinks = params.Capabilities.TextDocument.TypeDefinition.LinkSupport
+		s.refreshHints = params.Capabilities.Workspace.InlayHint.RefreshSupport
 		s.documentChanges = params.Capabilities.Workspace.WorkspaceEdit.DocumentChanges
 		return false, s.stream.write(success(request.ID, initializeResult{
 			Capabilities: serverCapabilities{
@@ -244,6 +248,7 @@ func (s *Server) handle(request message) (bool, error) {
 				SignatureHelpProvider:     signatureOptions{TriggerCharacters: []string{"(", ","}},
 				DefinitionProvider:        true,
 				TypeDefinitionProvider:    true,
+				InlayHintProvider:         true,
 				ImplementationProvider:    true,
 				ReferencesProvider:        true,
 				DocumentHighlightProvider: true,
@@ -315,6 +320,8 @@ func (s *Server) handle(request message) (bool, error) {
 		return false, s.hover(request)
 	case "textDocument/signatureHelp":
 		return false, s.signatureHelp(request)
+	case "textDocument/inlayHint":
+		return false, s.inlayHints(request)
 	case "textDocument/definition", "textDocument/typeDefinition":
 		return false, s.definition(request)
 	case "textDocument/implementation":
@@ -348,7 +355,8 @@ func (s *Server) handle(request message) (bool, error) {
 	case "textDocument/codeLens":
 		return false, s.codeLenses(request)
 	default:
-		if len(request.ID) == 0 {
+		// Notifications and replies to server requests need no response.
+		if len(request.ID) == 0 || request.Method == "" {
 			return false, nil
 		}
 		return false, s.stream.write(failure(request.ID, -32601, fmt.Errorf("method %s is not supported", request.Method)))
@@ -704,7 +712,9 @@ func (s *Server) change(params didChangeParams) error {
 		return s.showError(err)
 	}
 	sourceChanged := !bytes.Equal(current.source, source)
-	s.documents[path] = document{uri: current.uri, unit: unit, source: source, version: params.TextDocument.Version}
+	current.hintsRequested = current.hintsRequested && !sourceChanged
+	current.unit, current.source, current.version = unit, source, params.TextDocument.Version
+	s.documents[path] = current
 	if s.resolveWorkspace != nil {
 		if sourceChanged {
 			if err := s.clearPublishedDiagnostics(path, &params.TextDocument.Version); err != nil {
@@ -733,7 +743,9 @@ func (s *Server) save(params didSaveParams) error {
 		if err != nil {
 			return s.showError(err)
 		}
-		s.documents[path] = document{uri: current.uri, unit: unit, source: source, version: current.version}
+		current.hintsRequested = current.hintsRequested && bytes.Equal(current.source, source)
+		current.unit, current.source = unit, source
+		s.documents[path] = current
 		if s.resolveWorkspace == nil {
 			s.compiler.SetDocument(unit)
 			return s.requestDiagnostics()
@@ -1677,6 +1689,7 @@ func (s *Server) applyDiagnosticResult(result diagnosticResult) error {
 }
 
 func (s *Server) applySnapshot(snapshot compilerservice.Snapshot, request diagnosticRequest) error {
+	previous := s.snapshot
 	s.setSnapshot(snapshot)
 	grouped := map[string][]diagnostic.Diagnostic{}
 	for _, item := range snapshot.Diagnostics {
@@ -1727,6 +1740,12 @@ func (s *Server) applySnapshot(snapshot compilerservice.Snapshot, request diagno
 		} else {
 			s.published[path] = params.URI
 		}
+	}
+	if s.inlayHintsChanged(previous, snapshot) {
+		return s.stream.write(message{
+			JSONRPC: "2.0", Method: "workspace/inlayHint/refresh",
+			ID: json.RawMessage(fmt.Sprintf(`"inlay-%d"`, snapshot.Version)),
+		})
 	}
 	return nil
 }

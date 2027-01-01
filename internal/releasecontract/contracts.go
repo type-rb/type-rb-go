@@ -155,7 +155,7 @@ func DiscoverLSP(root string) ([]Surface, error) {
 		return nil, err
 	}
 	methods := map[string]bool{}
-	notifications := map[string]bool{}
+	outputs := map[string]string{}
 	goast.Inspect(file, func(node goast.Node) bool {
 		if selection, ok := node.(*goast.SwitchStmt); ok {
 			member, ok := selection.Tag.(*goast.SelectorExpr)
@@ -169,11 +169,27 @@ func DiscoverLSP(root string) ([]Surface, error) {
 				}
 			}
 		}
-		if field, ok := node.(*goast.KeyValueExpr); ok {
-			if key, ok := field.Key.(*goast.Ident); ok && key.Name == "Method" {
-				if name, ok := quoted(field.Value); ok {
-					notifications[name] = true
+		if literal, ok := node.(*goast.CompositeLit); ok {
+			// A server request carries an ID and expects a reply.
+			method, kind := "", "LSP notification"
+			for _, element := range literal.Elts {
+				field, ok := element.(*goast.KeyValueExpr)
+				if !ok {
+					continue
 				}
+				key, ok := field.Key.(*goast.Ident)
+				if !ok {
+					continue
+				}
+				switch key.Name {
+				case "Method":
+					method, _ = quoted(field.Value)
+				case "ID":
+					kind = "LSP server request"
+				}
+			}
+			if method != "" {
+				outputs[method] = kind
 			}
 		}
 		return true
@@ -185,8 +201,8 @@ func DiscoverLSP(root string) ([]Surface, error) {
 	for name := range methods {
 		result = append(result, Surface{ID: "lsp:" + name, Kind: "LSP input", Source: source})
 	}
-	for name := range notifications {
-		result = append(result, Surface{ID: "lsp-output:" + name, Kind: "LSP notification", Source: source})
+	for name, kind := range outputs {
+		result = append(result, Surface{ID: "lsp-output:" + name, Kind: kind, Source: source})
 	}
 	return result, nil
 }
