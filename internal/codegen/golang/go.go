@@ -76,6 +76,7 @@ type generator struct {
 	oidcRuntime       bool
 	arrayRuntime      bool
 	dynamicOutput     bool
+	quotedOutput      bool
 	genericAny        bool
 	iterableRuntime   bool
 	arrayIndexRuntime bool
@@ -249,6 +250,9 @@ func generatePass(program *ir.Program, projectNames *goProjectNames, ormRuntime 
 	}
 	if g.dynamicOutput {
 		g.dynamicOutputSupport()
+	}
+	if g.quotedOutput {
+		g.quotedOutputSupport()
 	}
 	if g.arrayRuntime {
 		g.arrayRuntimeSupport()
@@ -508,7 +512,7 @@ func (g *generator) statement(statement ir.Statement) {
 			}
 		} else {
 			name := g.variableIdentifier(n)
-			if n.Type.Kind == types.Union {
+			if n.Type.Kind == types.Union || n.Type.Kind == types.Any {
 				// The initializer's concrete Go type must not narrow checked storage.
 				g.line("var " + name + " " + g.goType(n.Type) + " = " + g.exprExpected(n.Value, n.Type))
 			} else {
@@ -2327,6 +2331,7 @@ func (g *generator) absorbRuntimeRequirements(child *generator) {
 	g.oidcRuntime = g.oidcRuntime || child.oidcRuntime
 	g.arrayRuntime = g.arrayRuntime || child.arrayRuntime
 	g.dynamicOutput = g.dynamicOutput || child.dynamicOutput
+	g.quotedOutput = g.quotedOutput || child.quotedOutput
 	g.genericAny = g.genericAny || child.genericAny
 	g.iterableRuntime = g.iterableRuntime || child.iterableRuntime
 	g.arrayIndexRuntime = g.arrayIndexRuntime || child.arrayIndexRuntime
@@ -2954,6 +2959,7 @@ func (g *generator) portableFloatString(value string) string {
 }
 
 func (g *generator) jsonParse(call *ir.Call, argument string, comments bool) string {
+	g.requireJSONWire()
 	g.requireImport("encoding/json", "stdjson")
 	g.requireImport("errors", "")
 	g.requireImport("io", "")
@@ -3017,7 +3023,8 @@ func (g *generator) jsonParse(call *ir.Call, argument string, comments bool) str
 			return $prefixNewJSONValueArray($items), nil
 		case map[string]any:
 			fields := make(map[string]$value, len(value))
-			for key, item := range value {
+			for _, key := range __trb_jsonwire.ObjectKeys(value) {
+				item := value[key]
 				var child *TrbFloatShape
 				if shape != nil {
 					child = shape.Hash
@@ -3043,12 +3050,16 @@ func (g *generator) jsonParse(call *ir.Call, argument string, comments bool) str
 	return "func(source string) " + resultType + " { " + shapeType + "; var shape *TrbFloatShape; " + body + " }(" + argument + ")"
 }
 
-func (g *generator) jsonStringify(call *ir.Call, argument string) string {
+func (g *generator) requireJSONWire() {
 	support := jsonwire.Path
 	if g.goModule != "" {
 		support = strings.TrimSuffix(g.goModule, "/") + "/" + support
 	}
 	g.requireImport(support, "__trb_jsonwire")
+}
+
+func (g *generator) jsonStringify(call *ir.Call, argument string) string {
+	g.requireJSONWire()
 	resultAlias := g.typeAliases["Result"]
 	if resultAlias == "" {
 		resultAlias = "__trb_result"

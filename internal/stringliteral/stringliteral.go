@@ -3,9 +3,22 @@
 package stringliteral
 
 import (
+	_ "embed"
 	"strconv"
 	"strings"
 )
+
+//go:embed quote.go
+var quoteSource string
+
+// QuoteFunction supplies the same literal writer to generated Go and the REPL.
+func QuoteFunction(name string) string {
+	_, body, ok := strings.Cut(quoteSource, "func Quote(")
+	if !ok {
+		panic("missing literal writer")
+	}
+	return "func " + name + "(" + body
+}
 
 // Unquote accepts the existing quoted-literal escapes plus \# in double-quoted
 // Strings. Pairwise scanning preserves backslash parity and never interprets

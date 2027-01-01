@@ -3586,10 +3586,13 @@ func TestStandardPackageSignaturesAndReservedPathsAreChecked(t *testing.T) {
 
 func TestPortableArrayOutputUsesOneLineAcrossBackends(t *testing.T) {
 	source := []byte("def main()\n\tputs([\"compiler\", \"web\"])\n\treturn\nend\n")
-	wants := map[string][]string{
-		"go":         {"strconv.Quote(item)", `strings.Join(parts, ", ")`},
-		"ruby":       {`$stdout.puts((["compiler", "web"]).inspect)`},
-		"typescript": {`.map((item) => JSON.stringify(item)).join(", ")`},
+	wants := map[string]struct {
+		printCall string
+		fragments []string
+	}{
+		"go":         {"fmt.Println(", []string{"parts[index] = trbQuote_", `strings.Join(parts, ", ")`}},
+		"ruby":       {"$stdout.puts(", []string{`$stdout.puts(__trb_output_text(["compiler", "web"]))`, `items.join(", ")`}},
+		"typescript": {"console.log(", []string{`.map((item) => ('"' + item.replace(`, `.join(", ")`}},
 	}
 	for mode, expected := range wants {
 		artifact, err := Compile("array_output.trb", source, mode)
@@ -3597,7 +3600,10 @@ func TestPortableArrayOutputUsesOneLineAcrossBackends(t *testing.T) {
 			t.Fatalf("%s: %v", mode, err)
 		}
 		output := string(artifact.Output)
-		for _, fragment := range expected {
+		if count := strings.Count(output, expected.printCall); count != 1 {
+			t.Fatalf("%s emitted %d print calls, want one:\n%s", mode, count, output)
+		}
+		for _, fragment := range expected.fragments {
 			if !strings.Contains(output, fragment) {
 				t.Fatalf("%s output is missing %q:\n%s", mode, fragment, output)
 			}
