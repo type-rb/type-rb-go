@@ -40,6 +40,28 @@ func cursorSource(source string, cursor int) (string, bool) {
 	}
 }
 
+// WithoutSources drops checked declarations from edited files. Locals in
+// an unchanged caller can still depend on an imported function's old result.
+// Recompute those bindings on demand without mutating the shared snapshot.
+func (c Context) WithoutSources(changed map[string]bool) Context {
+	if len(changed) == 0 {
+		return c
+	}
+	c.checked = nil
+	c.iterationParameters = nil
+	hidden := map[string]bool{}
+	c.Symbols = slices.DeleteFunc(slices.Clone(c.Symbols), func(s Symbol) bool {
+		if s.Definition == nil || !changed[s.Definition.Path] {
+			return false
+		}
+		if s.Kind == CompletionType || s.Kind == CompletionModule {
+			hidden[s.Name] = true
+		}
+		return true
+	})
+	return withoutHiddenTypes(c, hidden)
+}
+
 // A file may already end in an unfinished access when the server opens it.
 // Use the resolver's source contracts for declarations that have no checked
 // snapshot yet. Keep the shared checked context immutable across queries.
@@ -65,17 +87,14 @@ func withSourceDeclarations(context Context, source string, cursor int, mode str
 		}
 	}
 	context.enclosingClass = classScopeAt(program.Statements, "", cursor)
-	exports := resolver.CollectExports(program.Statements)
-	for _, checked := range context.Symbols {
-		delete(exports, checked.Name)
-	}
+	exports := sourceSymbols(program, context.Symbols)
 	if len(exports) == 0 {
 		return context
 	}
 	first := len(context.Symbols)
 	context.Symbols = slices.Clone(context.Symbols)
 	for _, name := range slices.Sorted(maps.Keys(exports)) {
-		symbol := standardExportSymbol(exports[name])
+		symbol := exports[name]
 		if symbol.Kind == CompletionType {
 			symbol.Detail += " " + name
 		}
@@ -157,6 +176,52 @@ func classReceiver(node *ast.ClassStatement, name string, static bool) Symbol {
 		self.Members = append(self.Members, constructor)
 	}
 	return self
+}
+
+// Source methods preserve authored parameter names and defaults while a
+// body is incomplete. Catalog signatures only retain public argument labels.
+func sourceSymbols(program *ast.Program, checked []Symbol) map[string]Symbol {
+	exports := resolver.CollectExports(program.Statements)
+	for _, symbol := range checked {
+		delete(exports, symbol.Name)
+	}
+	if len(exports) == 0 {
+		return nil
+	}
+	symbols := make(map[string]Symbol, len(exports))
+	for _, statement := range program.Statements {
+		node, ok := statement.(*ast.MethodStatement)
+		if !ok {
+			continue
+		}
+		if _, duplicate := symbols[node.Name]; duplicate {
+			// Keep the name visible without selecting either signature.
+			symbols[node.Name] = Symbol{Name: node.Name, Kind: CompletionFunction}
+			continue
+		}
+		if exports[node.Name].Kind != resolver.FunctionExport {
+			continue
+		}
+		symbol := sourceMethod(node)
+		symbol.Kind = CompletionFunction
+		symbols[node.Name] = symbol
+		delete(exports, node.Name)
+	}
+	for name, exported := range exports {
+		// A repeated field would give the constructor two labels and
+		// silently use the last type for all reads.
+		if exported.Kind == resolver.RecordExport && len(exported.Fields) > len(exported.Members) {
+			seen := map[string]bool{}
+			for _, field := range exported.Fields {
+				if seen[field.Name] {
+					delete(exported.Members, field.Name)
+				}
+				seen[field.Name] = true
+			}
+		}
+		symbols[name] = standardExportSymbol(exported)
+	}
+	return symbols
 }
 
 func sourceMethod(node *ast.MethodStatement) Symbol {
@@ -302,6 +367,9 @@ func addSourceConstructor(symbol *Symbol, exported resolver.Export) {
 		detail, call := standardCallDetail("new", nil, exported.Parameters, exported.Type)
 		symbol.Members = append(symbol.Members, Symbol{Name: "new", Kind: CompletionMethod, Type: exported.Type, Detail: detail, Call: call})
 	case resolver.RecordExport:
+		if len(exported.Fields) > len(exported.Members) {
+			return
+		}
 		var labels []string
 		call := &CallInfo{ParameterCount: len(exported.Fields)}
 		for _, field := range exported.Fields {

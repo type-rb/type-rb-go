@@ -38,6 +38,15 @@ type checkedTarget struct {
 	parameter string
 }
 
+// A draft may contain two declarations of the same member. Preserve
+// ambiguity across subsequent visits, including a third declaration.
+func indexUniqueDefinition[K comparable](definitions map[K]*DefinitionLocation, key K, target *DefinitionLocation) {
+	if prior, ok := definitions[key]; ok && (prior == nil || target == nil || *prior != *target) {
+		target = nil
+	}
+	definitions[key] = target
+}
+
 // IndexCheckedSources binds source positions in two passes so references
 // across modules are independent of file order.
 func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFile) {
@@ -51,17 +60,17 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 		contexts[module] = context
 		checked := file.Result
 		declare := func(symbol identity.Dispatch, name string, span token.Span) {
-			definitions[checkedTarget{call: symbol}] = source.declare(checked.Program.Tokens, name, span, false)
+			indexUniqueDefinition(definitions, checkedTarget{call: symbol}, source.declare(checked.Program.Tokens, name, span, false))
 		}
 		method := func(node *ast.MethodStatement, dispatch identity.Dispatch) {
 			declare(dispatch, node.Name, node.Span())
 			for _, param := range node.Parameters {
-				definitions[checkedTarget{dispatch, param.Name}] = source.declare(checked.Program.Tokens, param.Name, param.Span(), true)
+				indexUniqueDefinition(definitions, checkedTarget{dispatch, param.Name}, source.declare(checked.Program.Tokens, param.Name, param.Span(), true))
 			}
 		}
 		for statement, declaration := range checked.Declarations {
 			if declaration.Kind.IsType() {
-				typeDefinitions[declaration] = sourceDefinition(file.Path, declaration.LeafName(), statement.Span())
+				indexUniqueDefinition(typeDefinitions, declaration, sourceDefinition(file.Path, declaration.LeafName(), statement.Span()))
 			}
 			switch node := statement.(type) {
 			case *ast.MethodStatement:
@@ -86,7 +95,7 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 					declare(dispatch, variant.Name, variant.Span())
 					for _, param := range variant.Parameters {
 						if param.NamedOnly {
-							definitions[checkedTarget{dispatch, param.Name}] = source.declare(checked.Program.Tokens, param.Name, param.Span(), true)
+							indexUniqueDefinition(definitions, checkedTarget{dispatch, param.Name}, source.declare(checked.Program.Tokens, param.Name, param.Span(), true))
 						}
 					}
 				}
