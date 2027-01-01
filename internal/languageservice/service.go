@@ -75,6 +75,7 @@ type DefinitionLocation struct {
 // CallInfo records structured call syntax without making adapters parse the
 // human-readable signature in Detail.
 type CallInfo struct {
+	iteration             string
 	ParameterCount        int
 	ExplicitTypeArguments bool
 	TypeParameters        []string
@@ -87,6 +88,8 @@ type CallInfo struct {
 }
 
 type CallParameter struct {
+	// Keep the payload type for pattern bindings independently of its display label.
+	valueType            types.Type
 	Name                 string
 	Label                string
 	NamedOnly            bool
@@ -113,14 +116,17 @@ type CallSignature struct {
 
 // Symbol is the UI-independent semantic shape consumed by completion.
 type Symbol struct {
-	Name       string
-	Kind       CompletionKind
-	Detail     string
-	Type       types.Type
-	Call       *CallInfo
-	Members    []Symbol
-	Definition *DefinitionLocation
-	Import     *Import
+	// A candidate can be queried before it has a checked Context.Types entry.
+	typeParameters []string
+	sourceType     *sourceType
+	Name           string
+	Kind           CompletionKind
+	Detail         string
+	Type           types.Type
+	Call           *CallInfo
+	Members        []Symbol
+	Definition     *DefinitionLocation
+	Import         *Import
 }
 
 // TypeInfo retains generic parameters and transparent alias targets needed to
@@ -134,11 +140,17 @@ type TypeInfo struct {
 // Context is the checked project information available at a cursor position.
 // REPL contexts are rebuilt from typed IR after every accepted submission.
 type Context struct {
+	checked             *checkedSource
+	variables           map[int]types.Type
+	enclosingClass      *sourceClassScope
 	iterationParameters map[int]ir.IterationBinding
 	Symbols             []Symbol
-	TypeMembers         map[string][]Symbol
-	Types               map[string]TypeInfo
-	Implementations     map[SymbolID][]DefinitionLocation
+	// ExplicitImports retains ambiguous candidates. Only a matching written
+	// import can make them visible or select a particular origin.
+	ExplicitImports []Symbol
+	TypeMembers     map[string][]Symbol
+	Types           map[string]TypeInfo
+	Implementations map[SymbolID][]DefinitionLocation
 	// ModulePaths maps an authored import path to its resolved source filename.
 	ModulePaths map[string]string
 }
@@ -153,6 +165,9 @@ type CompletionRequest struct {
 	// declared or imported by the current editor source. LSP adapters use this
 	// while retaining a last-good checked context across invalid edits.
 	RepairImports bool
+	// ImportPathOnly limits automatic slash triggers to paths, excluding
+	// division operators and ordinary string contents.
+	ImportPathOnly bool
 }
 
 // SemanticRequest identifies a source position using the same checked context

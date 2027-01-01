@@ -70,6 +70,14 @@ type documentPositionParams struct {
 	Position     position               `json:"position"`
 }
 
+type completionParams struct {
+	documentPositionParams
+	Context struct {
+		TriggerKind      int    `json:"triggerKind"`
+		TriggerCharacter string `json:"triggerCharacter"`
+	} `json:"context"`
+}
+
 type selectionRangeParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 	Positions    []position             `json:"positions"`
@@ -116,6 +124,9 @@ type formattingParams struct {
 type codeActionParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 	Range        rangeValue             `json:"range"`
+	Context      struct {
+		Only []string `json:"only"`
+	} `json:"context"`
 }
 
 type publishDiagnosticsParams struct {
@@ -231,8 +242,19 @@ type signatureHelpResult struct {
 	ActiveParameter int                    `json:"activeParameter"`
 }
 
+type optionalVersionedTextDocumentIdentifier struct {
+	URI     string `json:"uri"`
+	Version *int   `json:"version"`
+}
+
+type textDocumentEdit struct {
+	TextDocument optionalVersionedTextDocumentIdentifier `json:"textDocument"`
+	Edits        []textEdit                              `json:"edits"`
+}
+
 type workspaceEdit struct {
-	Changes map[string][]textEdit `json:"changes"`
+	Changes         map[string][]textEdit `json:"changes,omitempty"`
+	DocumentChanges []textDocumentEdit    `json:"documentChanges,omitempty"`
 }
 
 type prepareRenameResult struct {
@@ -255,6 +277,21 @@ type command struct {
 type codeLens struct {
 	Range   rangeValue `json:"range"`
 	Command command    `json:"command"`
+}
+
+type initializeParams struct {
+	Capabilities struct {
+		TextDocument struct {
+			Definition struct {
+				LinkSupport bool `json:"linkSupport"`
+			} `json:"definition"`
+		} `json:"textDocument"`
+		Workspace struct {
+			WorkspaceEdit struct {
+				DocumentChanges bool `json:"documentChanges"`
+			} `json:"workspaceEdit"`
+		} `json:"workspace"`
+	} `json:"capabilities"`
 }
 
 type initializeResult struct {

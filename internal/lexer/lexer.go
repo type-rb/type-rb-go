@@ -20,6 +20,28 @@ type Lexer struct {
 	column int
 	tokens []token.Token
 	diags  []diagnostic.Diagnostic
+	end    PrefixContext
+}
+
+// PrefixContext describes the position immediately after a partial source
+// buffer. An open interpolation resumes code inside a string. Offsets are
+// relative to the original UTF-8 source, including text before the string.
+type PrefixContext struct {
+	Text            bool
+	StringStart     int
+	ExpressionStart int
+}
+
+func ContextAtEnd(source []byte) PrefixContext {
+	if !utf8.Valid(source) {
+		return PrefixContext{Text: true}
+	}
+	l := &Lexer{source: source, line: 1, column: 1}
+	l.run()
+	if n := len(l.tokens); n >= 2 && l.tokens[n-2].Kind == token.Comment {
+		l.end.Text = true
+	}
+	return l.end
 }
 
 func Lex(source []byte) ([]token.Token, []diagnostic.Diagnostic) {
@@ -291,6 +313,7 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 	}
 	l.advance()
 	interpolationDepth := 0
+	expressionStart := 0
 	innerQuote := byte(0)
 	for l.offset < len(l.source) {
 		if l.source[l.offset] == '\\' {
@@ -301,6 +324,9 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 			continue
 		}
 		if quote == '"' && l.offset+1 < len(l.source) && l.source[l.offset] == '#' && l.source[l.offset+1] == '{' && innerQuote == 0 {
+			if interpolationDepth == 0 {
+				expressionStart = l.offset + 2
+			}
 			interpolationDepth++
 			l.advance()
 			l.advance()
@@ -324,6 +350,9 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 				interpolationDepth++
 			} else if b == '}' {
 				interpolationDepth--
+				if interpolationDepth == 0 {
+					expressionStart = 0
+				}
 			}
 			l.advance()
 			continue
@@ -335,6 +364,7 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 		}
 		l.advance()
 	}
+	l.end = PrefixContext{Text: interpolationDepth == 0 || innerQuote != 0, StringStart: begin, ExpressionStart: expressionStart}
 	l.emit(kind, string(l.source[begin:l.offset]), start)
 	l.diags = append(l.diags, diagnostic.Diagnostic{
 		Severity: diagnostic.Error,

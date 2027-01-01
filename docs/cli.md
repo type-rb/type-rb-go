@@ -256,6 +256,11 @@ Programs run in the directory where you invoked `trb run`. Relative file
 reads and writes use that directory even when you pass a file or a project
 configuration from another directory.
 
+For a `trb/cli` application, `trb run` and `trb FILE.trb` preserve status 2
+for invalid arguments and status 1 for an application error reported by
+`fail`. Both forward the application's diagnostic without adding a second
+`trb: exit status` line.
+
 Project execution writes target source below `.trb/run`; standalone execution
 uses an operating-system temporary directory. Both remove generated source
 after the child process exits. TypeRB forwards interrupts and termination
@@ -503,18 +508,24 @@ REPL. The session adds deterministic hidden imports while ordinary project
 source continues to require explicit imports. Completion offers types such as
 `Date` and `Result`, declaration roots such as `Math`, and functions such as
 `md5` in a scratch session. Accepting an import candidate inserts its ordinary
-import visibly into the input. If more than one package exports the same name,
-the menu shows each origin and accepting one inserts the selected import.
+import visibly into the input. A name shared by multiple modules needs an
+explicit path to disambiguate it.
 When the input consists only of that candidate, Tab keeps even a unique match
 as a cancellable selection. Escape, Backspace, or Delete restores the original
 input without confirming the candidate. Enter confirms the selection by
 replacing the editable input with only the import; a later Enter submits that
-import. Typing `.` for a selected declaration root or `(` for a selected
-parameterized function instead confirms the candidate as an expression: the
+import. Typing `.` for a selected type or module, or `(` for a selected
+parameterized function, confirms the candidate as an expression. The
 visible import is prepended, the character is inserted after the candidate,
 and editing continues. Other ordinary characters cancel the selection and edit
 the original input. Completion inside a larger expression keeps the expression
 and prepends its import.
+
+To write the import directly, type `import trb/std/pa` and press Tab to
+complete the path. For a named import, try `import { Date as Day } from
+trb/std/ti`, then Tab and Enter. Enter `Day.new(2025, 1, 2).ye` and press
+Tab to insert `year()`. Only the current name or path changes while you
+are editing an import. Names already imported from that module are omitted.
 
 Project checking does not execute unrelated initializers. The REPL initializes
 the session's explicit and hidden auto-import closures in dependency-first
@@ -543,12 +554,19 @@ source. Enter reindents a multiline submission with a visual width of two
 spaces per level and indents the next line while a block or delimiter is open.
 The accepted input retains that visual width on screen, while the value used
 for evaluation and history storage is converted to canonical tab-based
-indentation. Terminals also provide
-cursor editing, Up/Down history, and Ctrl-R
-reverse search. Ctrl-B/F moves by
-character, Ctrl-A/E by line, Alt-B/F by word, and Ctrl-P/N moves vertically or
-through history. Ctrl-C cancels current input or evaluation without exiting;
-Ctrl-D exits.
+indentation.
+
+- Left/Right or Ctrl-B/F move by one visible character. Backspace and Delete
+  remove a whole grapheme, including a base letter with combining marks,
+  a flag or a joined emoji. This does not change string indexing in TypeRB.
+- Ctrl-A/E move to the start or end of the line. Alt-B/F move by word.
+  Up/Down or Ctrl-P/N move vertically or browse history. Return to the draft
+  to resume typing at the saved cursor position.
+- Ctrl-R searches history in reverse. Repeat Ctrl-R to see an older match.
+  Backspace edits the query. Enter accepts the match for editing. Ctrl-G
+  restores the draft and cursor.
+- Ctrl-C interrupts input or evaluation. Ctrl-D deletes the character under
+  the cursor and exits only on an empty buffer.
 
 The REPL imposes no fixed iteration-count limit on Range or `while` loops.
 Range `each` reads values incrementally, and `each_slice` materializes only the

@@ -7,7 +7,8 @@ Language support for [TypeRB](https://github.com/type-rb/type-rb).
 
 ## Features
 
-- Syntax highlighting and declaration snippets
+- Syntax highlighting, indentation, entry point and collection snippets
+- A project or standalone REPL in an integrated terminal
 - Project-wide diagnostics and quick fixes
 - Checked completion for declarations, instantiated generic and transparent
   alias members, and call arguments
@@ -49,15 +50,14 @@ sibling files are not compiled, and Go is the default target mode.
 
 Use Visual Studio Code 1.130 or newer.
 
-Use TypeRB 0.4.9 or newer for directory-independent Go builds and deterministic
-module initialization when running, debugging, and testing projects. The extension
-uses the installed compiler; it does not bundle a TypeRB executable.
-
-Install the TypeRB compiler and make `trb` available on `PATH`:
+The extension uses an installed compiler. To use the Go implementation,
+install the companion executable and set `"typerb.server.path": "trbg"`
+in VS Code settings. If VS Code cannot find the command, use the absolute
+path printed by `command -v trbg`.
 
 ```sh
-brew install type-rb/tap/trb
-trb version
+brew install type-rb/tap/trbg
+trbg --version
 ```
 
 ## Getting started
@@ -93,17 +93,33 @@ use a process runtime; TypeScript browser test hosting is not yet available.
 Create a small Go-targeted project from a terminal with:
 
 ```sh
-trb init --mode go --module example.com/hello hello
+trbg init --mode go --module example.com/hello hello
 code hello
 ```
 
 See [A Tour of TypeRB](https://type-rb.github.io/tour/) for an introduction to
 the language.
 
+## Interactive terminal
+
+Run **TypeRB: Start REPL** from the Command Palette. An active project file
+selects its project configuration. For a standalone file the command starts
+in its directory. Without an active TypeRB editor, choose a context when
+more than one is available. Each invocation creates a new session. The
+command leaves unsaved edits alone and does not submit the file contents.
+
+Enter `name := "Ada"` and press Enter, then type `name.upc` and press Tab.
+Press Enter to evaluate `name.upcase()`. Use `:quit` to exit.
+
 ## Configuration
 
 - `typerb.server.path` selects the `trb` executable. The default is `trb` from
   `PATH`; relative paths are resolved from the workspace folder.
+- `typerb.repl.path` optionally selects a separate executable for the REPL.
+  The command uses this first, followed by an explicitly set `typerb.server.path`.
+  With neither path set, install `trb` on `PATH` for native mode or `trbg` for
+  Go, Ruby and TypeScript modes. A standalone REPL starts with `trb` unless
+  you select a different mode in `typerb.standalone.mode` or set a path.
 - `typerb.server.config` adds an explicit `trbconfig.jsonc` when automatic
   workspace discovery is not sufficient. Relative paths are resolved from the
   workspace folder.

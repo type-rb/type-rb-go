@@ -619,7 +619,10 @@ func formatTokensAt(tokens []token.Token, baseIndent int, flatJSX bool) string {
 	var beforePrevious *token.Token
 	inBlockParameters := false
 	lineKind := firstCode(tokens)
-	importLine := lineKind == "import" || importFromLine(tokens)
+	// Only a top-level activation with an unquoted path uses import spacing.
+	// Calls such as activate(a / b) retain expression spacing.
+	activation := baseIndent == 0 && !flatJSX && lineKind == "activate" && len(tokens) > 1 && tokens[1].Kind == token.Identifier
+	importLine := lineKind == "import" || activation || importFromLine(tokens)
 	genericDepth := 0
 	closedGeneric := false
 	classInheritance := false

@@ -1,6 +1,8 @@
 package languageservice
 
 import (
+	"bytes"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/callsignature"
 	"github.com/type-rb/type-rb-go/internal/declaration"
+	"github.com/type-rb/type-rb-go/internal/identity"
 	"github.com/type-rb/type-rb-go/internal/ir"
 	"github.com/type-rb/type-rb-go/internal/parser"
 	"github.com/type-rb/type-rb-go/internal/resolver"
@@ -99,16 +102,30 @@ func buildProjectIndex(programs []*ir.Program) projectIndex {
 	return index
 }
 
+func projectSymbols(programs []*ir.Program, metadata *Context) map[string][]Symbol {
+	exports := make(map[string][]Symbol, len(programs))
+	for _, program := range programs {
+		if program != nil {
+			exports[program.ModulePath] = collectSymbols(program.Statements, "", program, metadata)
+		}
+	}
+	for _, symbols := range exports {
+		linkClassMembers(symbols, func(parent identity.Declaration) Symbol {
+			return visibleType(Context{Symbols: exports[parent.Module]}, parent.Name)
+		})
+	}
+	return exports
+}
+
 func buildProjectMetadata(programs []*ir.Program) projectIndex {
 	metadata := emptyContext()
 	programsByPath := make(map[string]*ir.Program, len(programs))
-	exportsByPath := make(map[string][]Symbol, len(programs))
+	exportsByPath := projectSymbols(programs, &metadata)
 	for _, program := range programs {
 		if program == nil {
 			continue
 		}
 		programsByPath[program.ModulePath] = program
-		exportsByPath[program.ModulePath] = collectSymbols(program.Statements, "", program.SourcePath, &metadata)
 	}
 	for _, program := range programs {
 		if program == nil {
@@ -135,7 +152,10 @@ func (index projectIndex) withSession(session *ir.Program, programs []*ir.Progra
 	for path, exports := range index.exportsByPath {
 		exportsByPath[path] = exports
 	}
-	exportsByPath[session.ModulePath] = collectSymbols(session.Statements, "", session.SourcePath, &metadata)
+	exportsByPath[session.ModulePath] = collectSymbols(session.Statements, "", session, &metadata)
+	linkClassMembers(exportsByPath[session.ModulePath], func(parent identity.Declaration) Symbol {
+		return visibleType(Context{Symbols: exportsByPath[parent.Module]}, parent.Name)
+	})
 	addDeclarationMembers(&metadata, session.Declarations)
 	for _, statement := range session.Statements {
 		if imported, ok := statement.(*ir.Import); ok && !imported.Implicit {
@@ -324,7 +344,7 @@ type indexedInterface struct {
 
 type indexedImplementation struct {
 	definition DefinitionLocation
-	interfaces []types.Type
+	class      *ir.Class
 	methods    map[string]DefinitionLocation
 }
 
@@ -333,6 +353,7 @@ func indexImplementations(programs []*ir.Program, context *Context) {
 		return
 	}
 	interfaces := map[string][]indexedInterface{}
+	byDeclaration := map[identity.Declaration][]indexedInterface{}
 	implementations := []indexedImplementation{}
 	var visit func([]ir.Statement, string, string)
 	visit = func(statements []ir.Statement, owner, sourcePath string) {
@@ -350,6 +371,9 @@ func indexImplementations(programs []*ir.Program, context *Context) {
 				for _, method := range node.Methods {
 					item.methods[method.Name] = *sourceDefinition(sourcePath, method.Name, method.SourceSpan())
 				}
+				if !node.Declaration.Empty() {
+					byDeclaration[node.Declaration] = append(byDeclaration[node.Declaration], item)
+				}
 				interfaces[qualified] = append(interfaces[qualified], item)
 				if qualified != node.Name {
 					interfaces[node.Name] = append(interfaces[node.Name], item)
@@ -358,7 +382,7 @@ func indexImplementations(programs []*ir.Program, context *Context) {
 				qualified := qualify(owner, node.Name)
 				item := indexedImplementation{
 					definition: *sourceDefinition(sourcePath, node.Name, node.SourceSpan()),
-					interfaces: append([]types.Type(nil), node.Implements...),
+					class:      node,
 					methods:    map[string]DefinitionLocation{},
 				}
 				for _, member := range node.Body {
@@ -379,8 +403,23 @@ func indexImplementations(programs []*ir.Program, context *Context) {
 		}
 	}
 	for _, implementation := range implementations {
-		for _, implemented := range implementation.interfaces {
-			candidates := interfaces[implemented.Name]
+		// Prefer the same resolved contract as interface dispatch. A source
+		// alias can have a different name, and unrelated modules may each
+		// declare an interface with the same spelling.
+		class := implementation.class
+		contracts, refs := class.ResolvedImplements, class.ResolvedImplementReferences
+		if len(contracts) == 0 {
+			contracts, refs = class.Implements, class.ImplementReferences
+		}
+		for i, implemented := range contracts {
+			declaration := implemented.Declaration
+			if i < len(refs) && refs[i] != nil && !refs[i].Declaration.Empty() {
+				declaration = refs[i].Declaration
+			}
+			candidates := byDeclaration[declaration]
+			if declaration.Empty() {
+				candidates = interfaces[implemented.Name]
+			}
 			if len(candidates) != 1 {
 				continue
 			}
@@ -440,38 +479,84 @@ func BuildProjectImportCandidates(programs []*ir.Program) ProjectImportCandidate
 			modulePaths[program.ModulePath] = true
 		}
 	}
+	metadata := emptyContext()
+	exports := projectSymbols(programs, &metadata)
 	for _, program := range programs {
 		if program == nil {
 			continue
 		}
 		importPath := projectImportPath(program.ModulePath, modulePaths)
-		metadata := emptyContext()
-		for _, symbol := range collectSymbols(program.Statements, "", program.SourcePath, &metadata) {
+		for _, symbol := range exports[program.ModulePath] {
+			if symbol.Name == "main" || privateName(symbol.Name) {
+				continue
+			}
 			byName[symbol.Name] = append(byName[symbol.Name], withImportFromModule(symbol, importPath, program.ModulePath))
 		}
 	}
 	return ProjectImportCandidates{byName: byName}
 }
 
-// ForModule returns names with exactly one origin after declarations from
-// modulePath have been excluded.
+// WithSourceChanges refreshes importable names even if a project cannot be
+// checked yet. Retain checked signatures from unchanged files and collect
+// only exports from changed syntax. These never become checked contexts.
+func (c ProjectImportCandidates) WithSourceChanges(previous, current map[string][]byte) ProjectImportCandidates {
+	paths := make(map[string]bool, len(current))
+	unchanged := make(map[string]bool, len(current))
+	for path, source := range current {
+		paths[path] = true
+		prior, ok := previous[path]
+		unchanged[path] = ok && bytes.Equal(prior, source)
+	}
+	result := ProjectImportCandidates{byName: map[string][]Symbol{}}
+	for name, origins := range c.byName {
+		for _, symbol := range origins {
+			module := symbol.Import.ModulePath
+			if !unchanged[module] {
+				continue
+			}
+			// Adding or removing a sibling file can change the short
+			// import path for an unchanged directory index.
+			if path := projectImportPath(module, paths); path != symbol.Import.Path {
+				symbol = withImportFromModule(symbol, path, module)
+			}
+			result.byName[name] = append(result.byName[name], symbol)
+		}
+	}
+	for module, source := range current {
+		if unchanged[module] {
+			continue
+		}
+		program, _ := parser.Parse(source)
+		path := projectImportPath(module, paths)
+		for name, exported := range resolver.CollectExports(program.Statements) {
+			if name == "main" || privateName(name) {
+				continue
+			}
+			symbol := standardExportSymbol(exported)
+			result.byName[name] = append(result.byName[name], withImportFromModule(symbol, path, module))
+		}
+	}
+	return result
+}
+
+// ForModule excludes declarations owned by the requesting module. Only a
+// unique remaining origin is eligible for an automatic import.
 func (c ProjectImportCandidates) ForModule(modulePath string) Context {
 	result := emptyContext()
 	for _, origins := range c.byName {
-		var candidate Symbol
-		count := 0
-		for _, symbol := range origins {
-			if symbol.Import != nil && symbol.Import.ModulePath == modulePath {
-				continue
-			}
-			candidate = symbol
-			count++
+		if modulePath != "" {
+			origins = slices.DeleteFunc(slices.Clone(origins), func(symbol Symbol) bool {
+				return symbol.Import != nil && symbol.Import.ModulePath == modulePath
+			})
 		}
-		if count == 1 {
-			result.Symbols = append(result.Symbols, candidate)
+		if len(origins) == 1 {
+			result.Symbols = append(result.Symbols, origins[0])
+		} else {
+			result.ExplicitImports = append(result.ExplicitImports, origins...)
 		}
 	}
 	sortSymbols(result.Symbols)
+	sortSymbols(result.ExplicitImports)
 	return result
 }
 
@@ -482,8 +567,8 @@ func BuildImportCandidates(programs []*ir.Program, modulePath string) Context {
 }
 
 // StandardImportCandidates returns public portable declarations that can be
-// made visible by inserting one explicit import. Duplicate top-level names are
-// omitted, while package roots retain their qualified member completion.
+// made visible by inserting one explicit import. Duplicate names require a
+// path, while package roots retain their qualified member completion.
 func StandardImportCandidates(mode string) Context {
 	byName := map[string][]Symbol{}
 	for _, definition := range stdlib.PublicPortablePackages(mode) {
@@ -491,57 +576,92 @@ func StandardImportCandidates(mode string) Context {
 			byName[symbol.Name] = append(byName[symbol.Name], withImport(symbol, definition.Path))
 		}
 	}
-	result := emptyContext()
-	for _, origins := range byName {
-		if len(origins) == 1 {
-			result.Symbols = append(result.Symbols, origins[0])
-		}
-	}
-	sortSymbols(result.Symbols)
-	return result
+	return (ProjectImportCandidates{byName: byName}).ForModule("")
 }
 
-// MergeImportCandidateSets keeps only names with one possible source package.
+// MergeImportCandidateSets resolves uniqueness across all candidate sets.
 // Editors must not silently choose between a project and standard declaration.
 func MergeImportCandidateSets(contexts ...Context) Context {
 	byName := map[string][]Symbol{}
 	for _, context := range contexts {
-		for _, symbol := range context.Symbols {
+		for _, symbol := range slices.Concat(context.Symbols, context.ExplicitImports) {
 			byName[symbol.Name] = append(byName[symbol.Name], symbol)
 		}
 	}
-	result := emptyContext()
-	for _, origins := range byName {
-		if len(origins) == 1 {
-			result.Symbols = append(result.Symbols, origins[0])
-		}
+	return (ProjectImportCandidates{byName: byName}).ForModule("")
+}
+
+// WithVisibleImports makes existing imports available while an unsaved
+// buffer is waiting for its first successful check. Hover and signature
+// help must never invent an import that the user has not written.
+func WithVisibleImports(current, candidates Context, source string) Context {
+	if len(candidates.Symbols)+len(candidates.ExplicitImports) == 0 || !strings.Contains(source, "import") {
+		return current
 	}
-	sortSymbols(result.Symbols)
-	return result
+	return mergeSourceImports(current, candidates, source, false)
 }
 
 // MergeImportCandidates replaces symbols retained from a stale checked
 // snapshot when the current source no longer declares or imports that name.
 // This lets completion repair a missing import without weakening diagnostics.
 func MergeImportCandidates(current, candidates Context, source string) Context {
-	visible, bareImports := sourceVisibility(source)
-	result := current
-	byName := make(map[string]Symbol, len(current.Symbols)+len(candidates.Symbols))
+	return mergeSourceImports(current, candidates, source, true)
+}
+
+func mergeSourceImports(current, candidates Context, source string, repair bool) Context {
+	visible, imports := sourceVisibility(source)
+	return mergeImportBindings(current, candidates, visible, imports, repair)
+}
+
+func mergeImportBindings(current, candidates Context, visible map[string]bool, imports sourceImports, repair bool) Context {
+	byName := make(map[string]Symbol, len(current.Symbols))
 	for _, symbol := range current.Symbols {
 		byName[symbol.Name] = symbol
 	}
-	for _, symbol := range candidates.Symbols {
-		alreadyImported := symbol.Import != nil && symbol.Import.Symbol == "" && bareImports[symbol.Import.Path]
-		if !visible[symbol.Name] && !alreadyImported {
+	add := func(symbol Symbol, allowRepair bool) {
+		if name := imports.localName(symbol); name != "" {
+			// An open project module can change while the checked snapshot
+			// still contains the old declaration under this local name.
+			projectType := symbol.sourceType != nil && !stdlib.IsReservedPath(symbol.Import.Path)
+			if _, checked := byName[name]; !checked || projectType {
+				byName[name] = withoutImport(importedAs(symbol, name))
+			}
+		} else if allowRepair && !visible[symbol.Name] {
 			byName[symbol.Name] = symbol
 		}
 	}
-	result.Symbols = make([]Symbol, 0, len(byName))
-	for _, symbol := range byName {
-		result.Symbols = append(result.Symbols, symbol)
+	for _, symbol := range candidates.Symbols {
+		add(symbol, repair)
 	}
-	sortSymbols(result.Symbols)
-	return result
+	for _, symbol := range candidates.ExplicitImports {
+		add(symbol, false)
+	}
+	current.Symbols = make([]Symbol, 0, len(byName))
+	for _, symbol := range byName {
+		current.Symbols = append(current.Symbols, symbol)
+	}
+	sortSymbols(current.Symbols)
+	return current
+}
+
+// An empty key denotes the declaration root selected by a bare import.
+type sourceImports map[string]map[string]string
+
+func (imports sourceImports) localName(symbol Symbol) string {
+	if symbol.Import == nil {
+		return ""
+	}
+	names := imports[symbol.Import.Path]
+	if name := names[symbol.Name]; name != "" {
+		return name
+	}
+	if alias, ok := names[""]; ok && symbol.Import.Symbol == "" {
+		if alias != "" {
+			return alias
+		}
+		return symbol.Name
+	}
+	return ""
 }
 
 func sourceVisibleNames(source string) map[string]bool {
@@ -549,9 +669,9 @@ func sourceVisibleNames(source string) map[string]bool {
 	return visible
 }
 
-func sourceVisibility(source string) (map[string]bool, map[string]bool) {
+func sourceVisibility(source string) (map[string]bool, sourceImports) {
 	visible := map[string]bool{}
-	bareImports := map[string]bool{}
+	imports := sourceImports{}
 	program, _ := parser.Parse([]byte(source))
 	for name := range resolver.CollectExports(program.Statements) {
 		visible[name] = true
@@ -561,17 +681,72 @@ func sourceVisibility(source string) (map[string]bool, map[string]bool) {
 		if !ok {
 			continue
 		}
+		if imports[imported.Path] == nil {
+			imports[imported.Path] = map[string]string{}
+		}
 		if len(imported.Symbols) == 0 {
-			bareImports[imported.Path] = true
+			imports[imported.Path][""] = imported.Alias
+			if imported.Alias != "" {
+				visible[imported.Alias] = true
+			}
 		}
 		for _, name := range imported.Symbols {
-			visible[name] = true
-		}
-		if imported.Alias != "" {
-			visible[imported.Alias] = true
+			local := name
+			if alias := imported.SymbolAliases[name]; alias != "" {
+				local = alias
+			}
+			visible[local] = true
+			imports[imported.Path][name] = local
 		}
 	}
-	return visible, bareImports
+	return visible, imports
+}
+
+func importedAs(symbol Symbol, name string) Symbol {
+	if symbol.Name != name && (symbol.Kind == CompletionType || symbol.Kind == CompletionModule) {
+		symbol = localizeOwner(symbol, symbol.Name, name)
+	}
+	symbol.Name = name
+	return symbol
+}
+
+// Keep the local owner on returned values, including through another call.
+// Candidates are shared by editors, so an alias must not mutate their types.
+func localizeOwner(symbol Symbol, from, to string) Symbol {
+	symbol.Type = localizeType(symbol.Type, from, to)
+	if symbol.sourceType != nil {
+		metadata := *symbol.sourceType
+		metadata.members = slices.Clone(metadata.members)
+		for i, member := range metadata.members {
+			metadata.members[i] = localizeOwner(member, from, to)
+		}
+		symbol.sourceType = &metadata
+	}
+	symbol.Members = slices.Clone(symbol.Members)
+	for i, member := range symbol.Members {
+		symbol.Members[i] = localizeOwner(member, from, to)
+	}
+	return symbol
+}
+
+func localizeType(t types.Type, from, to string) types.Type {
+	if t.Kind == types.Named && (t.Name == from || strings.HasPrefix(t.Name, from+"::")) {
+		t.Name = to + strings.TrimPrefix(t.Name, from)
+	}
+	t.Args = slices.Clone(t.Args)
+	for i, param := range t.Args {
+		t.Args[i] = localizeType(param, from, to)
+	}
+	return t
+}
+
+func withoutImport(symbol Symbol) Symbol {
+	symbol.Import = nil
+	symbol.Members = slices.Clone(symbol.Members)
+	for i, member := range symbol.Members {
+		symbol.Members[i] = withoutImport(member)
+	}
+	return symbol
 }
 
 func withImport(symbol Symbol, path string) Symbol {
@@ -619,24 +794,31 @@ func addDeclarationMembers(context *Context, catalog *declaration.Catalog) {
 	}
 	sort.Strings(typeNames)
 	for _, typeName := range typeNames {
-		declared := catalog.Types[typeName]
-		existing := map[string]bool{}
-		for _, member := range context.TypeMembers[typeName] {
-			existing[member.Name] = true
-		}
-		memberNames := make([]string, 0, len(declared.InstanceMembers))
-		for name := range declared.InstanceMembers {
-			memberNames = append(memberNames, name)
-		}
-		sort.Strings(memberNames)
-		for _, name := range memberNames {
-			member := declared.InstanceMembers[name]
-			if privateName(member.Name) || existing[member.Name] {
-				continue
-			}
-			context.TypeMembers[typeName] = append(context.TypeMembers[typeName], declarationSymbol(member))
-		}
+		context.TypeMembers[typeName] = appendDeclarationMembers(context.TypeMembers[typeName], catalog.Types[typeName])
 	}
+}
+
+func appendDeclarationMembers(members []Symbol, declared *declaration.Type) []Symbol {
+	if declared == nil || len(declared.InstanceMembers) == 0 {
+		return members
+	}
+	existing := map[string]bool{}
+	for _, member := range members {
+		existing[member.Name] = true
+	}
+	memberNames := make([]string, 0, len(declared.InstanceMembers))
+	for name := range declared.InstanceMembers {
+		memberNames = append(memberNames, name)
+	}
+	sort.Strings(memberNames)
+	for _, name := range memberNames {
+		member := declared.InstanceMembers[name]
+		if privateName(member.Name) || existing[member.Name] {
+			continue
+		}
+		members = append(members, declarationSymbol(member))
+	}
+	return members
 }
 
 func declarationSymbol(member declaration.Member) Symbol {
@@ -740,16 +922,18 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 	if !standard {
 		definition, standard = stdlib.Lookup(strings.TrimSuffix(imported.Path, "/index"))
 	}
+	var sourceExports map[string]resolver.Export
 	if standard {
-		exports = append(exports, standardSymbols(definition)...)
+		sourceExports = standardSourceExports(definition)
+		exports = append(slices.Clone(exports), standardSymbols(definition, sourceExports)...)
 		if definition.Root != "" {
-			exports = append(exports, standardPackageRootSymbol(definition, standardSourceExports(definition)))
+			exports = append(exports, standardPackageRootSymbol(definition, sourceExports))
 		}
 	}
 	if len(exports) == 0 {
 		if program := programsByPath[imported.Path]; program != nil {
 			metadata := emptyContext()
-			exports = collectSymbols(program.Statements, "", program.SourcePath, &metadata)
+			exports = collectSymbols(program.Statements, "", program, &metadata)
 		}
 	}
 
@@ -760,6 +944,10 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 	}
 	for _, name := range imported.Symbols {
 		if _, exists := byName[name]; exists {
+			continue
+		}
+		if exported, exists := sourceExports[name]; exists {
+			byName[name] = standardExportSymbol(exported)
 			continue
 		}
 		kind := CompletionFunction
@@ -829,7 +1017,10 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 		byName[name] = symbol
 	}
 
-	if imported.Namespace && imported.Alias != "" {
+	// Portable packages can use a backend namespace even for a bare
+	// source import. Only a user-visible namespace owns editor symbols.
+	runtimeAlias := standard && imported.Alias == definition.RuntimeAlias
+	if imported.Namespace && imported.Alias != "" && !runtimeAlias {
 		members := make([]Symbol, 0, len(byName))
 		if len(imported.Symbols) == 0 {
 			for _, symbol := range byName {
@@ -852,7 +1043,7 @@ func addImportSymbols(visible map[string]Symbol, imported *ir.Import, programsBy
 			localName := name
 			if alias := imported.SymbolAliases[name]; alias != "" {
 				localName = alias
-				symbol.Name = alias
+				symbol = importedAs(symbol, alias)
 			}
 			visible[localName] = symbol
 		}
@@ -910,7 +1101,17 @@ func standardSourceExports(definition *stdlib.Package) map[string]resolver.Expor
 	if len(diagnostics) != 0 {
 		return nil
 	}
-	return resolver.CollectExports(program.Statements)
+	exports := resolver.CollectExports(program.Statements)
+	// Host methods such as Path#join are owned by a nominal declaration.
+	// A same-named type from the user's source must not acquire them.
+	owner := &resolver.Import{ModulePath: definition.ModulePath, Path: definition.Path}
+	for name, exported := range exports {
+		if exported.Type.Kind == types.Named && exported.Type.Name == name {
+			exported.Type.Declaration = (resolver.Binding{Import: owner, Export: &exported}).DeclarationIdentity()
+			exports[name] = exported
+		}
+	}
+	return exports
 }
 
 func standardPackageRootSymbol(definition *stdlib.Package, sourceExports map[string]resolver.Export) Symbol {
@@ -956,7 +1157,7 @@ func standardPackageRootSymbol(definition *stdlib.Package, sourceExports map[str
 	return root
 }
 
-func standardSymbols(definition *stdlib.Package) []Symbol {
+func standardSymbols(definition *stdlib.Package, sourceExports map[string]resolver.Export) []Symbol {
 	if definition == nil {
 		return nil
 	}
@@ -968,7 +1169,13 @@ func standardSymbols(definition *stdlib.Package) []Symbol {
 		result = append(result, standardLibrarySymbol(library))
 	}
 	for _, exported := range definition.RuntimeExports {
-		result = append(result, standardRuntimeExportSymbol(exported))
+		// A runtime export only carries its name and kind. Its declaration
+		// supplies the generic parameters and enum variant signatures.
+		if declaration, ok := sourceExports[exported.Name]; ok {
+			result = append(result, standardExportSymbol(declaration))
+		} else {
+			result = append(result, standardRuntimeExportSymbol(exported))
+		}
 	}
 	sortSymbols(result)
 	return result
@@ -1015,15 +1222,41 @@ func standardExportSymbol(exported resolver.Export) Symbol {
 	case resolver.ValueExport:
 		kind = CompletionConstant
 	}
-	result := Symbol{Name: exported.Name, Kind: kind, Detail: string(exported.Kind), Type: exported.Type}
+	result := Symbol{Name: exported.Name, Kind: kind, Detail: string(exported.Kind), Type: exported.Type, typeParameters: exported.TypeParameters}
 	if exported.Kind == resolver.FunctionExport {
 		result.Detail, result.Call = standardCallDetail(exported.Name, exported.TypeParameters, exported.Parameters, exported.Type)
 	}
+	if kind == CompletionType {
+		result.sourceType = &sourceType{}
+		if exported.Superclass != "" {
+			result.sourceType.parent = identity.Declaration{Name: exported.Superclass, Kind: identity.Class}
+		}
+		if exported.Kind == resolver.TypeAliasExport {
+			result.sourceType.alias = &exported.AliasTarget
+		}
+		addSourceConstructor(&result, exported)
+	}
 	for name, member := range exported.Members {
-		if !member.Class {
+		if _, nested := exported.Nested[name]; nested || privateName(name) {
 			continue
 		}
-		result.Members = append(result.Members, standardExportMemberSymbol(name, member))
+		item := standardExportMemberSymbol(name, member)
+		if !member.Class {
+			if result.sourceType != nil {
+				if item.Kind == CompletionConstant {
+					item.Kind = CompletionField
+				}
+				result.sourceType.members = append(result.sourceType.members, item)
+			}
+			continue
+		}
+		if exported.Kind == resolver.EnumExport && slices.Contains(exported.EnumMembers, name) {
+			item.Kind = CompletionEnumMember
+			if item.Call == nil {
+				item.Detail = name
+			}
+		}
+		result.Members = append(result.Members, item)
 	}
 	for name, nested := range exported.Nested {
 		member := standardExportSymbol(nested)
@@ -1064,7 +1297,8 @@ func standardCallDetail(name string, typeParameters []string, parameters []calls
 		}
 		parts = append(parts, parameterLabel)
 		callParameters[index] = CallParameter{
-			Name: parameterName, Label: parameterLabel, NamedOnly: keyword, Keyword: keyword,
+			valueType: parameter.Type,
+			Name:      parameterName, Label: parameterLabel, NamedOnly: keyword, Keyword: keyword,
 			Optional: parameter.Presence == callsignature.Omittable,
 		}
 	}
@@ -1081,8 +1315,35 @@ func standardCallDetail(name string, typeParameters []string, parameters []calls
 	}
 }
 
-func collectSymbols(statements []ir.Statement, owner, sourcePath string, context *Context) []Symbol {
+func collectSymbols(statements []ir.Statement, owner string, program *ir.Program, context *Context) []Symbol {
+	sourcePath := program.SourcePath
 	result := []Symbol{}
+	// Keep each declaration's members with its export, including generated
+	// properties. A shared lookup by name cannot distinguish two modules
+	// defining the same type or resolve a local import alias.
+	addType := func(symbol Symbol, info TypeInfo, instance []Symbol) *sourceType {
+		qualified := qualify(owner, symbol.Name)
+		if catalog := program.Declarations; catalog != nil {
+			declared := catalog.Types[qualified]
+			if declared != nil && (declared.SourceModule == "" || declared.SourceModule == program.ModulePath) {
+				instance = appendDeclarationMembers(instance, declared)
+			}
+		}
+		symbol.Kind = CompletionType
+		symbol.Type = types.FromName(qualified)
+		symbol.typeParameters = info.TypeParameters
+		symbol.sourceType = &sourceType{alias: info.AliasTarget, members: instance}
+		result = append(result, symbol)
+
+		// Inferred types can flow into a module without a visible export.
+		context.Types[qualified] = info
+		context.TypeMembers[qualified] = append(context.TypeMembers[qualified], instance...)
+		if qualified != symbol.Name {
+			context.Types[symbol.Name] = info
+			context.TypeMembers[symbol.Name] = append(context.TypeMembers[symbol.Name], instance...)
+		}
+		return symbol.sourceType
+	}
 	for _, statement := range statements {
 		switch node := statement.(type) {
 		case *ir.Variable:
@@ -1102,40 +1363,32 @@ func collectSymbols(statements []ir.Statement, owner, sourcePath string, context
 		case *ir.Class:
 			qualified := qualify(owner, node.Name)
 			definition := sourceDefinition(sourcePath, node.Name, node.SourceSpan())
-			rememberType(context, qualified, node.Name, node.TypeParameters, nil)
-			instance, namespace := classMembers(node.Body, qualified, sourcePath, definition, context)
-			context.TypeMembers[qualified] = append(context.TypeMembers[qualified], instance...)
-			context.TypeMembers[node.Name] = append(context.TypeMembers[node.Name], instance...)
-			result = append(result, Symbol{Name: node.Name, Kind: CompletionType, Detail: "class " + qualified, Type: types.FromName(qualified), Members: namespace, Definition: definition})
+			instance, namespace := classMembers(node.Body, qualified, program, definition, context)
+			class := addType(Symbol{Name: node.Name, Detail: "class " + qualified, Members: namespace, Definition: definition}, TypeInfo{TypeParameters: node.TypeParameters}, instance)
+			if node.Superclass != nil {
+				class.parent = node.Superclass.ExprType().Declaration
+			}
 		case *ir.Record:
 			qualified := qualify(owner, node.Name)
 			definition := sourceDefinition(sourcePath, node.Name, node.SourceSpan())
-			rememberType(context, qualified, node.Name, node.TypeParameters, nil)
 			instance, namespace := recordMembers(node.Body, qualified, sourcePath, definition)
-			context.TypeMembers[qualified] = append(context.TypeMembers[qualified], instance...)
-			context.TypeMembers[node.Name] = append(context.TypeMembers[node.Name], instance...)
-			result = append(result, Symbol{Name: node.Name, Kind: CompletionType, Detail: "record " + qualified, Type: types.FromName(qualified), Members: namespace, Definition: definition})
+			addType(Symbol{Name: node.Name, Detail: "record " + qualified, Members: namespace, Definition: definition}, TypeInfo{TypeParameters: node.TypeParameters}, instance)
 		case *ir.Enum:
 			qualified := qualify(owner, node.Name)
 			definition := sourceDefinition(sourcePath, node.Name, node.SourceSpan())
-			rememberType(context, qualified, node.Name, node.TypeParameters, nil)
 			instance, namespace := enumMembers(node, qualified, sourcePath, definition)
-			context.TypeMembers[qualified] = append(context.TypeMembers[qualified], instance...)
-			context.TypeMembers[node.Name] = append(context.TypeMembers[node.Name], instance...)
-			result = append(result, Symbol{Name: node.Name, Kind: CompletionType, Detail: "enum " + qualified, Type: types.FromName(qualified), Members: namespace, Definition: definition})
+			addType(Symbol{Name: node.Name, Detail: "enum " + qualified, Members: namespace, Definition: definition}, TypeInfo{TypeParameters: node.TypeParameters}, instance)
 		case *ir.TypeAlias:
 			qualified := qualify(owner, node.Name)
 			target := node.Target
-			rememberType(context, qualified, node.Name, node.TypeParameters, &target)
 			members := make([]Symbol, 0, len(node.Variants))
 			for _, variant := range node.Variants {
 				members = append(members, Symbol{Name: variant.Name, Kind: CompletionConstant, Detail: displayType(node.Target), Definition: sourceDefinition(sourcePath, variant.Name, variant.SourceSpan())})
 			}
-			result = append(result, Symbol{Name: node.Name, Kind: CompletionType, Detail: "alias " + qualified + " = " + displayType(node.Target), Type: types.FromName(qualified), Members: members, Definition: sourceDefinition(sourcePath, node.Name, node.SourceSpan())})
+			addType(Symbol{Name: node.Name, Detail: "alias " + qualified + " = " + displayType(node.Target), Members: members, Definition: sourceDefinition(sourcePath, node.Name, node.SourceSpan())}, TypeInfo{TypeParameters: node.TypeParameters, AliasTarget: &target}, nil)
 		case *ir.Newtype:
 			qualified := qualify(owner, node.Name)
 			definition := sourceDefinition(sourcePath, node.Name, node.SourceSpan())
-			rememberType(context, qualified, node.Name, nil, nil)
 			value := Symbol{
 				Name: "value", Kind: CompletionMethod, Detail: "value(): " + displayType(node.Target), Type: node.Target,
 				Call: &CallInfo{}, Definition: definition,
@@ -1159,12 +1412,9 @@ func collectSymbols(statements []ir.Statement, owner, sourcePath string, context
 					}
 				}
 			}
-			context.TypeMembers[qualified] = instance
-			context.TypeMembers[node.Name] = instance
-			result = append(result, Symbol{Name: node.Name, Kind: CompletionType, Detail: "newtype " + qualified + " = " + displayType(node.Target), Type: types.FromName(qualified), Members: namespace, Definition: definition})
+			addType(Symbol{Name: node.Name, Detail: "newtype " + qualified + " = " + displayType(node.Target), Members: namespace, Definition: definition}, TypeInfo{}, instance)
 		case *ir.Interface:
 			qualified := qualify(owner, node.Name)
-			rememberType(context, qualified, node.Name, node.TypeParameters, nil)
 			displayName := qualified
 			if len(node.TypeParameters) > 0 {
 				displayName += "<" + strings.Join(node.TypeParameters, ", ") + ">"
@@ -1175,12 +1425,10 @@ func collectSymbols(statements []ir.Statement, owner, sourcePath string, context
 					methods = append(methods, methodSymbol(method, CompletionMethod, sourcePath))
 				}
 			}
-			context.TypeMembers[qualified] = methods
-			context.TypeMembers[node.Name] = methods
-			result = append(result, Symbol{Name: node.Name, Kind: CompletionType, Detail: "interface " + displayName, Type: types.FromName(qualified), Definition: sourceDefinition(sourcePath, node.Name, node.SourceSpan())})
+			addType(Symbol{Name: node.Name, Detail: "interface " + displayName, Definition: sourceDefinition(sourcePath, node.Name, node.SourceSpan())}, TypeInfo{TypeParameters: node.TypeParameters}, methods)
 		case *ir.Module:
 			qualified := qualify(owner, node.Name)
-			members := collectSymbols(node.Body, qualified, sourcePath, context)
+			members := collectSymbols(node.Body, qualified, program, context)
 			result = append(result, Symbol{Name: node.Name, Kind: CompletionModule, Detail: "module " + qualified, Members: members, Definition: sourceDefinition(sourcePath, node.Name, node.SourceSpan())})
 		}
 	}
@@ -1188,20 +1436,8 @@ func collectSymbols(statements []ir.Statement, owner, sourcePath string, context
 	return result
 }
 
-func rememberType(context *Context, qualified, name string, parameters []string, alias *types.Type) {
-	if context == nil {
-		return
-	}
-	info := TypeInfo{TypeParameters: append([]string(nil), parameters...)}
-	if alias != nil {
-		copy := *alias
-		info.AliasTarget = &copy
-	}
-	context.Types[qualified] = info
-	context.Types[name] = info
-}
-
-func classMembers(statements []ir.Statement, owner, sourcePath string, ownerDefinition *DefinitionLocation, context *Context) ([]Symbol, []Symbol) {
+func classMembers(statements []ir.Statement, owner string, program *ir.Program, ownerDefinition *DefinitionLocation, context *Context) ([]Symbol, []Symbol) {
+	sourcePath := program.SourcePath
 	instance := []Symbol{}
 	namespace := []Symbol{}
 	constructor := "new()"
@@ -1230,7 +1466,7 @@ func classMembers(statements []ir.Statement, owner, sourcePath string, ownerDefi
 				instance = append(instance, symbol)
 			}
 		case *ir.Class, *ir.Record, *ir.Enum, *ir.Module, *ir.Interface:
-			namespace = append(namespace, collectSymbols([]ir.Statement{statement}, owner, sourcePath, context)...)
+			namespace = append(namespace, collectSymbols([]ir.Statement{statement}, owner, program, context)...)
 		}
 	}
 	constructorDefinition := ownerDefinition
@@ -1398,7 +1634,8 @@ func callParameter(parameter ir.Parameter) CallParameter {
 		label = "**" + label
 	}
 	return CallParameter{
-		Name: parameter.Name, Label: label, NamedOnly: parameter.NamedOnly, Keyword: parameter.Keyword || parameter.NamedOnly,
+		valueType: parameter.Type,
+		Name:      parameter.Name, Label: label, NamedOnly: parameter.NamedOnly, Keyword: parameter.Keyword || parameter.NamedOnly,
 		Optional:             parameter.Default != nil,
 		LiteralValues:        append([]string(nil), parameter.LiteralValues...),
 		LiteralArrays:        copyLiteralArrays(parameter.LiteralArrays),

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,6 +149,23 @@ func TestReplRangeMaterializationCanBeCancelled(t *testing.T) {
 	_, err := e.materializeIterable(Value{Data: &rangeValue{Start: 0, End: types.MaxPortableInteger}})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("got %v, want cancellation during materialization", err)
+	}
+}
+
+func TestReplIterableRejectsUnknownMembersBeforeEvaluation(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			// A failed declaration must not claim the name or require a call to report the error.
+			input := "def labels(items: Iterable<String>): Array<String>\n return items.missing()\nend\n" +
+				"def labels(items: Iterable<String>): Array<String>\n return items.map { |item| item.upcase() }\nend\n" +
+				"labels([\"Ada\"])\n:quit\n"
+			var stdout, stderr bytes.Buffer
+			err := Run(Options{Mode: mode, Stdin: strings.NewReader(input), Stdout: &stdout, Stderr: &stderr, Compile: conditionalSessionCompiler(mode)})
+			if err != nil || !strings.Contains(stdout.String(), "[\"ADA\"] : Array<String>") ||
+				!strings.Contains(stderr.String(), "type Iterable<String> has no member missing") || strings.Count(stderr.String(), "\n") != 1 {
+				t.Fatalf("err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+		})
 	}
 }
 

@@ -525,7 +525,7 @@ func (r projectInputResolver) resolveType(modulePath, namespace string, typ pack
 		return typ, nil
 	}
 	path := []packageextension.ProjectDeclarationReference{reference}
-	if typ.Nullable || len(typ.Arguments) != 0 {
+	if len(typ.Arguments) != 0 {
 		return typ, path
 	}
 	alias := r.aliases[reference.Identity.ModulePath][reference.Identity.Name]
@@ -539,6 +539,8 @@ func (r projectInputResolver) resolveType(modulePath, namespace string, typ pack
 	visiting[key] = true
 	targetNamespace := projectDeclarationOwner(reference.Identity.Name)
 	target := exportType(projectInputTypeRef(alias.Target))
+	// Nullability may come from either the field or the alias target.
+	target.Nullable = target.Nullable || typ.Nullable
 	targetGenerated := r.compilerGenerated(reference.Identity.ModulePath, alias.Target.Span())
 	r.attachDefinitions(reference.Identity.ModulePath, targetNamespace, &target, nil, targetGenerated)
 	resolved, nestedPath := r.resolveType(reference.Identity.ModulePath, targetNamespace, target, visiting, targetGenerated)

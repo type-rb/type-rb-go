@@ -165,7 +165,9 @@ func TestVoidExpressionsAreRejectedAtValueUseAcrossModes(t *testing.T) {
 }
 
 func TestVoidFunctionCallRemainsAValidExpressionStatement(t *testing.T) {
-	source := []byte(`def invoke(callback: () -> Void)
+	source := []byte(`import trb/std/unit
+
+def invoke(callback: () -> Void)
 	callback()
 end
 

@@ -334,7 +334,15 @@ func Assignable(target, value Type) bool {
 	if value.Kind == Never {
 		return true
 	}
-	if target.Kind == Any || value.Kind == Any || target.Kind == Invalid || value.Kind == Invalid {
+	if value.Kind == Any {
+		// A dynamic value cannot supply a Never element, either directly
+		// or by passing an unchecked array to a mutation or concatenation.
+		for target.Kind == Array && len(target.Args) == 1 {
+			target = target.Args[0]
+		}
+		return target.Kind != Never
+	}
+	if target.Kind == Any || target.Kind == Invalid || value.Kind == Invalid {
 		return true
 	}
 	if target.Kind == Nil {

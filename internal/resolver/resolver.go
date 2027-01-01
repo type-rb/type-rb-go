@@ -70,6 +70,7 @@ type Export struct {
 	NewtypeTarget          types.Type
 	NewtypePrivateNew      bool
 	Superclass             string
+	superclassDeclaration  identity.Declaration
 	Interfaces             []types.Type
 	Span                   token.Span
 	UnsupportedFields      map[string]string
@@ -368,6 +369,7 @@ func NewCatalog(modules []Module) (*Catalog, map[string][]diagnostic.Diagnostic)
 	}
 	canonicalizeTypeContracts(catalog)
 	typeOwners := map[string]*Module{}
+	classes := map[identity.Declaration]*Export{}
 	typesByName := map[string]*Export{}
 	modulePaths := make([]string, 0, len(catalog.Modules))
 	for modulePath := range catalog.Modules {
@@ -388,53 +390,26 @@ func NewCatalog(modules []Module) (*Catalog, map[string][]diagnostic.Diagnostic)
 			if exported.Kind != ClassExport && exported.Kind != RecordExport && exported.Kind != EnumExport && exported.Kind != TypeAliasExport && exported.Kind != NewtypeExport && exported.Kind != InterfaceExport {
 				continue
 			}
+			copy := exported
+			if exported.Kind == ClassExport {
+				classes[identity.Declaration{Module: module.Path, Name: name, Kind: identity.Class}] = &copy
+			}
 			if typeOwners[name] != nil || catalog.ambiguousTypes[name] {
 				delete(typeOwners, name)
 				delete(typesByName, name)
 				catalog.ambiguousTypes[name] = true
 				continue
 			}
-			copy := exported
 			typeOwners[name] = module
 			typesByName[name] = &copy
 		}
 	}
-	state := map[string]int{}
-	var link func(string)
-	link = func(name string) {
-		exported := typesByName[name]
-		if exported == nil || state[name] == 2 {
-			return
-		}
-		if state[name] == 1 {
-			owner := typeOwners[name]
-			diagnostics[owner.Filename] = append(diagnostics[owner.Filename], diagnostic.Diagnostic{Severity: diagnostic.Error, Message: "inheritance cycle involving " + name, Span: exported.Span})
-			return
-		}
-		state[name] = 1
-		if parent := typesByName[exported.Superclass]; parent != nil {
-			link(parent.Name)
-			for _, implemented := range parent.Interfaces {
-				if !containsEquivalentType(exported.Interfaces, implemented) {
-					exported.Interfaces = append(exported.Interfaces, implemented)
-				}
-			}
-			for memberName, member := range parent.Members {
-				if _, overridden := exported.Members[memberName]; !overridden {
-					exported.Members[memberName] = member
-				}
-			}
-		}
-		state[name] = 2
-	}
+	linkClassContracts(catalog, classes, typesByName, diagnostics)
 	typeNames := make([]string, 0, len(typesByName))
 	for name := range typesByName {
 		typeNames = append(typeNames, name)
 	}
 	sort.Strings(typeNames)
-	for _, name := range typeNames {
-		link(name)
-	}
 	aliasState := map[string]int{}
 	var linkAlias func(string)
 	linkAlias = func(name string) {
@@ -2552,6 +2527,12 @@ func expressionName(expression ast.Expression) string {
 	default:
 		return ""
 	}
+}
+
+// DeclaredType reads a source annotation using the same rules as export
+// collection, even when its containing method has an unfinished body.
+func DeclaredType(ref ast.TypeRef) types.Type {
+	return typeRef(ref)
 }
 
 func typeRef(ref ast.TypeRef) types.Type {

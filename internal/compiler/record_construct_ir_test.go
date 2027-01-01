@@ -106,3 +106,30 @@ func recordConstructionInMain(t *testing.T, artifact *Artifact) *ir.RecordConstr
 	t.Fatal("main box construction is missing")
 	return nil
 }
+
+// A nested record in a constructor is a declaration, including through
+// an imported module alias. It must never turn into a runtime field read.
+func TestDottedRecordConstructorUsesDeclarationIdentity(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		for _, tc := range []struct{ owner, header, constructor, qualified, field string }{
+			{"local", "module Services\n record Box\n  label: String\n end\nend\n", `Services.Box.new(label: "ok")`, "Services::Box", "label"},
+			{"generic", "module Services\n record Box<T>\n  label: T\n end\nend\n", `Services.Box<String>.new(label: "ok")`, "Services::Box", "label"},
+			{"alias", "import { Process as Runner } from trb/std/process\n", `Runner.Output.new(status: 0, stdout: "out", stderr: "", success: true)`, "Process::Output", "stdout"},
+		} {
+			t.Run(mode+"/"+tc.owner, func(t *testing.T) {
+				source := tc.header + "def main()\n box := " + tc.constructor + "\n puts(box." + tc.field + ")\nend\n"
+				artifact, err := CompileWithOptions("main.trb", []byte(source), Options{Mode: mode, ModulePath: "main"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				node := recordConstructionInMain(t, artifact)
+				if node.Declaration.Name != tc.qualified || node.Declaration.Kind != identity.Record {
+					t.Errorf("record identity = %#v, want %s", node.Declaration, tc.qualified)
+				}
+				if target, ok := node.Target.(*ir.Member); !ok || !target.Namespace || target.Declaration != node.Declaration {
+					t.Errorf("record target = %#v", node.Target)
+				}
+			})
+		}
+	}
+}

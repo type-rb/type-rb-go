@@ -2216,6 +2216,99 @@ func TestInvalidPortableOperatorsAreRejectedAcrossModes(t *testing.T) {
 	}
 }
 
+func TestMissingMemberHighlightsOnlyTheAuthoredName(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		for _, test := range []struct{ header, expression, missing string }{
+			{"", "\"Ada\".upcas()", "upcas"},
+			{"", "\"🌕 #{\"Ada\".未定義()}\"", "未定義"},
+			{"record Person\n\tname: String\nend", "Person.new(name: \"Ada\").unknown", "unknown"},
+			{"enum Color\n\tRed\nend", "Color::Green", "Green"},
+		} {
+			t.Run(mode+"/"+test.missing, func(t *testing.T) {
+				source := test.header + "\n\ndef main()\n\tputs(" + test.expression + ")\nend\n"
+				_, err := Compile("member.trb", []byte(source), mode)
+				failure, ok := err.(*CompileError)
+				if !ok || len(failure.Diagnostics) != 1 || !strings.Contains(failure.Diagnostics[0].Message, "has no member") {
+					t.Fatalf("expected one missing member diagnostic, got %v", err)
+				}
+				span := failure.Diagnostics[0].Span
+				if got := source[span.Start.Offset:span.End.Offset]; got != test.missing {
+					t.Fatalf("selected %q instead of %q", got, test.missing)
+				}
+			})
+		}
+	}
+}
+
+func TestUnknownModuleMembersAreReportedAcrossModes(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		for _, tc := range []struct{ header, owner, valid string }{
+			{"import trb/std/process", "Process", ".argv()"},
+			{"import trb/std/process as Runner", "Runner", ".argv()"},
+			{"module Tools\n\tdef self.run()\n\tend\nend", "Tools", ".run()"},
+		} {
+			for _, use := range []string{".missing()", "::Missing.new()", ".Missing.new()", "::MISSING", ".未定義()", tc.valid} {
+				t.Run(mode+"/"+tc.owner+use, func(t *testing.T) {
+					source := tc.header + "\n\ndef main()\n\t" + tc.owner + use + "\nend\n"
+					_, err := Compile("member.trb", []byte(source), mode)
+					if use == tc.valid {
+						if err != nil {
+							t.Fatal(err)
+						}
+						return
+					}
+					name, _, _ := strings.Cut(strings.TrimLeft(use, ".:"), "(")
+					name, _, _ = strings.Cut(name, ".")
+					failure, ok := err.(*CompileError)
+					if !ok || len(failure.Diagnostics) != 1 || failure.Diagnostics[0].Message != "module "+tc.owner+" has no member "+name {
+						t.Fatalf("expected a missing member diagnostic, got %v", err)
+					}
+					span := failure.Diagnostics[0].Span
+					if got := source[span.Start.Offset:span.End.Offset]; got != name {
+						t.Fatalf("selected %q instead of %q", got, name)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestUnboundDeclarationRootsAreDiagnosedAtTheirUse(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		for _, tc := range []struct {
+			name, expr, declaration string
+		}{
+			{"Date", "Date.new(2025, 1, 2).year()", "import { Date } from trb/std/time"},
+			{"Date", "\"#{Date.new(2025, 1, 2).year().to_s()}\"", "import { Date } from trb/std/time"},
+			{"Math", "Math.sqrt(4.0)", "import trb/std/math"},
+			{"Path", "Path.new(\"docs\").to_s()", "import trb/std/path"},
+			{"Clock", "Clock.new(hour: 7).hour", "record Clock\n\thour: Integer\nend"},
+			{"TOTAL", "TOTAL + 1", "TOTAL := 2"},
+			{"Unit", "Unit.new()", "import trb/std/unit"},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				source := "def main()\n\tputs(" + tc.expr + ")\nend\n"
+				_, err := Compile("missing.trb", []byte(source), mode)
+				failure, ok := err.(*CompileError)
+				if !ok || len(failure.Diagnostics) != 1 || !strings.Contains(failure.Diagnostics[0].Message, tc.name+" is not declared") {
+					t.Fatalf("expected one missing declaration diagnostic for %s, got %v", tc.name, err)
+				}
+				span := failure.Diagnostics[0].Span
+				if got := source[span.Start.Offset:span.End.Offset]; got != tc.name {
+					t.Fatalf("diagnostic selected %q, want %s", got, tc.name)
+				}
+				if _, err := Compile("present.trb", []byte(tc.declaration+"\n"+source), mode); err != nil {
+					t.Fatalf("declared %s: %v", tc.name, err)
+				}
+			})
+		}
+	}
+	native := []byte("activate trb/platform/ruby/native\n\ndef main()\n\tputs(ExternalClass.new())\nend\n")
+	if _, err := Compile("dynamic.trb", native, "ruby"); err != nil {
+		t.Fatalf("explicit Ruby-native constant: %v", err)
+	}
+}
+
 func TestUndeclaredValueIdentifiersAreReportedBeforeDependentOperatorsAcrossModes(t *testing.T) {
 	source := []byte("def missing(): Boolean\n\treturn value == nil\nend\n")
 	for _, mode := range []string{"go", "ruby", "typescript"} {

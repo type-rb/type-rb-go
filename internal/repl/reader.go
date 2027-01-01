@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/reeflective/readline"
@@ -57,12 +58,22 @@ func newSubmissionReader(options Options) (submissionReader, error) {
 func newTerminalReader(options Options, history []string) (*readline.Shell, error) {
 	terminal := readline.NewShell(inputrc.WithApp("trb"))
 	terminal.Prompt.Primary(func() string {
-		return colorTitle + "trb:" + options.Mode + "> " + colorReset
+		prompt := colorTitle + "trb:" + options.Mode + "> " + colorReset
+		// Repainting a shorter, highlighted line can leave its old suffix in
+		// the middle of a multiline input. Clear only the area after the
+		// prompt before readline renders the new frame.
+		if slices.Contains(*terminal.Line(), '\n') {
+			return prompt + "\x1b[J"
+		}
+		return prompt
 	})
 	terminal.Prompt.Secondary(func() string {
 		return colorTitle + "trb:" + options.Mode + "*  " + colorReset
 	})
 	terminal.AcceptMultiline = func(line []rune) bool { return Complete(string(line)) }
+	if err := configureTerminalEditing(terminal); err != nil {
+		return nil, err
+	}
 	if err := configureInteractiveFormatting(terminal); err != nil {
 		return nil, err
 	}
@@ -309,7 +320,26 @@ func completionSuggestions(service *languageservice.Service, input string, curso
 	if cursor < 0 || cursor > len(input) {
 		return nil
 	}
-	if strings.HasPrefix(strings.TrimLeft(input, " \t"), ":") {
+	command := strings.TrimLeft(input, " \t")
+	if strings.HasPrefix(command, ":") {
+		if separator := strings.IndexByte(command, ' '); separator >= 0 {
+			start := len(input) - len(command) + separator + 1
+			if cursor >= start {
+				if command[:separator] != ":type" || service == nil {
+					return nil
+				}
+				// A :type query cannot commit a visible import. Discard
+				// candidates that require one so the result stays in scope.
+				items := slices.DeleteFunc(service.Complete(input[start:], cursor-start), func(item languageservice.CompletionItem) bool {
+					return len(item.AdditionalEdits) != 0
+				})
+				for i := range items {
+					items[i].Replacement.Start += start
+					items[i].Replacement.End += start
+				}
+				return items
+			}
+		}
 		prefix := input[:cursor]
 		start := strings.LastIndexAny(prefix, " \t\r\n") + 1
 		replacement := languageservice.OffsetRange{Start: start, End: cursor}
@@ -377,8 +407,19 @@ func completeInput(service *languageservice.Service, line []rune, cursor int) re
 	if replacement.Start < 0 || replacement.Start > byteCursor || replacement.End < byteCursor || replacement.End > len(source) || !utf8.ValidString(source[replacement.Start:replacement.End]) {
 		return readline.Completions{}
 	}
+	prefix := source[replacement.Start:byteCursor]
+	// Readline infers the whole non-blank word when PREFIX is empty.
+	// After "name." this filters every method against the receiver.
+	// Let it match and reinsert the delimiter in its preview. OnAccept
+	// still applies the original token range and any import edits.
+	if prefix == "" && cursor > 0 && line[cursor-1] < utf8.RuneSelf && !unicode.IsSpace(line[cursor-1]) {
+		prefix = string(line[cursor-1])
+		for i := range values {
+			values[i].Value = prefix + values[i].Value
+		}
+	}
 	result := readline.CompleteRaw(values).JustifyDescriptions()
-	result.PREFIX = source[replacement.Start:byteCursor]
+	result.PREFIX = prefix
 	result.SUFFIX = source[byteCursor:replacement.End]
 	return result
 }
@@ -450,7 +491,7 @@ func completionCommitCharacters(item languageservice.CompletionItem, requireConf
 		return ""
 	}
 	switch item.Kind {
-	case languageservice.CompletionModule:
+	case languageservice.CompletionModule, languageservice.CompletionType:
 		return "."
 	case languageservice.CompletionFunction:
 		if !strings.HasSuffix(item.InsertText, "()") {
@@ -461,15 +502,17 @@ func completionCommitCharacters(item languageservice.CompletionItem, requireConf
 }
 
 func bareCompletionImport(source string, item languageservice.CompletionItem) (string, bool) {
-	if item.Replacement.Start != 0 || item.Replacement.End != len(source) || len(item.AdditionalEdits) != 1 {
+	start, end := item.Replacement.Start, item.Replacement.End
+	if start < 0 || end < start || end > len(source) || len(item.AdditionalEdits) != 1 ||
+		strings.TrimSpace(source[:start]) != "" || strings.TrimSpace(source[end:]) != "" {
 		return "", false
 	}
 	edit := item.AdditionalEdits[0]
-	if edit.Range != (languageservice.OffsetRange{}) || !strings.HasPrefix(edit.NewText, "import ") {
+	if edit.Range.Start < 0 || edit.Range.Start > start || edit.Range.End != edit.Range.Start || !strings.HasPrefix(edit.NewText, "import ") {
 		return "", false
 	}
-	imported := strings.TrimSuffix(edit.NewText, "\n")
-	if imported == edit.NewText || strings.Contains(imported, "\n") {
+	imported := strings.TrimSuffix(strings.TrimSuffix(edit.NewText, "\n"), "\r")
+	if !strings.HasSuffix(edit.NewText, "\n") || strings.ContainsAny(imported, "\r\n") {
 		return "", false
 	}
 	return imported, true

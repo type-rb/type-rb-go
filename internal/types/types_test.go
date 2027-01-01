@@ -194,6 +194,19 @@ func TestNeverIsTheInternalBottomType(t *testing.T) {
 	if !Assignable(stringType, never) {
 		t.Fatal("Never must be assignable to every value type")
 	}
+	array := Type{Kind: Array, Name: "Array", Args: []Type{never}}
+	nested := Type{Kind: Array, Name: "Array", Args: []Type{array}}
+	for _, target := range []Type{never, array, nested} {
+		if Assignable(target, FromName("Any")) {
+			t.Fatalf("Any cannot provide %s", target)
+		}
+		if !Assignable(target, never) || !Assignable(target, target) || !Assignable(FromName("Any"), target) {
+			t.Fatalf("invalid identity, bottom or widening conversion for %s", target)
+		}
+	}
+	if !Assignable(Type{Kind: Array, Name: "Array", Args: []Type{stringType}}, FromName("Any")) {
+		t.Fatal("ordinary array conversions from Any should be unchanged")
+	}
 	for _, pair := range [][2]Type{{never, stringType}, {stringType, never}} {
 		common, ok := CommonType(pair[0], pair[1])
 		if !ok || !Equivalent(common, stringType) {

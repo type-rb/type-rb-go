@@ -78,6 +78,9 @@ type Result struct {
 	RuntimeDependencies        map[string]*stdlib.Package
 	ImportUses                 map[*ast.ImportStatement]map[string]bool
 	CompilerGeneratedStart     int
+	// BindingSpans records the declaration selected by scope lookup, including
+	// captured bindings and constants. References keep their own source spans.
+	BindingSpans map[*ast.Identifier]token.Span
 }
 
 type CodecApplication struct {
@@ -307,8 +310,9 @@ func nullableTypeArgument(formal types.Type, substitutions map[string]types.Type
 }
 
 type CaseBinding struct {
-	Name  string
-	Field EnumField
+	Name      string
+	Field     EnumField
+	LabelSpan token.Span
 }
 
 type CasePattern struct {
@@ -961,6 +965,7 @@ func newChecker(program *ast.Program, resolution resolver.Result, options Option
 			SafeIterationTypes:         map[*ast.IterationExpression]types.Type{},
 			IterationBindings:          map[*ast.IterationExpression][]types.Type{},
 			LexicalBindings:            map[*ast.Identifier]bool{},
+			BindingSpans:               map[*ast.Identifier]token.Span{},
 			Constants:                  map[ast.Expression]string{},
 			ConstantOwners:             map[*ast.VariableStatement]string{},
 			Resolution:                 resolution,
@@ -3367,7 +3372,7 @@ func (c *Checker) checkCase(node *ast.CaseStatement, sc *scope, expression bool)
 				if binding.Name != "_" {
 					branchScope.values[binding.Name] = declared
 				}
-				bindings = append(bindings, CaseBinding{Name: binding.Name, Field: field})
+				bindings = append(bindings, CaseBinding{Name: binding.Name, Field: field, LabelSpan: binding.LabelSpan})
 			}
 			c.result.CasePatterns[branch.Value] = CasePattern{
 				Variant:     variant,
@@ -4152,6 +4157,10 @@ func (c *Checker) resolveGenericApplication(node *ast.GenericExpression, sc *sco
 		application.Kind = "type_alias"
 		application.TypeParameters = append([]string(nil), info.typeParameters...)
 	} else if method := c.functions[name]; method != nil && !importedDeclaration {
+		// Generic calls bypass the ordinary call path that records this target.
+		if declaration := c.result.Declarations[method]; !declaration.Empty() {
+			c.result.ExpressionDeclarations[node.Receiver] = declaration
+		}
 		application.Kind = "function"
 		application.Source = true
 		for _, parameter := range method.TypeParameters {
@@ -5209,7 +5218,10 @@ func (c *Checker) recordAssignableConversion(expression ast.Expression, target, 
 		c.result.Conversions[expression] = target
 		return
 	}
-	if expression != nil && target.Nullable && !actual.Nullable && actual.Kind != types.Nil {
+	if expression != nil && target.Nullable && !actual.Nullable {
+		if literal, ok := expression.(*ast.Literal); ok && literal.Kind == ast.NilLiteral {
+			return
+		}
 		c.result.Conversions[expression] = target
 		return
 	}
@@ -6245,6 +6257,11 @@ func (c *Checker) constructorType(typ types.Type) bool {
 	return false
 }
 
+func (c *Checker) invalidMember(member *ast.MemberExpression, message string) types.Type {
+	c.error(member.NameSpan, message)
+	return invalidType()
+}
+
 func (c *Checker) memberKindMismatch(span token.Span, className, memberName string, class bool) {
 	if class {
 		c.error(span, fmt.Sprintf("class %s has no class member %s; %s is an instance member", className, memberName, memberName))
@@ -6450,6 +6467,22 @@ func (c *Checker) unresolvedValueIdentifier(identifier *ast.Identifier, sc *scop
 	return c.resolution.Packages[identifier.Name] == nil
 }
 
+// A capitalized spelling is not enough to obtain a receiver or constant
+// from the target runtime. Transparent aliases can be valid receivers
+// without carrying a nominal declaration of their own.
+func (c *Checker) unresolvedConstant(id *ast.Identifier, sc *scope, typ types.Type) bool {
+	if typ.Kind != types.Named || !typ.Declaration.Empty() || c.generatedSpan(id.Span()) || c.activeTypeParameters[id.Name] > 0 {
+		return false
+	}
+	if _, local := c.localTypeDeclaration(id.Name); local {
+		return false
+	}
+	if _, imported := c.importedTypeAt(id.Name, id.Span()); imported {
+		return false
+	}
+	return c.unresolvedValueIdentifier(id, sc)
+}
+
 func (c *Checker) authoredTypeInScope(name string, sc *scope) (string, bool) {
 	declaration, ok := c.authoredTypeIdentityInScope(name, sc)
 	return declaration.LeafName(), ok
@@ -6625,6 +6658,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					c.markEmptyCollectionCapture(value.pending, n.Span())
 				}
 			}
+			c.result.BindingSpans[n] = value.span
 			if value.declared.Nullable && !value.typ.Nullable && value.typ.Kind != types.Nil {
 				c.result.NullableUnwraps[n] = value.declared
 			}
@@ -6641,6 +6675,9 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 		} else if binding, ok := c.importedValueAt(n.Name, n.Span()); ok {
 			typ = c.resolvedBindingType(binding)
 			c.recordReference(n, binding)
+			if c.directCallCallee != n && binding.Library != nil && binding.Library.DirectCallOnly {
+				typ = c.requireFunctionWrapper(n.Span(), n.Name)
+			}
 			if c.directCallCallee != n && binding.Export != nil && binding.Export.Source && binding.Export.Kind == resolver.FunctionExport {
 				signature := methodSignature{returnType: typ, parameters: append([]callsignature.Parameter(nil), binding.Export.Parameters...), variadic: binding.Export.Variadic}
 				for index := range signature.parameters {
@@ -6689,6 +6726,9 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				resultPattern := c.enumPattern > 0 && n.Name == "Result" && c.isStandardResult(c.enumPatternType)
 				if (exists && declared.SourceModule != "") || (unboundEnum && !resultPattern) {
 					c.error(n.Span(), fmt.Sprintf("type %s is not declared or imported", n.Name))
+					typ = invalidType()
+				} else if !resultPattern && c.unresolvedConstant(n, sc, typ) {
+					c.error(n.Span(), fmt.Sprintf("name %s is not declared or imported", n.Name))
 					typ = invalidType()
 				}
 			}
@@ -7117,8 +7157,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					if n.Operation == "select" {
 						typ = types.Type{Kind: types.Array, Name: "Array", Args: []types.Type{elementType}}
 					} else if n.Operation == "find" {
-						typ = elementType
-						typ.Nullable = true
+						typ = optionalResultType(elementType)
 					} else if n.Operation == "find_index" {
 						typ = types.FromName("Integer")
 						typ.Nullable = true
@@ -7161,6 +7200,10 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 		c.declarationOwnerReceiver = n.Receiver
 		receiverType := c.checkExpression(n.Receiver, sc)
 		c.declarationOwnerReceiver = previousDeclarationOwnerReceiver
+		if receiverType.Kind == types.Invalid {
+			typ = receiverType
+			break
+		}
 		application, ok := c.resolveGenericApplication(n, sc)
 		if !ok {
 			typ = receiverType
@@ -7191,6 +7234,10 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 		if !n.Namespace {
 			receiverType = c.requireValueExpression(n.Receiver, receiverType, "be used as a member receiver")
 		}
+		// A module may select a record with either separator in a
+		// constructor expression. Only declarations can supply the type.
+		owner := receiverType.Declaration
+		moduleMember := !n.Safe && owner.Kind == identity.Module
 		if n.Namespace {
 			if declaration := c.authoredModuleInScope(expressionTypeName(n), sc); !declaration.Empty() {
 				typ = types.FromName(declaration.LeafName())
@@ -7198,7 +7245,10 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				c.result.ExpressionDeclarations[n] = declaration
 				break
 			}
-			if declaration, authored := c.authoredTypeIdentityInScope(expressionTypeName(n), sc); authored {
+		}
+		if n.Namespace || moduleMember {
+			declaration, authored := c.authoredTypeIdentityInScope(expressionTypeName(n), sc)
+			if authored && (n.Namespace || isModuleRecord(owner, n.Name, declaration)) {
 				typ = types.FromName(declaration.LeafName())
 				typ.Declaration = declaration
 				c.result.ExpressionDeclarations[n] = declaration
@@ -7226,8 +7276,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 			c.checkMemberVisibility(n, sc)
 			memberType, alternatives, classField, found := c.unionDataMember(dataReceiverType, n.Name)
 			if !found {
-				c.error(n.Span(), fmt.Sprintf("union type %s has no common data member %s", receiverType, n.Name))
-				typ = invalidType()
+				typ = c.invalidMember(n, fmt.Sprintf("union type %s has no common data member %s", receiverType, n.Name))
 			} else {
 				typ = memberType
 				c.result.UnionMemberAccesses[n] = alternatives
@@ -7286,7 +7335,10 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					break
 				}
 			}
-			if binding, exists := c.resolution.TypeMemberIdentity(receiverType.Declaration, n.Name); exists && binding.Export != nil && binding.Member == nil {
+		}
+		if n.Namespace || moduleMember {
+			binding, exists := c.resolution.TypeMemberIdentity(owner, n.Name)
+			if exists && binding.Export != nil && binding.Member == nil && (n.Namespace || binding.Export.Kind == resolver.RecordExport) {
 				typ = c.resolvedBindingType(binding)
 				c.recordReference(n, binding)
 				break
@@ -7323,8 +7375,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 					typ = c.resolvedBindingType(binding)
 					c.recordReference(n, binding)
 				} else {
-					c.error(n.Span(), fmt.Sprintf("native component %s has no member %s", identifier.Name, n.Name))
-					typ = invalidType()
+					typ = c.invalidMember(n, fmt.Sprintf("native component %s has no member %s", identifier.Name, n.Name))
 				}
 				break
 			}
@@ -7354,7 +7405,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 			}
 			variant, found := enumVariantNamed(variants, n.Name)
 			if !found {
-				c.error(n.Span(), fmt.Sprintf("enum %s has no member %s", receiverType.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("enum %s has no member %s", receiverType.Name, n.Name))
 				break
 			}
 			if variant.Reference != nil {
@@ -7462,46 +7513,52 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 				typ = c.resolvedBindingType(binding)
 				c.result.ClassFieldAccesses[n] = exported.Kind == resolver.ClassExport && member.Kind == resolver.ValueExport
 			} else if n.Name != "new" {
-				c.error(n.Span(), fmt.Sprintf("type %s has no member %s", receiverType.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("type %s has no member %s", receiverType.Name, n.Name))
 			}
 		} else if n.Name == "new" && classAccess && c.constructorType(receiverType) {
 			// Constructors are validated against their initialize method or record
 			// fields when the surrounding call expression is checked.
 		} else {
 			if _, exists := c.localMember(receiverType, n.Name, !classAccess, map[string]bool{}); exists {
-				c.memberKindMismatch(n.Span(), receiverType.Name, n.Name, classAccess)
+				c.memberKindMismatch(n.NameSpan, receiverType.Name, n.Name, classAccess)
 			} else if _, exists := c.importedAncestorMember(receiverType.Name, n.Name, !classAccess, map[string]bool{}); exists {
-				c.memberKindMismatch(n.Span(), receiverType.Name, n.Name, classAccess)
+				c.memberKindMismatch(n.NameSpan, receiverType.Name, n.Name, classAccess)
 			} else if _, exists := c.declarationMember(receiverType.Name, n.Name, !classAccess, map[string]bool{}); exists {
-				c.memberKindMismatch(n.Span(), receiverType.Name, n.Name, classAccess)
+				c.memberKindMismatch(n.NameSpan, receiverType.Name, n.Name, classAccess)
+			} else if receiverType.Declaration.Kind == identity.Module && !c.rubyNativeSyntax() {
+				owner := receiverType.Name
+				if root, ok := n.Receiver.(*ast.Identifier); ok {
+					owner = root.Name
+				}
+				typ = c.invalidMember(n, fmt.Sprintf("module %s has no member %s", owner, n.Name))
 			} else if receiverType.Declaration.Kind == identity.Record {
-				c.error(n.Span(), fmt.Sprintf("record %s has no member %s", receiverType.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("record %s has no member %s", receiverType.Name, n.Name))
 			} else if c.enums[receiverType.Name] != nil {
-				c.error(n.Span(), fmt.Sprintf("enum %s has no member %s", receiverType.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("enum %s has no member %s", receiverType.Name, n.Name))
 			} else if c.classes[receiverType.Name] != nil {
 				kind := "instance"
 				if classAccess {
 					kind = "class"
 				}
-				c.error(n.Span(), fmt.Sprintf("class %s has no %s member %s", receiverType.Name, kind, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("class %s has no %s member %s", receiverType.Name, kind, n.Name))
 			} else if imported, exists := c.resolution.ImportedType(receiverType.Name); exists {
 				c.markImportUsed(imported)
 				if imported.Export != nil && imported.Export.UnsupportedFields[n.Name] != "" {
 					c.error(n.Span(), fmt.Sprintf("member %s from native type %s cannot be represented safely: %s; use a TypeRB provider for this package", n.Name, receiverType.Name, imported.Export.UnsupportedFields[n.Name]))
 				} else {
-					c.error(n.Span(), fmt.Sprintf("type %s imported from %s has no member %s", receiverType.Name, imported.Import.Path, n.Name))
+					typ = c.invalidMember(n, fmt.Sprintf("type %s imported from %s has no member %s", receiverType.Name, imported.Import.Path, n.Name))
 				}
 			} else if inferred, exists := c.resolution.InferredType(receiverType.Name); exists {
 				c.markImportUsed(inferred)
 				if inferred.Export != nil && inferred.Export.UnsupportedFields[n.Name] != "" {
 					c.error(n.Span(), fmt.Sprintf("member %s from native type %s cannot be represented safely: %s; use a TypeRB provider for this package", n.Name, receiverType.Name, inferred.Export.UnsupportedFields[n.Name]))
 				} else {
-					c.error(n.Span(), fmt.Sprintf("type %s imported from %s has no member %s", receiverType.Name, inferred.Import.Path, n.Name))
+					typ = c.invalidMember(n, fmt.Sprintf("type %s imported from %s has no member %s", receiverType.Name, inferred.Import.Path, n.Name))
 				}
 			} else if declared, exists := c.declarations().Type(receiverType.Name); exists {
-				c.error(n.Span(), fmt.Sprintf("externally provided type %s has no member %s", declared.Name, n.Name))
+				typ = c.invalidMember(n, fmt.Sprintf("externally provided type %s has no member %s", declared.Name, n.Name))
 			} else if portableReceiverKind(receiverType.Kind) {
-				c.error(n.Span(), fmt.Sprintf("type %s has no member %s", receiverType, n.Name)+c.nullableFieldHint(n.Receiver))
+				typ = c.invalidMember(n, fmt.Sprintf("type %s has no member %s", receiverType, n.Name)+c.nullableFieldHint(n.Receiver))
 			}
 		}
 	case *ast.CallExpression:
@@ -7786,6 +7843,12 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 		// Their local alias must not replace it with a nominal constructor type.
 		if member, ok := n.Callee.(*ast.MemberExpression); ok && member.Name == "new" && c.result.References[n.Callee].Library == nil {
 			constructorType := c.result.Expressions[member.Receiver]
+			// Do not reconstruct a nominal type from an unresolved name.
+			// Subsequent calls would otherwise report unrelated errors.
+			if constructorType.Kind == types.Invalid {
+				typ = constructorType
+				break
+			}
 			if message := stdlib.OpaqueTypeConstructionMessage(constructorType); message != "" {
 				c.error(n.Span(), message)
 				typ = invalidType()
@@ -7853,7 +7916,7 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 						}
 					}
 				case *ast.MemberExpression:
-					if receiver.Namespace {
+					if receiver.Namespace || c.moduleRecordSelection(receiver) {
 						if binding, imported := c.result.References[receiver]; imported && binding.Export != nil {
 							typ = c.resolvedBindingType(binding)
 							if binding.Export.Kind == resolver.RecordExport {
@@ -8129,6 +8192,15 @@ func declarationExportOwnsMembers(binding resolver.Binding) bool {
 	}
 }
 
+func isModuleRecord(owner identity.Declaration, name string, declaration identity.Declaration) bool {
+	return owner.Kind == identity.Module && declaration.Kind == identity.Record &&
+		declaration.Module == owner.Module && declaration.Name == identity.Qualify(owner.Name, name)
+}
+
+func (c *Checker) moduleRecordSelection(member *ast.MemberExpression) bool {
+	return !member.Safe && isModuleRecord(c.result.Expressions[member.Receiver].Declaration, member.Name, c.result.ExpressionDeclarations[member])
+}
+
 func (c *Checker) declarationOwnerExpression(expression ast.Expression, sc *scope) bool {
 	switch node := expression.(type) {
 	case *ast.GenericExpression:
@@ -8148,6 +8220,9 @@ func (c *Checker) declarationOwnerExpression(expression ast.Expression, sc *scop
 		}
 		return c.declarationTypeVisible(node.Name)
 	case *ast.MemberExpression:
+		if c.moduleRecordSelection(node) {
+			return true
+		}
 		if !node.Namespace {
 			return false
 		}
@@ -8210,6 +8285,12 @@ func safeNavigationResultType(result, receiver types.Type) types.Type {
 	if !receiver.Nullable {
 		return result
 	}
+	return optionalResultType(result)
+}
+
+// A search or a safe call can complete with no value even when its
+// successful path cannot return. Only nil is reachable in that case.
+func optionalResultType(result types.Type) types.Type {
 	switch result.Kind {
 	case types.Invalid, types.Void, types.Nil:
 		return result
@@ -9108,9 +9189,6 @@ func (c *Checker) checkNativeCallResultBridge(call *ast.CallExpression, returned
 }
 
 func libraryAssignable(expected, actual types.Type) bool {
-	if expected.Kind == types.Any || actual.Kind == types.Any || expected.Kind == types.Invalid || actual.Kind == types.Invalid {
-		return true
-	}
 	if expected.Kind == types.Array && actual.Kind == types.Array {
 		if len(expected.Args) == 0 || len(actual.Args) == 0 {
 			return true
@@ -9607,7 +9685,7 @@ func unresolvedLibraryTypeParameters(symbol stdlib.Symbol, typ types.Type) []str
 
 func portableReceiverKind(kind types.Kind) bool {
 	switch kind {
-	case types.Nil, types.Bool, types.Int, types.Float, types.String, types.Bytes, types.StringBuilder, types.Array, types.Range, types.Hash:
+	case types.Nil, types.Bool, types.Int, types.Float, types.String, types.Bytes, types.StringBuilder, types.Array, types.Range, types.Iterable, types.Hash:
 		return true
 	default:
 		return false

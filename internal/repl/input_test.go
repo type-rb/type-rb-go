@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/reeflective/readline/inputrc"
+	"github.com/type-rb/type-rb-go/internal/compiler"
 	"github.com/type-rb/type-rb-go/internal/ir"
 	"github.com/type-rb/type-rb-go/internal/languageservice"
 	"github.com/type-rb/type-rb-go/internal/types"
@@ -150,6 +151,12 @@ func TestCompleteInputUsesCheckedReplContextForMembers(t *testing.T) {
 	if suggestions[0].Replacement != (languageservice.OffsetRange{Start: 5, End: 7}) {
 		t.Fatalf("replacement=%#v", suggestions[0].Replacement)
 	}
+	input = ":type user.na"
+	suggestions = completionSuggestions(service, input, len(input))
+	if len(suggestions) != 1 || suggestions[0].Label != "name" || len(suggestions[0].AdditionalEdits) != 0 ||
+		suggestions[0].Replacement != (languageservice.OffsetRange{Start: 11, End: 13}) {
+		t.Fatalf("checked type query suggestions=%#v", suggestions)
+	}
 }
 
 func TestAcceptedCompletionSourceAppliesVisibleImportAndPrimaryReplacement(t *testing.T) {
@@ -202,6 +209,33 @@ func TestAcceptedCompletionSourceKeepsBareCandidateAfterImport(t *testing.T) {
 	want := "import trb/std/math\nmath"
 	if !ok || got != want || cursor != len(want) {
 		t.Fatalf("expression completion=(%q, %d, %v), want (%q, %d, true)", got, cursor, ok, want, len(want))
+	}
+}
+
+func TestCompletionImportsRespectAcceptedAliases(t *testing.T) {
+	options := Options{Mode: "go", Candidates: languageservice.StandardImportCandidates("go"), language: languageservice.New("go")}
+	session := &ir.Program{ModulePath: "session"}
+	compilation := &Compilation{Session: &compiler.Artifact{IR: session}, Programs: []*ir.Program{session}}
+	complete := func(input, label string) bool {
+		return slices.ContainsFunc(completionSuggestions(options.language, input, len(input)), func(item languageservice.CompletionItem) bool {
+			return item.Label == label
+		})
+	}
+	options.updateLanguage(compilation, "import trb/std/path as Location\nimport { Date as Day } from trb/std/time\n")
+	for _, tc := range []struct{ input, label string }{
+		{"import trb/std/pa", "trb/std/path"}, {"import { Pa", "Path"}, {"import { Da", "Date"},
+		{"Dat", "Date"}, {"Date.ne", "new"},
+	} {
+		if complete(tc.input, tc.label) {
+			t.Errorf("already imported %s reappeared for %q", tc.label, tc.input)
+		}
+	}
+	if !complete("import { Da", "DateTime") {
+		t.Fatal("filtered another export of the same package")
+	}
+	options.updateLanguage(compilation, "")
+	if !complete("import { Da", "Date") || !complete("import trb/std/pa", "trb/std/path") {
+		t.Fatal("session filtering changed the shared catalog")
 	}
 }
 

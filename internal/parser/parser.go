@@ -302,11 +302,22 @@ func (p *Parser) tryAttemptBlockStatement(line []token.Token, next int, base ast
 	return &ast.ExpressionStatement{Base: base, Expression: node}
 }
 
+// A hash in either arm of a conditional starts an expression. A
+// speculative block parse would diagnose the prefix ending in ? or :
+// before the expression parser has seen its operand.
+func braceBlockStart(tokens []token.Token) int {
+	at := topLevelIndex(tokens, "{")
+	if at > 0 && (tokens[at-1].Lexeme == "?" || tokens[at-1].Lexeme == ":") {
+		return -1
+	}
+	return at
+}
+
 func (p *Parser) tryCallBlockStatement(line []token.Token, next int, base ast.Base) ast.Statement {
 	blockAt := topLevelIndex(line, "do")
 	brace := false
 	if blockAt <= 0 {
-		blockAt = topLevelIndex(line, "{")
+		blockAt = braceBlockStart(line)
 		brace = blockAt > 0
 	}
 	if blockAt <= 0 {
@@ -684,7 +695,7 @@ func (p *Parser) tryIterationStatement(line []token.Token, next int, base ast.Ba
 
 func firstIterationBlock(tokens []token.Token) (int, bool) {
 	doAt := topLevelIndex(tokens, "do")
-	braceAt := topLevelIndex(tokens, "{")
+	braceAt := braceBlockStart(tokens)
 	if braceAt > 0 && (doAt <= 0 || braceAt < doAt) {
 		return braceAt, true
 	}
@@ -1243,6 +1254,7 @@ func (p *Parser) parseAttributes(tokens []token.Token) ([]ast.Attribute, bool) {
 				argument := ast.CallArgument{}
 				if len(part) > 2 && part[0].Kind == token.Identifier && part[1].Lexeme == ":" {
 					argument.Name = part[0].Lexeme
+					argument.NameSpan = part[0].Span
 					part = part[2:]
 				}
 				argument.Value, _ = p.parseExpression(part)
@@ -1517,12 +1529,63 @@ func (p *Parser) parseReturnType(tokens []token.Token) ast.TypeRef {
 	return result
 }
 
+// SplitParameters separates the contents of a parameter list for parsing
+// and editor recovery. In defaults only a generic application protects a
+// comma with angle brackets. Comparisons and shifts have no nesting effect.
+func SplitParameters(tokens []token.Token) [][]token.Token {
+	return splitCommaList(tokens, true)
+}
+
+// SplitArguments keeps generic applications together in an incomplete call.
+func SplitArguments(tokens []token.Token) [][]token.Token {
+	return splitCommaList(tokens, false)
+}
+
+func splitCommaList(tokens []token.Token, parameters bool) [][]token.Token {
+	var parts [][]token.Token
+	start, depth := 0, 0
+	expression := !parameters
+	for i := 0; i < len(tokens); i++ {
+		switch op := tokens[i].Lexeme; op {
+		case "(", "[", "{":
+			depth++
+		case ")", "]", "}":
+			if depth > 0 {
+				depth--
+			}
+		case "<":
+			if !expression {
+				depth++
+			} else if depth == 0 {
+				if close := genericApplicationClose(tokens, i); close >= 0 {
+					i = close
+				}
+			}
+		case ">", ">>":
+			if !expression {
+				depth = max(0, depth-len(op))
+			}
+		case "=":
+			if depth == 0 {
+				expression = true
+			}
+		case ",":
+			if depth == 0 {
+				parts = append(parts, tokens[start:i])
+				start = i + 1
+				expression = !parameters
+			}
+		}
+	}
+	return append(parts, tokens[start:])
+}
+
 func (p *Parser) parseParameters(tokens []token.Token) []ast.Parameter {
 	var params []ast.Parameter
 	namedOnly := false
 	namedOnlyParameter := false
 	var separatorSpan token.Span
-	for _, part := range splitTopLevel(tokens, ",") {
+	for _, part := range SplitParameters(tokens) {
 		if len(part) == 0 {
 			continue
 		}
@@ -1737,9 +1800,10 @@ func (p *Parser) parseCase() ast.Statement {
 							continue
 						}
 						branch.Bindings = append(branch.Bindings, ast.PatternBinding{
-							Base:  ast.Base{SourceSpan: identifier.Span()},
-							Name:  identifier.Name,
-							Label: argument.Name,
+							Base:      ast.Base{SourceSpan: identifier.Span()},
+							Name:      identifier.Name,
+							Label:     argument.Name,
+							LabelSpan: argument.NameSpan,
 						})
 					}
 					if valid {

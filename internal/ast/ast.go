@@ -309,8 +309,9 @@ type CaseBranch struct {
 // payload type comes from the matched enum member and is attached in typed IR.
 type PatternBinding struct {
 	Base
-	Name  string
-	Label string
+	Name      string
+	Label     string
+	LabelSpan token.Span
 }
 
 type CaseStatement struct {
@@ -607,9 +608,10 @@ type LambdaExpression struct {
 func (*LambdaExpression) expressionNode() {}
 
 type CallArgument struct {
-	Name  string
-	Value Expression
-	Splat string
+	NameSpan token.Span
+	Name     string
+	Value    Expression
+	Splat    string
 }
 
 type CallExpression struct {
@@ -631,6 +633,7 @@ func (*GenericExpression) expressionNode() {}
 
 type MemberExpression struct {
 	Base
+	NameSpan  token.Span
 	Receiver  Expression
 	Name      string
 	Safe      bool

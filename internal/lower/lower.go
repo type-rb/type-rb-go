@@ -1249,6 +1249,11 @@ func (l *lowerer) expressionWithoutConversion(node ast.Expression) ir.Expression
 				target = application.Receiver
 				typeArguments = append(typeArguments, application.Arguments...)
 			}
+			if member, ok := target.(*ir.Member); ok && member.Declaration == construction.Declaration {
+				// Construction selects a declaration. Backends must not
+				// evaluate its module as an ordinary receiver.
+				member.Namespace = true
+			}
 			if construction.ResolvedType.Kind == types.Named {
 				resolved := construction.ResolvedType
 				name := resolved.Name
@@ -1671,7 +1676,11 @@ func assignableConversion(span token.Span, value ir.Expression, target types.Typ
 		kind = ir.NullableToAnyConversion
 	case target.Kind == types.Iterable && (source.Kind == types.Array || source.Kind == types.Range || source.Kind == types.Iterable):
 		kind = ir.ToIterableConversion
-	case target.Nullable && !source.Nullable && source.Kind != types.Nil:
+	case target.Nullable && !source.Nullable && source.Kind == types.Nil:
+		// A computed nil must still evaluate its receiver before taking
+		// the storage type of the optional destination.
+		kind = ir.NonNullableToNullableConversion
+	case target.Nullable && !source.Nullable:
 		// Convert the present payload before introducing optional storage. A
 		// union may require Integer widening even when the outer step is nullable.
 		base := target

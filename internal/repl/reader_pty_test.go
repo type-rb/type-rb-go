@@ -21,6 +21,7 @@ import (
 )
 
 const replCompletionPTYChild = "TRB_REPL_COMPLETION_PTY_CHILD"
+const replHistoryPTYChild = "TRB_REPL_HISTORY_PTY_CHILD"
 const replScreenPTYChild = "TRB_REPL_SCREEN_PTY_CHILD"
 
 func TestCompletionRemainsCommittedBeforeTrailingInput(t *testing.T) {
@@ -37,6 +38,22 @@ func TestZeroArgumentCompletionInsertsParentheses(t *testing.T) {
 	}
 }
 
+func TestCompletionInFirstCaseArm(t *testing.T) {
+	input := "def label(value: Integer | String): String\rcase value\rwhen String(text)\rreturn text.upc\t\rwhen Integer(count)\rreturn count.to_s()\rend\rend\r"
+	output := bytes.ReplaceAll(runCompletionPTY(t, input), []byte("\r"), nil)
+	if !bytes.Contains(output, []byte("return text.upcase()\n")) {
+		t.Fatalf("incomplete case arm: %q", output)
+	}
+}
+
+func TestClassCompletionUsesThePendingMultilineDeclaration(t *testing.T) {
+	input := "class Profile\r@name: String\rdef _suffix(): String\rreturn \"!\"\rend\rdef label(): String\rreturn @na\t + self._su\t + _su\t\rend\rend\r"
+	output := bytes.ReplaceAll(runCompletionPTY(t, input), []byte("\r"), nil)
+	if !bytes.Contains(output, []byte("return @name + self._suffix() + _suffix()\n\tend\nend]")) {
+		t.Fatalf("incomplete class members: %q", output)
+	}
+}
+
 func TestRangeLiteralCompletionInsertsToArray(t *testing.T) {
 	output := runCompletionPTY(t, "(1..10).to\t\r")
 	if !bytes.Contains(output, []byte("[LINE:(1..10).to_a()]")) {
@@ -45,9 +62,23 @@ func TestRangeLiteralCompletionInsertsToArray(t *testing.T) {
 }
 
 func TestCompletionAppliesVisibleImportEdit(t *testing.T) {
-	output := bytes.ReplaceAll(runCompletionPTY(t, "math.sq\t(9)\r"), []byte("\r"), nil)
-	if !bytes.Contains(output, []byte("[LINE:import trb/std/math\nmath.sqrt(9)]")) {
-		t.Fatalf("completion import was not preserved in the submitted line: %q", output)
+	for _, input := range []string{"math.sq\t(9)\r", "math.\t(9)\r"} {
+		output := bytes.ReplaceAll(runCompletionPTY(t, input), []byte("\r"), nil)
+		if !bytes.Contains(output, []byte("[LINE:import trb/std/math\nmath.sqrt(9)]")) {
+			t.Fatalf("completion import was not preserved in the submitted line: %q", output)
+		}
+	}
+}
+
+func TestCompletionCyclesMethodsAfterDot(t *testing.T) {
+	output := runCompletionPTYSteps(t,
+		ptyInputStep{input: "\"Ada\".\t\t\r", waitAfter: 100 * time.Millisecond},
+		ptyInputStep{input: "\r"},
+	)
+	_, tail, found := bytes.Cut(output, []byte(`[LINE:"Ada".`))
+	method, _, closed := bytes.Cut(tail, []byte("]"))
+	if !found || !closed || len(method) == 0 || bytes.ContainsAny(method, ".\r\n") {
+		t.Fatalf("expected a selected method with one receiver: %q", output)
 	}
 }
 
@@ -76,6 +107,31 @@ func TestBareUniqueCompletionBackspaceCancels(t *testing.T) {
 	output := bytes.ReplaceAll(runCompletionPTY(t, "mat\t\x7f\r"), []byte("\r"), nil)
 	if !bytes.Contains(output, []byte("[LINE:mat]")) {
 		t.Fatalf("Backspace did not cancel the package completion: %q", output)
+	}
+}
+
+func TestImportAwareTerminalCompletion(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"import trb/std/ma\t\r", "import trb/std/math"},
+		{"import { Da\t } from trb/std/ti\t\r", "import { Date } from trb/std/time"},
+		{"Dat\t.new(2025, 1, 2)\r", "import { Date } from trb/std/time\nDate.new(2025, 1, 2)"},
+	} {
+		output := bytes.ReplaceAll(runCompletionPTY(t, tc.input), []byte("\r"), nil)
+		if !bytes.Contains(output, []byte("[LINE:"+tc.want+"]")) {
+			t.Fatalf("input %q: expected %q, got %q", tc.input, tc.want, output)
+		}
+	}
+	for _, tc := range []struct{ first, want string }{
+		{"  Dat\t\r", "import { Date } from trb/std/time"},
+		{"Dat\t\x7f", "Dat"},
+	} {
+		output := bytes.ReplaceAll(runCompletionPTYSteps(t,
+			ptyInputStep{input: tc.first, waitAfter: 100 * time.Millisecond},
+			ptyInputStep{input: "\r"},
+		), []byte("\r"), nil)
+		if !bytes.Contains(output, []byte("[LINE:"+tc.want+"]")) {
+			t.Fatalf("input %q: expected %q, got %q", tc.first, tc.want, output)
+		}
 	}
 }
 
@@ -129,6 +185,25 @@ func TestCompletedMultilineInputRemainsVisibleAfterFormatting(t *testing.T) {
 		}
 	}
 	t.Fatalf("accepted end was erased from the terminal:\n%s\nraw=%q", terminal.String(), output)
+}
+
+func TestCaseArmRedrawRemovesTheOldIndent(t *testing.T) {
+	// Readline needs to have displayed the longer indented lines before
+	// pressing Enter asks the formatter to move each when to the left.
+	output := runPTYSteps(t, true,
+		ptyInputStep{input: "def render(row: Entry<String>): String\rcase row\rwhen Entry::Named(id, text: text)", waitAfter: 40 * time.Millisecond},
+		ptyInputStep{input: "\rreturn text.upcase() + id.to_s()\rwhen Entry::Missing(reason)", waitAfter: 40 * time.Millisecond},
+		ptyInputStep{input: "\rreturn reason\rend\rend\r"})
+	terminal := vt10x.New(vt10x.WithSize(80, 24))
+	if _, err := terminal.Write(output); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(terminal.String(), "\n")
+	for i, want := range []string{"when Entry::Named(id, text: text)", "when Entry::Missing(reason)"} {
+		if got := strings.TrimSpace(lines[2+2*i]); got != want {
+			t.Fatalf("arm shown as %q, want %q:\n%s", got, want, terminal.String())
+		}
+	}
 }
 
 func TestCompletedNestedMultilineInputRetainsInteractiveIndentation(t *testing.T) {
@@ -232,6 +307,17 @@ func TestCompletionPTYChild(t *testing.T) {
 	packageImport := &languageservice.Import{Path: "trb/std/math", ModulePath: "trb/std/math"}
 	language.SetCandidates(languageservice.Context{Symbols: []languageservice.Symbol{
 		{
+			Name: "Process", Kind: languageservice.CompletionModule,
+			Members: []languageservice.Symbol{
+				{Name: "Output", Kind: languageservice.CompletionType},
+				{Name: "run", Kind: languageservice.CompletionMethod},
+			},
+		},
+		{
+			Name: "Date", Kind: languageservice.CompletionType, Detail: "class Date",
+			Import: &languageservice.Import{Path: "trb/std/time", Symbol: "Date"},
+		},
+		{
 			Name: "math", Kind: languageservice.CompletionModule, Detail: "trb/std/math", Import: packageImport,
 			Members: []languageservice.Symbol{{
 				Name: "sqrt", Kind: languageservice.CompletionFunction, Detail: "sqrt(value: Float): Float", Import: packageImport,
@@ -249,7 +335,11 @@ func TestCompletionPTYChild(t *testing.T) {
 			Call:   &languageservice.CallInfo{ParameterCount: 2},
 		},
 	}})
-	terminal, err := newTerminalReader(Options{Mode: "go", language: language}, nil)
+	var history []string
+	if entries := os.Getenv(replHistoryPTYChild); entries != "" {
+		history = strings.Split(entries, "\n")
+	}
+	terminal, err := newTerminalReader(Options{Mode: "go", language: language}, history)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,4 +360,115 @@ func TestCompletionPTYChild(t *testing.T) {
 		return
 	}
 	fmt.Fprintf(os.Stdout, "\r\n[LINE:%s]\r\n", line)
+}
+
+func TestIterationParameterCompletionInTerminal(t *testing.T) {
+	output := runCompletionPTY(t, "[\"Ada\"].map { |name| na\t.upc\t }\r")
+	if !bytes.Contains(output, []byte(`[LINE:["Ada"].map { |name| name.upcase() }]`)) {
+		t.Fatalf("iteration completion was not inserted: %q", output)
+	}
+	output = runCompletionPTY(t, "[\"Ada\"].concurrent_map(lim\t2) { |word| word }\r")
+	if !bytes.Contains(output, []byte(`[LINE:["Ada"].concurrent_map(limit: 2) { |word| word }]`)) {
+		t.Fatalf("argument label completion was not inserted: %q", output)
+	}
+}
+
+func TestMemberCompletionEditsOnlyTheMethodToken(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"existing call", "\"Ada\".upc()\x1b[D\x1b[D\t\r", `"Ada".upcase()`},
+		{"spaced call", "\"Ada\" . upc ()" + strings.Repeat("\x1b[D", 3) + "\t\r", `"Ada".upcase()`},
+		// The formatter runs on Enter for ordinary input. :type exposes
+		// the unformatted edit, including the existing argument spacing.
+		{"spaced type query", ":type \"Ada\" . upc ()" + strings.Repeat("\x1b[D", 3) + "\t\r", `:type "Ada" . upcase ()`},
+		{"spaced predicate", ":type \"Ada\".emp?  ()" + strings.Repeat("\x1b[D", 5) + "\t\r", `:type "Ada".empty?  ()`},
+		{"interpolation", "\"answer #{42.pos\t}\"\r", `"answer #{42.positive?()}"`},
+		{"indexed receiver", "[\"Ada\"][0].upc\t\r", `["Ada"][0].upcase()`},
+		{"qualified type", "row: Proc\t? := nil\r", "row: Process::Output? := nil"},
+		{"empty member prefix", "true.\t\r", "true.to_s()"},
+		{"empty prefix in type query", ":type true.\t\r", ":type true.to_s()"},
+		{"empty prefix before call", "true.()\x1b[D\x1b[D\t\r", "true.to_s()"},
+		{"empty prefix after Unicode", "\"🍐\" + true.\t\r", "\"🍐\" + true.to_s()"},
+		{"nested type", "row: Process::\t? := nil\r", "row: Process::Output? := nil"},
+		{"type query", ":type \"Ada\".upc\t\r", `:type "Ada".upcase()`},
+		{"type query excludes missing import", ":type math.sq\t(9)\r", `:type math.sq(9)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := runCompletionPTY(t, tc.input)
+			if !bytes.Contains(output, []byte("[LINE:"+tc.want+"]")) {
+				t.Fatalf("completed input %q, want %q", output, tc.want)
+			}
+		})
+	}
+}
+
+// Check the submitted value. The display alone can hide dropped combining marks.
+func TestInteractiveGraphemeInput(t *testing.T) {
+	const left, right, del = "\x1b[D", "\x1b[C", "\x1b[3~"
+	const paste, endPaste = "\x1b[200~", "\x1b[201~"
+	for _, tc := range []struct{ name, input, want string }{
+		{"literal Latin-1", "\"¥éäñßöÉçÀÇ\"", "\"¥éäñßöÉçÀÇ\""},
+		{"completion", "\"か\u3099👍🏽🇯🇵👩\u200d💻\".upc\t", "\"か\u3099👍🏽🇯🇵👩\u200d💻\".upcase()"},
+		{"wide insertion", "\"ab\"" + left + left + "漢X", "\"a漢Xb\""},
+		{"backspace after paste", "\"a" + paste + "👍🏽🇯🇵क्ष" + endPaste + "\x7f\x7f\x7f\"", "\"a\""},
+		{"paste joiner", "\"👩💻\"" + left + left + paste + "\u200d" + endPaste + "\x7f", "\"\""},
+		{"join on deletion", "\"🇯.🇵\"" + left + left + "\x7f\x7f", "\"\""},
+		{"move across modifier", "\"a👍🏽\"" + left + left + "X", "\"aX👍🏽\""},
+		{"delete flag", "\"a🇯🇵\"" + left + left + del, "\"a\""},
+		{"Ctrl-D in line", "\"a👩\u200d💻\"" + left + left + "\x04", "\"a\""},
+		{"combining kana", "\"aか\u3099\"" + left + left + right + "\x7f", "\"a\""},
+		{"undo", "\"a👩\u200d💻\x7f\x1f\"", "\"a👩\u200d💻\""},
+		{"yank", "\"a🇯🇵\"" + left + left + "\x0b\x19" + left + "\x7f", "\"a\""},
+		{"delete combining kana", "\"か\u3099!\"" + left + left + left + "\x04", "\"!\""},
+		{"control movements", "\"aéか\u3099b\"" + "\x02\x02\x02\x06X", "\"aéか\u3099Xb\""},
+		{"regional indicator inserted", "\"🇵b\"" + left + left + left + "🇯X", "\"🇯🇵Xb\""},
+		{"unicode after completion", "\"か\".upc\t + \"千円 ¥\"", "\"か\".upcase() + \"千円 ¥\""},
+		{"Ctrl-D at end of text", "\"a\"\x04", "\"a\""},
+		{"delete at end", "\"a\"" + del, "\"a\""},
+		{"numeric argument", "\"a🇯🇵👩\u200d💻\"" + left + "\x1b2\x7fX", "\"aX\""},
+		{"backspace stops at start", "👩\u200d💻xy" + left + left + "\x1b9\x7f", "xy"},
+		{"delete stops at end", "xy👩\u200d💻" + left + "\x1b9" + del, "xy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertTerminalInput(t, tc.want, ptyInputStep{input: tc.input + "\r"})
+		})
+	}
+
+	assertTerminalInput(t, "\"a\"", ptyInputStep{input: "\"a👩\u200d", waitAfter: 120 * time.Millisecond},
+		ptyInputStep{input: "💻\x7f\"\r"})
+	assertTerminalInput(t, "\"漢é\"", ptyInputStep{input: "\"" + paste + "\xe6", waitAfter: 120 * time.Millisecond},
+		ptyInputStep{input: "\xbc\xa2é" + endPaste + "\"\r"})
+}
+
+func TestInteractiveDraftAndSearch(t *testing.T) {
+	t.Setenv(replHistoryPTYChild, "\"first history\"\n\"old history\"\n\"history\"")
+	const left = "\x1b[D"
+	for _, tc := range []struct{ name, input, want string }{
+		{"end of draft", "\"a🇯🇵\"\x1b[A\x1b[B" + left + "\x7fX", "\"aX\""},
+		{"insertion point", "\"ab\"" + left + left + "\x10\x0eX", "\"aXb\""},
+		{"cancel repeated search", "\"ab\"" + left + left + "\x12history\x12\x07X", "\"aXb\""},
+		{"older match", "\x12history\x12\r", "\"old history\""},
+		{"oldest match", "\x12history\x12\x12\r", "\"first history\""},
+		{"edit search term", "\x12old👩\u200d💻\x7f\r", "\"old history\""},
+		{"cancel no matches", "\"ab\"" + left + "\x12nil-no-match\x07X", "\"abX\""},
+		{"navigation after search", "\"ab\"" + left + "\x12old\x07\x1b[A\x1b[BX", "\"abX\""},
+		{"Ctrl-H edits query", "\x12oldx\x08\r", "\"old history\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertTerminalInput(t, tc.want, ptyInputStep{input: tc.input + "\r"})
+		})
+	}
+}
+
+func assertTerminalInput(t *testing.T, want string, steps ...ptyInputStep) {
+	t.Helper()
+	output := runCompletionPTYSteps(t, steps...)
+	_, value, found := bytes.Cut(output, []byte("[LINE:"))
+	if !found {
+		t.Fatalf("REPL returned no line: %q", output)
+	}
+	line, _, _ := bytes.Cut(value, []byte("\n"))
+	line = bytes.TrimSuffix(bytes.TrimRight(line, "\r"), []byte("]"))
+	if string(line) != want {
+		t.Fatalf("submitted %q, want %q", line, want)
+	}
 }

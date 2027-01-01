@@ -1,0 +1,342 @@
+package languageservice
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/type-rb/type-rb-go/internal/ast"
+	"github.com/type-rb/type-rb-go/internal/identity"
+	"github.com/type-rb/type-rb-go/internal/ir"
+	"github.com/type-rb/type-rb-go/internal/lexer"
+	"github.com/type-rb/type-rb-go/internal/parser"
+	"github.com/type-rb/type-rb-go/internal/resolver"
+	"github.com/type-rb/type-rb-go/internal/types"
+)
+
+// Retain byte and line offsets for edits within an interpolation. The editor
+// converts them to UTF-16 against the original document, including any emoji.
+func cursorSource(source string, cursor int) (string, bool) {
+	prefix := source[:cursor]
+	if !strings.ContainsAny(prefix, "\"'\x60#") {
+		return source, false
+	}
+	// Each expression can contain another quoted string. Lex it in turn so a
+	// comment or literal in the innermost expression still blocks completion.
+	text := []byte(source)
+	for offset := 0; ; {
+		position := lexer.ContextAtEnd(text[offset:cursor])
+		if position.ExpressionStart == 0 {
+			return string(text), position.Text
+		}
+		start := offset + position.StringStart
+		offset += position.ExpressionStart
+		for i := start; i < offset-1; i++ {
+			if text[i] != '\n' && text[i] != '\r' {
+				text[i] = ' '
+			}
+		}
+		text[offset-1] = '('
+	}
+}
+
+// A file may already end in an unfinished access when the server opens it.
+// Use the resolver's source contracts for declarations that have no checked
+// snapshot yet. Keep the shared checked context immutable across queries.
+func withSourceDeclarations(context Context, source string, cursor int, mode string) Context {
+	hasVariables := strings.Contains(source, ":=")
+	if !hasVariables && !strings.Contains(source, "end") && !strings.Contains(source, "newtype") && !strings.Contains(source, "alias") && !strings.Contains(source, "class") {
+		return context
+	}
+	program, problems := parser.Parse([]byte(source))
+	if hasVariables {
+		// Checked module types are only valid for the exact source snapshot.
+		// A pending buffer gets a single in-memory check with no source root.
+		if context.checked != nil && context.checked.text == source {
+			context.variables = context.checked.variables
+		} else {
+			active := program
+			if len(problems) > 0 {
+				active = variablePrefix(source, cursor)
+			}
+			if active != nil {
+				context.variables = variableTypes(checkEditorProgram(active, mode))
+			}
+		}
+	}
+	context.enclosingClass = classScopeAt(program.Statements, "", cursor)
+	exports := resolver.CollectExports(program.Statements)
+	for _, checked := range context.Symbols {
+		delete(exports, checked.Name)
+	}
+	if len(exports) == 0 {
+		return context
+	}
+	first := len(context.Symbols)
+	context.Symbols = slices.Clone(context.Symbols)
+	for _, name := range slices.Sorted(maps.Keys(exports)) {
+		symbol := standardExportSymbol(exports[name])
+		if symbol.Kind == CompletionType {
+			symbol.Detail += " " + name
+		}
+		context.Symbols = append(context.Symbols, symbol)
+	}
+	linkClassMembers(context.Symbols[first:], func(parent identity.Declaration) Symbol { return visibleType(context, parent.Name) })
+	return context
+}
+
+// A class body can be edited before it has a successful check, or before
+// its closing end has even been entered. Keep self and private declarations
+// in this query's lexical scope, separate from the public import index.
+type sourceClassScope struct {
+	start      int
+	parameters []ast.TypeParameter
+	self       Symbol
+}
+
+func classScopeAt(statements []ast.Statement, owner string, cursor int) *sourceClassScope {
+	for _, statement := range statements {
+		if cursor < statement.Span().Start.Offset || cursor > statement.Span().End.Offset {
+			continue
+		}
+		switch node := statement.(type) {
+		case *ast.ModuleStatement:
+			return classScopeAt(node.Body, qualify(owner, node.Name), cursor)
+		case *ast.ClassStatement:
+			name := qualify(owner, node.Name)
+			if child := classScopeAt(node.Body, name, cursor); child != nil {
+				return child
+			}
+			scope := &sourceClassScope{start: node.Span().Start.Offset, parameters: node.TypeParameters}
+			for _, item := range node.Body {
+				if method, ok := item.(*ast.MethodStatement); ok && method.Span().Start.Offset < cursor && cursor <= method.Span().End.Offset {
+					scope.self = classReceiver(node, name, method.Class)
+					break
+				}
+			}
+			return scope
+		}
+	}
+	return nil
+}
+
+func classReceiver(node *ast.ClassStatement, name string, static bool) Symbol {
+	typ := types.FromName(name)
+	for _, param := range node.TypeParameters {
+		typ.Args = append(typ.Args, types.FromName(param.Name))
+	}
+	self := Symbol{Name: "self", Kind: CompletionVariable, Detail: displayType(typ), Type: typ}
+	if static {
+		self.Kind = CompletionType
+	}
+	constructor := Symbol{Name: "new", Kind: CompletionMethod, Detail: "new()", Type: typ, Call: &CallInfo{}}
+	for _, item := range node.Body {
+		switch member := item.(type) {
+		case *ast.FieldStatement:
+			if !static {
+				field := resolver.DeclaredType(member.Type)
+				self.Members = append(self.Members, Symbol{Name: strings.TrimPrefix(member.Name, "@"), Kind: CompletionField, Type: field, Detail: displayType(field)})
+			}
+		case *ast.MethodStatement:
+			if member.Name == "" {
+				continue
+			}
+			if member.Name == "initialize" && !member.Class {
+				if static {
+					constructor = sourceMethod(member)
+					constructor.Name = "new"
+					constructor.Type = typ
+					constructor.Detail = "new" + strings.TrimPrefix(constructor.Detail, "initialize")
+				}
+			} else if member.Class == static {
+				self.Members = append(self.Members, sourceMethod(member))
+			}
+		}
+	}
+	if static {
+		self.Members = append(self.Members, constructor)
+	}
+	return self
+}
+
+func sourceMethod(node *ast.MethodStatement) Symbol {
+	result := node.ReturnType
+	if !node.Fails.Empty() {
+		result = documentResultType(result, node.Fails)
+	}
+	method := &ir.Method{Name: node.Name, ReturnType: types.FromName("Void")}
+	if !result.Empty() {
+		method.ReturnType = resolver.DeclaredType(result)
+	}
+	for _, param := range node.TypeParameters {
+		method.TypeParameters = append(method.TypeParameters, param.Name)
+	}
+	for _, p := range node.Parameters {
+		method.Parameters = append(method.Parameters, ir.Parameter{Name: p.Name, Type: resolver.DeclaredType(p.Type),
+			Keyword: p.Keyword, NamedOnly: p.NamedOnly, Rest: p.Rest, KeywordRest: p.KeywordRest})
+	}
+	symbol := methodSymbol(method, CompletionMethod, "")
+	for i, p := range node.Parameters {
+		symbol.Call.Parameters[i].Optional = p.Default != nil
+	}
+	return symbol
+}
+
+func (s *sourceClassScope) addBindings(known map[string]Symbol, locals map[string]bool, context Context) {
+	for _, parameter := range s.parameters {
+		name := parameter.Name
+		known[name], locals[name] = Symbol{Name: name, Kind: CompletionType, Detail: "type parameter", Type: types.FromName(name)}, true
+	}
+	if s.self.Name == "" {
+		return
+	}
+	self := s.self
+	public := visibleType(context, self.Type.Name)
+	if self.Kind == CompletionType {
+		self.Members = withInheritedMembers(self.Members, public.Members)
+	} else if public.sourceType != nil {
+		self.Members = withInheritedMembers(self.Members, public.sourceType.members)
+	}
+	known["self"], locals["self"] = self, true
+	if self.Kind == CompletionType {
+		return
+	}
+	for _, member := range self.Members {
+		if member.Kind == CompletionField {
+			member.Name = "@" + member.Name
+		}
+		known[member.Name], locals[member.Name] = member, true
+	}
+}
+
+func withoutHiddenTypes(context Context, hidden map[string]bool) Context {
+	if len(hidden) == 0 {
+		return context
+	}
+	context.Symbols = slices.DeleteFunc(slices.Clone(context.Symbols), func(symbol Symbol) bool {
+		return hidden[symbol.Name] && (symbol.Kind == CompletionType || symbol.Kind == CompletionModule)
+	})
+	blocked := func(name string) bool {
+		root, _, _ := strings.Cut(name, "::")
+		return hidden[root]
+	}
+	context.TypeMembers = maps.Clone(context.TypeMembers)
+	context.Types = maps.Clone(context.Types)
+	maps.DeleteFunc(context.TypeMembers, func(name string, _ []Symbol) bool { return blocked(name) })
+	maps.DeleteFunc(context.Types, func(name string, _ TypeInfo) bool { return blocked(name) })
+	return context
+}
+
+// Resolve only a visible declaration, using its local spelling. Looking
+// up the last component alone can select an unrelated type of the same name.
+func visibleType(context Context, name string) Symbol {
+	symbols := context.Symbols
+	var declaration Symbol
+	for part := range strings.SplitSeq(name, "::") {
+		index := slices.IndexFunc(symbols, func(symbol Symbol) bool {
+			return symbol.Name == part && (symbol.Kind == CompletionType || symbol.Kind == CompletionModule)
+		})
+		if index < 0 {
+			return Symbol{}
+		}
+		declaration = symbols[index]
+		symbols = declaration.Members
+	}
+	return declaration
+}
+
+// A source export can describe an imported or nested type before checked IR
+// exists. Keep instance members separate from the declaration's static API.
+type sourceType struct {
+	parent  identity.Declaration
+	alias   *types.Type
+	members []Symbol
+}
+
+// Complete each freshly collected class before sharing it with importers.
+// Lookup in checked programs uses the declaring module, including through
+// an alias. The constructor always belongs to the subclass.
+func linkClassMembers(symbols []Symbol, lookup func(identity.Declaration) Symbol) {
+	for i := range symbols {
+		symbol := &symbols[i]
+		if symbol.Kind == CompletionType || symbol.Kind == CompletionModule {
+			linkClassMembers(symbol.Members, lookup)
+		}
+		if symbol.sourceType == nil || symbol.sourceType.parent.Name == "" {
+			continue
+		}
+		seen := map[identity.Declaration]bool{}
+		for parent := symbol.sourceType.parent; parent.Name != "" && !seen[parent]; {
+			seen[parent] = true
+			base := lookup(parent)
+			if base.sourceType == nil {
+				break
+			}
+			symbol.Members = withInheritedMembers(symbol.Members, base.Members)
+			symbol.sourceType.members = withInheritedMembers(symbol.sourceType.members, base.sourceType.members)
+			parent = base.sourceType.parent
+		}
+	}
+}
+
+func withInheritedMembers(own, inherited []Symbol) []Symbol {
+	names := map[string]bool{}
+	for _, item := range own {
+		names[item.Name] = true
+	}
+	result := slices.Clip(own)
+	for _, item := range inherited {
+		if item.Name != "new" && !privateName(item.Name) && !names[item.Name] {
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+func addSourceConstructor(symbol *Symbol, exported resolver.Export) {
+	if member, exists := exported.Members["new"]; exists && member.Class {
+		return
+	}
+	switch exported.Kind {
+	case resolver.ClassExport:
+		detail, call := standardCallDetail("new", nil, exported.Parameters, exported.Type)
+		symbol.Members = append(symbol.Members, Symbol{Name: "new", Kind: CompletionMethod, Type: exported.Type, Detail: detail, Call: call})
+	case resolver.RecordExport:
+		var labels []string
+		call := &CallInfo{ParameterCount: len(exported.Fields)}
+		for _, field := range exported.Fields {
+			label := field.Name + ": " + displayType(field.Type)
+			if field.HasDefault {
+				label += " = ..."
+			}
+			labels = append(labels, label)
+			call.Parameters = append(call.Parameters, CallParameter{Name: field.Name, Label: label, Keyword: true, Optional: field.HasDefault})
+		}
+		symbol.Members = append(symbol.Members, Symbol{Name: "new", Kind: CompletionMethod, Type: exported.Type,
+			Detail: "new(" + strings.Join(labels, ", ") + "): " + exported.Name, Call: call})
+	}
+}
+
+func applyTypeArguments(symbol Symbol, arguments []types.Type, context Context) (Symbol, bool) {
+	if symbol.Kind != CompletionType {
+		if symbol.Call == nil || len(symbol.Call.TypeParameters) == 0 {
+			return Symbol{}, false
+		}
+		return instantiateSymbol(symbol, symbol.Call.TypeParameters, arguments), true
+	}
+	parameters := symbol.typeParameters
+	if len(parameters) == 0 {
+		parameters = context.Types[symbol.Type.Name].TypeParameters
+	}
+	if len(parameters) == 0 || len(parameters) != len(arguments) {
+		return Symbol{}, false
+	}
+	symbol = instantiateSymbol(symbol, parameters, arguments)
+	symbol.Type.Args = arguments
+	for index, member := range symbol.Members {
+		if (member.Name == "new" || member.Kind == CompletionEnumMember) && member.Type.Name == symbol.Type.Name {
+			symbol.Members[index].Type.Args = arguments
+		}
+	}
+	return symbol, true
+}

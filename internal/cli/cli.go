@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/type-rb/type-rb-go/internal/ast"
+	"github.com/type-rb/type-rb-go/internal/cliapp"
 	"github.com/type-rb/type-rb-go/internal/codegen"
 	"github.com/type-rb/type-rb-go/internal/compiler"
 	"github.com/type-rb/type-rb-go/internal/compilerservice"
@@ -67,7 +68,8 @@ type CLI struct {
 }
 
 type reportedError struct {
-	cause error
+	cause  error
+	status int // Zero uses the default diagnostic status of 1.
 }
 
 func (e *reportedError) Error() string { return e.cause.Error() }
@@ -144,6 +146,9 @@ func (c *CLI) Run(args []string) int {
 	if err != nil {
 		var reported *reportedError
 		if errors.As(err, &reported) {
+			if reported.status > 0 {
+				return reported.status
+			}
 			return 1
 		}
 		var compilation *compiler.CompileError
@@ -1429,7 +1434,17 @@ func (c *CLI) runProgramWithJobs(args []string, invocation jobsInvocation) (resu
 	if invocation.command == "start" {
 		relay.shutdownTimeout = jobsWorkerShutdownTimeout(compiled[entrySource])
 	}
-	return relay.Run(command)
+	err = relay.Run(command)
+	// The checked CLI provider owns application diagnostics. An arbitrary
+	// child status of 2 can also be a Go panic, even in a fail-only program.
+	if exit, ok := err.(*exec.ExitError); ok && invocation.command == "" && !relay.interrupted && artifactHasMain(compiled[entrySource]) {
+		app := cliapp.ManifestFrom(compiled[entrySource].IR.Extensions)
+		status := exit.ExitCode()
+		if app != nil && (status == 1 || status == 2 && len(app.Invocations) > 0) {
+			return &reportedError{cause: exit, status: status}
+		}
+	}
+	return err
 }
 
 func loadCommandConfig(command, explicit, start, filename, mode, runtimeName string) (*project.Config, bool, error) {
@@ -1805,6 +1820,9 @@ func replPrelude(imports []replImport, sessionSource string) string {
 			}
 			for _, name := range imported.Symbols {
 				explicit[name] = true
+				if alias := imported.SymbolAliases[name]; alias != "" {
+					explicit[alias] = true
+				}
 			}
 		}
 	}
@@ -1833,8 +1851,7 @@ func replCompletionCandidates(config *project.Config, artifacts []*compiler.Arti
 		return languageservice.Context{}, err
 	}
 	project := replProjectCandidates(artifacts, imports, sessionModule)
-	standard.Symbols = append(standard.Symbols, project.Symbols...)
-	return standard, nil
+	return languageservice.MergeImportCandidateSets(standard, project), nil
 }
 
 func replProjectCandidates(artifacts []*compiler.Artifact, imports []replImport, sessionModule string) languageservice.Context {
@@ -1847,9 +1864,6 @@ func replProjectCandidates(artifacts []*compiler.Artifact, imports []replImport,
 			allowed[name] = true
 		}
 	}
-	if len(allowed) == 0 {
-		return languageservice.Context{}
-	}
 	programs := make([]*ir.Program, 0, len(artifacts))
 	for _, artifact := range artifacts {
 		if artifact == nil || artifact.IR == nil || artifact.CompilerOwned || artifact.Official {
@@ -1858,10 +1872,12 @@ func replProjectCandidates(artifacts []*compiler.Artifact, imports []replImport,
 		programs = append(programs, artifact.IR)
 	}
 	projectCandidates := languageservice.BuildImportCandidates(programs, sessionModule)
-	filtered := languageservice.Context{Symbols: make([]languageservice.Symbol, 0, len(projectCandidates.Symbols))}
+	filtered := languageservice.Context{ExplicitImports: projectCandidates.ExplicitImports}
 	for _, symbol := range projectCandidates.Symbols {
 		if allowed[symbol.Name] {
 			filtered.Symbols = append(filtered.Symbols, symbol)
+		} else {
+			filtered.ExplicitImports = append(filtered.ExplicitImports, symbol)
 		}
 	}
 	return filtered

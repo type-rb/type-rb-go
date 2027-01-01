@@ -68,11 +68,9 @@ end
 
 	stdout.Reset()
 	stderr.Reset()
-	if status := command.Run([]string{"run", "--config", config.Path, "--", "serve", "public", "-p", "9007199254740992"}); status == 0 {
-		t.Fatalf("out-of-range Integer unexpectedly succeeded stdout=%s stderr=%s", stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stderr.String(), `invalid value "9007199254740992" for port`) {
-		t.Fatalf("unexpected out-of-range Integer error stdout=%q stderr=%q", stdout.String(), stderr.String())
+	if status := command.Run([]string{"run", "--config", config.Path, "--", "serve", "public", "-p", "9007199254740992"}); status != 2 ||
+		stdout.Len() != 0 || stderr.String() != "error: invalid value \"9007199254740992\" for port\n" {
+		t.Fatalf("out-of-range Integer status=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()
@@ -106,11 +104,9 @@ end
 
 	stdout.Reset()
 	stderr.Reset()
-	if status := command.Run([]string{"run", "--config", config.Path, "--", "--", "serve", "public"}); status == 0 {
-		t.Fatalf("argument after -- unexpectedly selected a command stdout=%s stderr=%s", stdout.String(), stderr.String())
-	}
-	if !strings.Contains(stderr.String(), `unexpected argument "serve"`) {
-		t.Fatalf("unexpected -- error stdout=%q stderr=%q", stdout.String(), stderr.String())
+	if status := command.Run([]string{"run", "--config", config.Path, "--", "--", "serve", "public"}); status != 2 ||
+		stdout.Len() != 0 || stderr.String() != "error: unexpected argument \"serve\"\nTry 'demo --help' for more information.\n" {
+		t.Fatalf("argument after -- status=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
 	}
 }
 
@@ -139,6 +135,7 @@ enum Command
 	Direct
 	Evaluation
 	SafeNavigation
+	FailingMap
 	Cleanup(args: CleanupArgs)
 end
 
@@ -165,6 +162,18 @@ def consume(left: String, right: String): String
 	return left + right
 end
 
+def report(items: Array<String>)
+	values := items.map do |item|
+		fail(item)
+	end
+	found: String? := values.find do |_item|
+		true
+	end
+	puts(found)
+	puts(found == nil)
+	puts(values.size())
+end
+
 def main()
 	args := run<AppArgs>(name: "application-failure")
 	case args.command
@@ -175,6 +184,9 @@ def main()
 	when Command::SafeNavigation
 		value := no_consumer()&.take(fail("skipped failure"))
 		puts(value == nil)
+	when Command::FailingMap
+		report([])
+		report(["first", "last"])
 	when Command::Cleanup(cleanup)
 		_result := File.open(Path.new(cleanup.path), mode: FileMode::Write) do |file|
 			try file.write_text("written before failure")
@@ -231,6 +243,10 @@ end
 	if status != 0 || directStdout != "true\n" || directStderr != "" {
 		t.Fatalf("safe-navigation status=%d stdout=%q stderr=%q", status, directStdout, directStderr)
 	}
+	status, directStdout, directStderr = run("failing-map")
+	if status != 1 || directStdout != "nil\ntrue\n0\n" || directStderr != "first\n" {
+		t.Fatalf("failing-map status=%d stdout=%q stderr=%q", status, directStdout, directStderr)
+	}
 	outputPath := filepath.Join(root, "cleanup-output.txt")
 	status, directStdout, directStderr = run("cleanup", outputPath)
 	if status != 1 || directStdout != "" || directStderr != "cleanup failed\n" {
@@ -243,6 +259,42 @@ end
 	renamed := outputPath + ".renamed"
 	if err := os.Rename(outputPath, renamed); err != nil {
 		t.Fatalf("file handle remained active after failure cleanup: %v", err)
+	}
+
+	standalone := filepath.Join(t.TempDir(), "application.trb")
+	if err := os.WriteFile(standalone, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if got := command.Run([]string{standalone, "--", "evaluation"}); got != 1 || stdout.String() != "before\n" || stderr.String() != "argument failed\n" {
+		t.Fatalf("file run status=%d stdout=%q stderr=%q", got, stdout.String(), stderr.String())
+	}
+
+	// A program can use fail without a generated argument parser. Its Go
+	// runtime panics must still use the ordinary run diagnostic path.
+	const failOnly = `import { fail } from trb/cli
+import trb/std/process
+
+def main()
+	if Process.argv().empty?()
+		fail("file error")
+	end
+	puts("value".replace_all("", "x"))
+end
+`
+	if err := os.WriteFile(standalone, []byte(failOnly), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if got := command.Run([]string{"run", standalone}); got != 1 || stdout.Len() != 0 || stderr.String() != "file error\n" {
+		t.Fatalf("fail-only status=%d stdout=%q stderr=%q", got, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if got := command.Run([]string{"run", standalone, "--", "panic"}); got != 1 || !strings.Contains(stderr.String(), "String replacement pattern is empty") {
+		t.Fatalf("panic status=%d stdout=%q stderr=%q", got, stdout.String(), stderr.String())
 	}
 }
 
@@ -512,8 +564,11 @@ func TestRunGeneratedStaticCLIWithImportedAliasAndUnicodeOption(t *testing.T) {
 	if err := os.MkdirAll(models, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	arguments := `record Args
+	arguments := `alias Count = Integer
+
+record Args
 	name: String @cli(:option, long: "名前", short: "名")
+	count: Count? @cli(:option)
 end
 
 alias Arguments = Args
@@ -527,6 +582,7 @@ import { Arguments } from models/arguments
 def main()
 	args := run<Arguments>(name: "unicode")
 	puts(args.name)
+	puts(args.count)
 	return
 end
 `
@@ -540,8 +596,8 @@ end
 		args []string
 		want string
 	}{
-		{name: "long", args: []string{"--名前", "太郎"}, want: "太郎\n"},
-		{name: "short", args: []string{"-名", "花子"}, want: "花子\n"},
+		{name: "long", args: []string{"--名前", "太郎"}, want: "太郎\nnil\n"},
+		{name: "short", args: []string{"-名", "花子", "--count=7"}, want: "花子\n7\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -609,6 +665,8 @@ func TestRunGeneratedStaticCLISeparatesRootAndCommandValues(t *testing.T) {
 
 record CommandArgs
 	value: String @cli(:option, long: "command-value")
+	tags: Array<String> = [] @cli(:option)
+	tags_values: String = "default" @cli(:option)
 end
 
 enum Command
@@ -618,14 +676,18 @@ end
 record Args
 	value: String @cli(:option, long: "root-value")
 	command: Command @cli(:subcommand)
+	value_provided: String = "default" @cli(:option)
 end
 
 def main()
 	args := run<Args>(name: "keys")
 	puts(args.value)
+	puts(args.value_provided)
 	case args.command
 	when Command::Root(command)
 		puts(command.value)
+		puts(command.tags.join(","))
+		puts(command.tags_values)
 	end
 	return
 end
@@ -636,11 +698,13 @@ end
 
 	var stdout, stderr bytes.Buffer
 	command := &CLI{Stdin: strings.NewReader(""), Stdout: &stdout, Stderr: &stderr}
-	arguments := []string{"run", "--config", config.Path, "--", "--root-value", "outer", "root", "--command-value", "inner"}
+	arguments := []string{"run", "--config", config.Path, "--",
+		"--root-value", "outer", "--value-provided", "present",
+		"root", "--command-value", "inner", "--tags", "a", "--tags=b"}
 	if status := command.Run(arguments); status != 0 {
 		t.Fatalf("status=%d stdout=%s stderr=%s", status, stdout.String(), stderr.String())
 	}
-	if stdout.String() != "outer\ninner\n" || stderr.Len() != 0 {
+	if stdout.String() != "outer\npresent\ninner\na,b\ndefault\n" || stderr.Len() != 0 {
 		t.Fatalf("unexpected output stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }

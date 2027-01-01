@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { access, readFile, rm } = require("node:fs/promises");
+const { access, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const vscode = require("vscode");
@@ -240,6 +240,119 @@ end
 		}
 	});
 
+	test("renames a local in an unsaved file under a literal percent sign", async () => {
+		const dir = await mkdtemp(path.join(workspaceRoot, "progress 95%+ "));
+		const file = vscode.Uri.file(path.join(dir, "main.trb"));
+		const initial = "def main()\nend\n";
+		const source = 'def main()\n\tname := "Ada"\n\tputs("🍐 " + name.upcase())\nend\n';
+		let active;
+		try {
+			await writeFile(file.fsPath, initial);
+			active = await vscode.workspace.openTextDocument(file);
+			await vscode.window.showTextDocument(active, { preview: false });
+			await replaceDocument(active, source);
+			const cursor = active.positionAt(source.lastIndexOf("name") + 2);
+			let edit;
+			await waitFor(async () => {
+				edit = await vscode.commands.executeCommand("vscode.executeDocumentRenameProvider", file, cursor, "person");
+				return edit?.get(file).length === 2;
+			}, "rename in a folder with a literal percent sign");
+			assert.equal(edit.size, 1);
+			assert.ok(await vscode.workspace.applyEdit(edit));
+			assert.equal(active.getText(), source.replaceAll("name", "person"));
+			assert.equal(await readFile(file.fsPath, "utf8"), initial);
+		} finally {
+			await closeDocumentAndSave(active);
+			await rm(dir, { recursive: true, force: true });
+			await vscode.window.showTextDocument(document);
+		}
+	});
+
+	test("completes a block parameter in an unsaved standalone expression", async () => {
+		const source = originalSource.replace('greet("Extension Host")', '["Ada"].map { |name| "🍋" + name.upc }.first()');
+		try {
+			await replaceDocument(document, source);
+			const cursor = document.positionAt(source.indexOf("upc") + 3);
+			let item;
+			await waitFor(async () => {
+				const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", sourceURI, cursor);
+				item = result?.items.find((candidate) => candidate.label === "upcase" &&
+					candidate.kind === vscode.CompletionItemKind.Method);
+				return item !== undefined;
+			}, "member completion inside an array map");
+			const range = item.range.replacing ?? item.range;
+			assert.equal(document.getText(range), "upc");
+			assert.equal(item.insertText, "upcase()");
+			const accept = new vscode.WorkspaceEdit();
+			accept.replace(sourceURI, range, item.insertText);
+			assert.ok(await vscode.workspace.applyEdit(accept));
+			assert.equal(document.getText(), source.replace("name.upc", "name.upcase()"));
+			await waitFor(async () => {
+				const items = await vscode.commands.executeCommand("vscode.executeHoverProvider", sourceURI, cursor);
+				return items?.some((hover) => hover.contents.some((entry) => entry.value?.includes("upcase(): String")));
+			}, "hover after accepting completion");
+			assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
+		} finally {
+			await replaceDocument(document, originalSource);
+		}
+	});
+
+	test("completes imports and class members in an unsaved buffer", async () => {
+		const suffix = "\n\ndef main()\n\tputs(Date.new(2025, 1, 2).year())\nend\n";
+		const dateImport = "import { Date } from trb/std/time";
+		const profile = 'class Profile\n\treadonly @name: String := "Ada"\n\tdef label(): String\n\t\treturn "🍐 #{@name}"\n\tend\nend\n';
+		for (const [marked, label, expected, trigger] of [
+			[profile.replace("#{@name}", "#{@^na}"), "@name", profile, "@"],
+			["import { Date } from trb/std/^ime" + suffix, "trb/std/time", dateImport + suffix, "/"],
+			["import { Da^ } from trb/std/time" + suffix, "Date", dateImport + suffix],
+			["def main()\n\tputs(Date.new(2025, 1, 2).ye^)\nend\n", "year", dateImport + suffix.slice(1)],
+		]) {
+			try {
+				await replaceDocument(document, marked.replace("^", ""));
+				const cursor = document.positionAt(marked.indexOf("^"));
+				let item;
+				await waitFor(async () => {
+					const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", sourceURI, cursor, trigger);
+					item = result?.items.find((candidate) => candidate.label === label && candidate.range);
+					return item !== undefined;
+				}, "completion of " + label);
+				const edit = new vscode.WorkspaceEdit();
+				edit.replace(sourceURI, item.range.replacing ?? item.range, item.insertText);
+				for (const extra of item.additionalTextEdits ?? []) {
+					edit.replace(sourceURI, extra.range, extra.newText);
+				}
+				assert.ok(await vscode.workspace.applyEdit(edit));
+				assert.equal(document.getText(), expected);
+				assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
+			} finally {
+				await replaceDocument(document, originalSource);
+			}
+		}
+	});
+
+	for (const [owner, name, source, change] of [
+		["Process", "Output", "def display(out: Process::Output)\n\tputs(out.stdout)\nend\n\ndef main()\nend\n", "import trb/std/process\n"],
+		["Date", "Date", "def main()\n\tputs(Date.new(2025, 1, 2).year())\nend\n", "import { Date } from trb/std/time\n"],
+	]) {
+		test(`imports ${owner} through a quick fix in the unsaved document`, async () => {
+			try {
+				await replaceDocument(document, source);
+				await waitFor(() => vscode.languages.getDiagnostics(sourceURI).some((item) =>
+					item.message.includes(name)), "missing import for " + owner);
+				const cursor = document.positionAt(source.indexOf(name) + 2);
+				const actions = await vscode.commands.executeCommand("vscode.executeCodeActionProvider",
+					sourceURI, new vscode.Range(cursor, cursor), vscode.CodeActionKind.QuickFix.value);
+				const fix = actions.find((item) => item.title === "Add import for " + owner);
+				assert.ok(fix?.edit);
+				assert.ok(await vscode.workspace.applyEdit(fix.edit));
+				assert.equal(document.getText(), change + source);
+				await waitFor(() => vscode.languages.getDiagnostics(sourceURI).length === 0, "resolved import");
+				assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
+			} finally {
+				await replaceDocument(document, originalSource);
+			}
+		});
+	}
 	test("publishes and clears diagnostics for unsaved standalone edits", async () => {
 		await replaceDocument(document, "def main()\n\tmissing()\n\treturn\nend\n");
 		await waitFor(
@@ -317,6 +430,29 @@ end
 		);
 		assert.ok(implementations?.some((item) => item.uri.fsPath.endsWith(path.join("apps", "api", "src", "adapter.trb"))), "interface methods should navigate to nested project implementations");
 
+		const adapterURI = vscode.Uri.file(path.join(workspaceRoot, "apps", "api", "src", "adapter.trb"));
+		const adapter = await vscode.workspace.openTextDocument(adapterURI);
+		const adapterSource = adapter.getText();
+		try {
+			const aliased = adapterSource
+				.replace("{ MessageRenderer }", "{ MessageRenderer as Renderer }")
+				.replace("implements MessageRenderer", "implements Renderer")
+				+ "\ndef display(value: Renderer): String\n\treturn value.render(\"hello\")\nend\n";
+			await replaceDocument(adapter, aliased);
+			await waitFor(async () => {
+				const implementations = await vscode.commands.executeCommand(
+					"vscode.executeImplementationProvider",
+					adapterURI,
+					adapter.positionAt(aliased.indexOf("value.render") + "value.re".length)
+				);
+				return implementations?.length === 1
+					&& implementations[0].uri.toString() === adapterURI.toString()
+					&& adapter.getText(implementations[0].range) === "render";
+			}, "unsaved interface call through an import alias");
+		} finally {
+			await replaceDocument(adapter, adapterSource);
+		}
+
 		const editorSettings = vscode.workspace.getConfiguration("editor", {
 			uri: apiURI,
 			languageId: "trb",
@@ -357,6 +493,39 @@ end
 					await editorSettings.update("formatOnSave", previousFormatOnSave, vscode.ConfigurationTarget.Global, true);
 				}
 			}
+		}
+	});
+
+	test("starts a project REPL and completes a member in the integrated terminal", async () => {
+		const root = path.join(workspaceRoot, "apps", "worker");
+		const file = vscode.Uri.file(path.join(root, "src", "main.trb"));
+		const worker = await vscode.workspace.openTextDocument(file);
+		await vscode.window.showTextDocument(worker, { preview: false });
+		const original = worker.getText();
+		const history = path.join(root, ".trb", "repl_history");
+		await mkdir(path.dirname(history), { recursive: true });
+		await writeFile(history, "[]", { flag: "wx" });
+		const existing = new Set(vscode.window.terminals);
+		let terminal;
+		try {
+			await replaceDocument(worker, original + "# unsaved\n");
+			await vscode.commands.executeCommand("typerb.startRepl");
+			await waitFor(() => vscode.window.terminals.some((t) => !existing.has(t)), "new project terminal");
+			terminal = vscode.window.terminals.find((t) => !existing.has(t));
+			assert.deepEqual(terminal.creationOptions.shellArgs, ["repl", "--config", path.join(root, "trbconfig.jsonc")]);
+			await terminal.processId;
+			terminal.sendText('name := "Ada"');
+			terminal.sendText("name.upc\t");
+			terminal.sendText(":quit");
+			await waitFor(() => terminal.exitStatus?.code === 0, "clean REPL exit");
+			assert.deepEqual(JSON.parse(await readFile(history, "utf8")), ['name := "Ada"', "name.upcase()"]);
+			assert.ok(worker.isDirty);
+			assert.equal(await readFile(file.fsPath, "utf8"), original);
+		} finally {
+			terminal?.dispose();
+			await rm(history, { force: true });
+			await replaceDocument(worker, original);
+			await vscode.window.showTextDocument(document, { preview: false });
 		}
 	});
 
