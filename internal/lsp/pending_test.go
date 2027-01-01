@@ -91,6 +91,7 @@ func TestRequestsDuringBackgroundAnalysis(t *testing.T) {
 	// Move the definition while leaving the requesting buffer unchanged.
 	send("textDocument/didOpen", "", didOpenParams{TextDocument: textDocumentItem{URI: target.URI, Version: 2, Text: "\n" + helper}})
 	send("textDocument/definition", "3", point)
+	send("textDocument/typeDefinition", "8", point)
 	send("textDocument/references", "4", referenceParams{TextDocument: doc, Position: point.Position})
 	outdated := analysis()
 	drain()
@@ -98,7 +99,7 @@ func TestRequestsDuringBackgroundAnalysis(t *testing.T) {
 		TextDocument:   versionedTextDocumentIdentifier{URI: target.URI, Version: 3},
 		ContentChanges: []contentChange{{Text: "\n\n" + helper}},
 	})
-	for id, reply := range drain("3", "4") {
+	for id, reply := range drain("3", "4", "8") {
 		if string(reply["result"]) != "null" {
 			t.Fatalf("stale request %s returned %s", id, reply["result"])
 		}

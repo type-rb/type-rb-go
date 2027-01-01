@@ -905,6 +905,14 @@
     ]
   },
   {
+    "id": "document:docs/editor-support.md#finding-the-type-of-a-value",
+    "kind": "documented contract",
+    "source": "docs/editor-support.md",
+    "members": [
+      "Finding the type of a value"
+    ]
+  },
+  {
     "id": "document:docs/editor-support.md#portable-syntax-highlighting",
     "kind": "documented contract",
     "source": "docs/editor-support.md",
@@ -2699,6 +2707,11 @@
   },
   {
     "id": "lsp:textDocument/signatureHelp",
+    "kind": "LSP input",
+    "source": "internal/lsp/server.go"
+  },
+  {
+    "id": "lsp:textDocument/typeDefinition",
     "kind": "LSP input",
     "source": "internal/lsp/server.go"
   },
@@ -4578,7 +4591,7 @@
     "kind": "structured contract",
     "source": "internal/lsp/types.go",
     "members": [
-      "capabilities: struct {\n\tTextDocument struct {\n\t\tDefinition struct {\n\t\t\tLinkSupport bool `json:\"linkSupport\"`\n\t\t} `json:\"definition\"`\n\t} `json:\"textDocument\"`\n\tWorkspace struct {\n\t\tWorkspaceEdit struct {\n\t\t\tDocumentChanges bool `json:\"documentChanges\"`\n\t\t} `json:\"workspaceEdit\"`\n\t} `json:\"workspace\"`\n}"
+      "capabilities: struct {\n\tTextDocument struct {\n\t\tDefinition struct {\n\t\t\tLinkSupport bool `json:\"linkSupport\"`\n\t\t} `json:\"definition\"`\n\t\tTypeDefinition struct {\n\t\t\tLinkSupport bool `json:\"linkSupport\"`\n\t\t} `json:\"typeDefinition\"`\n\t} `json:\"textDocument\"`\n\tWorkspace struct {\n\t\tWorkspaceEdit struct {\n\t\t\tDocumentChanges bool `json:\"documentChanges\"`\n\t\t} `json:\"workspaceEdit\"`\n\t} `json:\"workspace\"`\n}"
     ]
   },
   {
@@ -4818,6 +4831,7 @@
       "semanticTokensProvider: semanticTokensOptions",
       "signatureHelpProvider: signatureOptions",
       "textDocumentSync: textDocumentSyncOptions",
+      "typeDefinitionProvider: bool",
       "workspaceSymbolProvider: bool"
     ]
   },
@@ -8490,6 +8504,7 @@
       "TestServerStopsWithoutWaitingForBlockedDiagnostics (internal/lsp/server_test.go)",
       "TestServerSuppressesEditsFromAStaleSnapshot (internal/lsp/server_test.go)",
       "TestServerTracksCreatedAndDeletedWorkspaceFiles (internal/lsp/server_test.go)",
+      "TestServerTypeDefinition (internal/lsp/type_definition_test.go)",
       "TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis (internal/lsp/server_test.go)"
     ]
   },

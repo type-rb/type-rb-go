@@ -1,0 +1,227 @@
+package lsp
+
+import (
+	"bytes"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/type-rb/type-rb-go/internal/compiler"
+)
+
+func TestServerTypeDefinition(t *testing.T) {
+	const helper = `record User
+	name: String
+end
+
+record Author
+	signature: String
+end
+`
+	const source = `import { User as Author, Author as Byline } from people
+
+record User
+	id: Integer
+end
+
+record Post
+	author: Author
+end
+
+def post(person: Author): Post
+	return Post.new(author: person)
+end
+
+def main()
+	author := Author.new(name: "Ada")
+	user := User.new(id: 1)
+	entry := post(author)
+	puts("📚 #{entry.author.name}")
+	[entry].each do |item|
+		puts(item.author.name)
+	end
+	puts(user.id)
+end
+
+interface Named
+	title(): String
+end
+
+class Badge implements Named
+	@owner: Author
+	def initialize(owner: Author)
+		@owner = owner
+	end
+	def title(): String
+		return @owner.name
+	end
+	def person(): Author
+		return @owner
+	end
+end
+
+enum ResultRow<T>
+	Found(value: T)
+	Missing(reason: String)
+end
+
+def show(view: Named, badge: Badge, row: ResultRow<Author>): String
+	case row
+	when ResultRow::Found(person)
+		return view.title() + person.name + badge.person().name
+	when ResultRow::Missing(reason)
+		return badge.title() + reason
+	end
+end
+
+newtype UserId = Integer
+
+def lookup(uid: UserId): Integer
+	return uid.value()
+end
+
+def read(items: Array<Post>): String
+	return items[0].author.name
+end
+
+def credit(line: Byline): String
+	return line.signature
+end
+`
+	root := filepath.Join(t.TempDir(), "a+b %20")
+	entry := filepath.Join(root, "main.trb")
+	people := filepath.Join(root, "people.trb")
+	uri := uriFromPath(entry)
+	for _, tc := range []struct {
+		mode  string
+		links bool
+	}{{"go", true}, {"go", false}, {"ruby", true}, {"typescript", false}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			links := tc.links
+			options := compiler.Options{Mode: tc.mode, ModulePath: "main"}
+			if tc.mode == "go" {
+				options.Package, options.GoModule = "main", "example.com/navigation"
+			}
+			var output bytes.Buffer
+			server := New(Options{
+				Mode: tc.mode, Output: &output,
+				Units: []compiler.SourceUnit{
+					{Filename: people, ModulePath: "people", Package: "main", Source: []byte(helper)},
+					{Filename: entry, ModulePath: "main", Package: "main", Source: []byte(source)},
+				},
+				CompilerOptions: options,
+			})
+			request := func(method string, params any) json.RawMessage {
+				t.Helper()
+				output.Reset()
+				if _, err := server.handle(message{JSONRPC: "2.0", Method: method, ID: json.RawMessage("1"), Params: rawParams(t, params)}); err != nil {
+					t.Fatal(err)
+				}
+				frames := decodeFrames(t, output.Bytes())
+				if len(frames) != 1 || frames[0]["result"] == nil {
+					t.Fatalf("%s: %s", method, output.String())
+				}
+				return frames[0]["result"]
+			}
+			var init initializeParams
+			init.Capabilities.TextDocument.Definition.LinkSupport = !links
+			init.Capabilities.TextDocument.TypeDefinition.LinkSupport = links
+			var result initializeResult
+			if err := json.Unmarshal(request("initialize", init), &result); err != nil || !result.Capabilities.TypeDefinitionProvider {
+				t.Fatalf("typeDefinition capability: %+v, %v", result, err)
+			}
+			open := func(path, text string) {
+				t.Helper()
+				if err := server.open(textDocumentItem{URI: uriFromPath(path), LanguageID: "trb", Version: 1, Text: text}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			open(entry, source)
+			if snapshot := server.currentSnapshot(); snapshot.HasErrors() {
+				t.Fatalf("invalid fixture: %v", snapshot.Diagnostics)
+			}
+
+			check := func(needle, name, target string, line, col int, want string) {
+				t.Helper()
+				base := strings.Index(source, needle)
+				i := strings.Index(needle, name)
+				if base < 0 || i < 0 {
+					t.Fatal(needle, name)
+				}
+				start := base + i
+				raw := request("textDocument/typeDefinition", documentPositionParams{
+					TextDocument: textDocumentIdentifier{URI: uri}, Position: positionAt([]byte(source), start+1),
+				})
+				if target == "" {
+					if string(raw) != "null" {
+						t.Errorf("%s: expected no location, got %s", needle, raw)
+					}
+					return
+				}
+				dest := rangeValue{Start: position{Line: line, Character: col}, End: position{Line: line, Character: col + len(want)}}
+				if links {
+					var got []locationLink
+					origin := offsetRange([]byte(source), start, start+len(name))
+					if err := json.Unmarshal(raw, &got); err != nil || len(got) != 1 || got[0].OriginSelectionRange != origin ||
+						got[0].TargetURI != uriFromPath(target) || got[0].TargetSelectionRange != dest || got[0].TargetRange != dest {
+						t.Errorf("%s: link %s, want %v -> %s %v", needle, raw, origin, filepath.Base(target), dest)
+					}
+				} else {
+					var got location
+					if err := json.Unmarshal(raw, &got); err != nil || got.URI != uriFromPath(target) || got.Range != dest {
+						t.Errorf("%s: location %s, want %s %v", needle, raw, filepath.Base(target), dest)
+					}
+				}
+			}
+			check("person: Author", "person", people, 0, 7, "User")
+			check("person: Author", "Author", people, 0, 7, "User")
+			check("author: person", "person", people, 0, 7, "User")
+			check("author: Author", "author", people, 0, 7, "User")
+			check("author := Author", "author", people, 0, 7, "User")
+			check("author := Author", "Author", people, 0, 7, "User")
+			check("Author.new", "new", people, 0, 7, "User")
+			check("User.new", "User", entry, 2, 7, "User")
+			check("user.id", "id", "", 0, 0, "")
+			check("post(person", "post", entry, 6, 7, "Post")
+			check("post(author)", "post", entry, 6, 7, "Post")
+			check("entry := post", "entry", entry, 6, 7, "Post")
+			check("entry.author", "entry", entry, 6, 7, "Post")
+			check("entry.author", "author", people, 0, 7, "User")
+			check("user.id", "user", entry, 2, 7, "User")
+			check("|item|", "item", entry, 6, 7, "Post")
+			check("item.author", "item", entry, 6, 7, "Post")
+			check("entry.author.name", "name", "", 0, 0, "")
+			check("Ada", "Ada", "", 0, 0, "")
+			check("User as Author", "User", people, 0, 7, "User")
+			check("User as Author", "Author", people, 0, 7, "User")
+			check("Author as Byline", "Author", people, 4, 7, "Author")
+			check("Author as Byline", "Byline", people, 4, 7, "Author")
+			check("line.signature", "line", people, 4, 7, "Author")
+			check("Post.new(author", "author", people, 0, 7, "User")
+			check("view.title", "view", entry, 25, 10, "Named")
+			check("badge.title", "badge", entry, 29, 6, "Badge")
+			check("badge.title", "title", "", 0, 0, "")
+			check("badge.person", "person", people, 0, 7, "User")
+			check("@owner: Author", "owner", people, 0, 7, "User")
+			check("@owner.name", "owner", people, 0, 7, "User")
+			check("case row", "row", entry, 42, 5, "ResultRow")
+			check("::Found(person)", "person", people, 0, 7, "User")
+			check("person.name", "person", people, 0, 7, "User")
+			check("uid.value", "uid", entry, 56, 8, "UserId")
+			check("items: Array<Post>", "Post", entry, 6, 7, "Post")
+			check("items[0]", "items", "", 0, 0, "")
+			check("items[0].author", "author", people, 0, 7, "User")
+
+			open(people, "\n\n"+helper)
+			check("entry.author", "author", people, 2, 7, "User")
+			if err := server.change(didChangeParams{
+				TextDocument:   versionedTextDocumentIdentifier{URI: uriFromPath(people), Version: 2},
+				ContentChanges: []contentChange{{Text: "record User\n"}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check("entry.author", "author", "", 0, 0, "")
+		})
+	}
+}

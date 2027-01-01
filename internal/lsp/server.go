@@ -79,6 +79,7 @@ type Server struct {
 	fileRootFiles        map[string]bool
 	published            map[string]string
 	definitionLinks      bool
+	typeDefinitionLinks  bool
 	documentChanges      bool
 	snapshot             compilerservice.Snapshot
 	diagnostics          *diagnosticCoordinator
@@ -233,6 +234,7 @@ func (s *Server) handle(request message) (bool, error) {
 			params = decoded
 		}
 		s.definitionLinks = params.Capabilities.TextDocument.Definition.LinkSupport
+		s.typeDefinitionLinks = params.Capabilities.TextDocument.TypeDefinition.LinkSupport
 		s.documentChanges = params.Capabilities.Workspace.WorkspaceEdit.DocumentChanges
 		return false, s.stream.write(success(request.ID, initializeResult{
 			Capabilities: serverCapabilities{
@@ -241,6 +243,7 @@ func (s *Server) handle(request message) (bool, error) {
 				HoverProvider:             true,
 				SignatureHelpProvider:     signatureOptions{TriggerCharacters: []string{"(", ","}},
 				DefinitionProvider:        true,
+				TypeDefinitionProvider:    true,
 				ImplementationProvider:    true,
 				ReferencesProvider:        true,
 				DocumentHighlightProvider: true,
@@ -312,7 +315,7 @@ func (s *Server) handle(request message) (bool, error) {
 		return false, s.hover(request)
 	case "textDocument/signatureHelp":
 		return false, s.signatureHelp(request)
-	case "textDocument/definition":
+	case "textDocument/definition", "textDocument/typeDefinition":
 		return false, s.definition(request)
 	case "textDocument/implementation":
 		return false, s.implementation(request)
@@ -1040,8 +1043,17 @@ func (s *Server) definition(request message) error {
 	if !ok {
 		return s.stream.write(success(request.ID, nil))
 	}
-	context, _ := s.currentSnapshot().Context(document.unit.ModulePath)
-	info, ok := languageservice.Definition(languageservice.SemanticRequest{
+	snapshot, current := s.currentAnalyzedSnapshot()
+	resolve, links := languageservice.Definition, s.definitionLinks
+	if request.Method == "textDocument/typeDefinition" {
+		// A different file can invalidate an unchanged use or move its target.
+		if !current || snapshot.Stale {
+			return s.stream.write(success(request.ID, nil))
+		}
+		resolve, links = languageservice.TypeDefinition, s.typeDefinitionLinks
+	}
+	context, _ := snapshot.Context(document.unit.ModulePath)
+	info, ok := resolve(languageservice.SemanticRequest{
 		Path: path, Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
 	})
 	if !ok {
@@ -1053,7 +1065,7 @@ func (s *Server) definition(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	range_ := refineDefinitionRange(targetSource, info)
-	if s.definitionLinks && info.Origin != nil {
+	if links && info.Origin != nil {
 		return s.stream.write(success(request.ID, []locationLink{{
 			OriginSelectionRange: offsetRange(document.source, info.Origin.Start, info.Origin.End),
 			TargetURI:            s.documentURI(targetPath),

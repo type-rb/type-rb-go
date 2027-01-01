@@ -300,6 +300,9 @@ type initializeParams struct {
 			Definition struct {
 				LinkSupport bool `json:"linkSupport"`
 			} `json:"definition"`
+			TypeDefinition struct {
+				LinkSupport bool `json:"linkSupport"`
+			} `json:"typeDefinition"`
 		} `json:"textDocument"`
 		Workspace struct {
 			WorkspaceEdit struct {
@@ -325,6 +328,7 @@ type serverCapabilities struct {
 	HoverProvider                    bool                    `json:"hoverProvider"`
 	SignatureHelpProvider            signatureOptions        `json:"signatureHelpProvider"`
 	DefinitionProvider               bool                    `json:"definitionProvider"`
+	TypeDefinitionProvider           bool                    `json:"typeDefinitionProvider"`
 	ImplementationProvider           bool                    `json:"implementationProvider"`
 	ReferencesProvider               bool                    `json:"referencesProvider"`
 	DocumentHighlightProvider        bool                    `json:"documentHighlightProvider"`
