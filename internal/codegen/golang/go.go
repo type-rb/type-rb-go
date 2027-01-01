@@ -93,11 +93,11 @@ type generator struct {
 }
 
 func Generate(program *ir.Program) string {
-	return GenerateMapped(program).Output
+	return GenerateMapped(program, false).Output
 }
 
 func GenerateProject(programs []*ir.Program) []string {
-	mapped := GenerateProjectMapped(programs)
+	mapped := GenerateProjectMapped(programs, false)
 	result := make([]string, len(mapped))
 	for index, generated := range mapped {
 		result[index] = generated.Output
@@ -105,11 +105,11 @@ func GenerateProject(programs []*ir.Program) []string {
 	return result
 }
 
-func GenerateMapped(program *ir.Program) sourcemap.Generated {
-	return GenerateProjectMapped([]*ir.Program{program})[0]
+func GenerateMapped(program *ir.Program, debugBindings bool) sourcemap.Generated {
+	return GenerateProjectMapped([]*ir.Program{program}, debugBindings)[0]
 }
 
-func GenerateProjectMapped(programs []*ir.Program) []sourcemap.Generated {
+func GenerateProjectMapped(programs []*ir.Program, debugBindings bool) []sourcemap.Generated {
 	inspection := testinspection.Analyze(programs)
 	projectNames := analyzeGoProjectNames(programs)
 	enumLayout := analyzeGoEnumLayout(programs)
@@ -118,14 +118,14 @@ func GenerateProjectMapped(programs []*ir.Program) []sourcemap.Generated {
 	execution := effectplan.ExecutionScope(programs)
 	result := make([]sourcemap.Generated, len(programs))
 	for index, program := range programs {
-		result[index] = generate(program, projectNames, ormRuntime, execution, enumLayout, identityAliases, inspection)
+		result[index] = generate(program, projectNames, ormRuntime, execution, enumLayout, identityAliases, inspection, debugBindings)
 	}
 	return result
 }
 
-func generate(program *ir.Program, projectNames *goProjectNames, ormRuntime *goORMRuntimePlan, execution *effectplan.Plan, enumLayout goEnumLayout, identityAliases goIdentityAliases, inspection *testinspection.Plan) sourcemap.Generated {
+func generate(program *ir.Program, projectNames *goProjectNames, ormRuntime *goORMRuntimePlan, execution *effectplan.Plan, enumLayout goEnumLayout, identityAliases goIdentityAliases, inspection *testinspection.Plan, debugBindings bool) sourcemap.Generated {
 	generated, imports, bindings := generatePass(program, projectNames, ormRuntime, execution, enumLayout, identityAliases, inspection, nil)
-	bindingNames := analyzeGoBindingNames(bindings, imports)
+	bindingNames := analyzeGoBindingNames(bindings, imports, debugBindings)
 	if len(bindingNames) == 0 {
 		return generated
 	}

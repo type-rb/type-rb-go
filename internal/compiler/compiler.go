@@ -102,6 +102,7 @@ type Options struct {
 	Package            string
 	ModulePath         string
 	GoModule           string
+	GoDebugBindings    bool
 	RubyLoader         string
 	TypeScriptRuntime  string
 	SourceRoot         string
@@ -208,7 +209,7 @@ func compileSourceUnit(unit SourceUnit, options Options) (*Artifact, error) {
 	if diagnostics := effectplan.ValidateResources([]*ir.Program{lowered}); len(diagnostics) > 0 {
 		return nil, NewCompileError(unit.Filename, diagnostic.TypeError, diagnostics)
 	}
-	generated, err := codegen.Generate(lowered)
+	generated, err := codegen.Generate(lowered, options.GoDebugBindings)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +235,7 @@ func CompileProject(sources []SourceUnit, options Options) ([]*Artifact, error) 
 	for index, artifact := range artifacts {
 		programs[index] = artifact.IR
 	}
-	outputs, err := codegen.GenerateProject(programs)
+	outputs, err := codegen.GenerateProject(programs, options.GoDebugBindings)
 	if err != nil {
 		return nil, err
 	}

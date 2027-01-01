@@ -20,7 +20,7 @@ type Generated struct {
 	NativeDependencies map[string]string
 }
 
-func Generate(program *ir.Program) (Generated, error) {
+func Generate(program *ir.Program, goDebugBindings bool) (Generated, error) {
 	if declaredWithoutBackend(program.Mode) {
 		return Generated{}, target.Unavailable("code generation", program.Mode)
 	}
@@ -38,7 +38,7 @@ func Generate(program *ir.Program) (Generated, error) {
 		generated, err := typescript.GenerateMapped(program)
 		return Generated{Output: []byte(generated.Output), SourceMap: generated.Map}, err
 	case "go":
-		generated := golang.GenerateMapped(program)
+		generated := golang.GenerateMapped(program, goDebugBindings)
 		files, dependencies := nativeSupport([]*ir.Program{program})
 		return Generated{Output: []byte(generated.Output), SourceMap: generated.Map, SupportFiles: files, NativeDependencies: dependencies}, nil
 	default:
@@ -76,7 +76,7 @@ func ValidateProject(programs []*ir.Program) error {
 // Keeping the project boundary here lets a backend perform whole-project
 // analysis without leaking backend-specific concerns into parsing, checking,
 // or the shared IR.
-func GenerateProject(programs []*ir.Program) ([]Generated, error) {
+func GenerateProject(programs []*ir.Program, goDebugBindings bool) ([]Generated, error) {
 	programs = ir.PlanInitialization(programs)
 	if len(programs) > 0 && declaredWithoutBackend(programs[0].Mode) {
 		return nil, target.Unavailable("code generation", programs[0].Mode)
@@ -99,7 +99,7 @@ func GenerateProject(programs []*ir.Program) ([]Generated, error) {
 	}
 	if len(programs) > 0 && programs[0].Mode == "go" {
 		normalized := normalizeProjectDivergingControlFlow(programs)
-		generated := golang.GenerateProjectMapped(normalized)
+		generated := golang.GenerateProjectMapped(normalized, goDebugBindings)
 		outputs := make([]Generated, len(generated))
 		for index, output := range generated {
 			outputs[index] = Generated{Output: []byte(output.Output), SourceMap: output.Map, OutputPath: golang.ProjectOutputPath(normalized[index])}
@@ -126,7 +126,7 @@ func GenerateProject(programs []*ir.Program) ([]Generated, error) {
 	}
 	outputs := make([]Generated, len(programs))
 	for index, program := range programs {
-		output, err := Generate(program)
+		output, err := Generate(program, goDebugBindings)
 		if err != nil {
 			return nil, err
 		}

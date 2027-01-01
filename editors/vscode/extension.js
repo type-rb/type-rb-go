@@ -1,8 +1,6 @@
 "use strict";
 
 const { readFile, stat } = require("node:fs/promises");
-const { execFile } = require("node:child_process");
-const { promisify } = require("node:util");
 const path = require("node:path");
 const vscode = require("vscode");
 const { LanguageClient, State } = require("vscode-languageclient/node");
@@ -20,7 +18,6 @@ let typeRBTests;
 let debugArtifacts;
 let debugAdapterFactory;
 const debugSessions = new Map();
-const executeFile = promisify(execFile);
 const clearDebugConsoleCommand = "workbench.debug.panel.action.clearReplAction";
 
 async function activate(context) {
@@ -37,17 +34,14 @@ async function activate(context) {
 		vscode.debug.onDidStartDebugSession((session) => {
 			const key = debugSessionKey(session);
 			if (key !== undefined) {
-				debugSessions.set(key, session);
+				debugSessions.set(session.id, session);
 				runCodeLensProvider?.refresh();
 			}
 		}),
 		vscode.debug.onDidTerminateDebugSession((session) => {
 			const key = debugSessionKey(session);
-			if (key !== undefined) {
-				if (debugSessions.get(key) === session) {
-					debugSessions.delete(key);
-					runCodeLensProvider?.refresh();
-				}
+			if (key !== undefined && debugSessions.delete(session.id)) {
+				runCodeLensProvider?.refresh();
 			}
 		})
 	);
@@ -692,8 +686,7 @@ class RunCodeLensProvider {
 		} catch {
 			return [];
 		}
-		const session = debugSessions.get(projectSessionKey(project));
-		const running = session !== undefined && typeof session.configuration.testFilter !== "string";
+		const running = debugSessionFor(projectSessionKey(project), "application") !== undefined;
 		return items.flatMap((item) => {
 			const range = new vscode.Range(
 				item.range.start.line,
@@ -867,7 +860,7 @@ class TypeRBTestController {
 			void vscode.window.showErrorMessage("Save TypeRB project files before debugging tests.");
 			return;
 		}
-		const running = debugSessions.get(invocation.project.configPath);
+		const running = debugSessionFor(invocation.project.configPath, "test");
 		if (running !== undefined) {
 			await vscode.debug.stopDebugging(running);
 		}
@@ -1094,14 +1087,14 @@ async function runProject(uriValue) {
 		void vscode.window.showErrorMessage("Save TypeRB files before running main().");
 		return;
 	}
-	const running = debugSessions.get(projectSessionKey(project));
+	const running = debugSessionFor(projectSessionKey(project), "application");
 	if (running !== undefined) {
-		if (typeof running.configuration.testFilter !== "string") {
+		if (vscode.debug.activeDebugSession?.id === running.id) {
 			await vscode.commands.executeCommand(clearDebugConsoleCommand);
-			await running.customRequest("restart");
-			return;
 		}
-		await vscode.debug.stopDebugging(running);
+		// Delve reads rebuild from the launch arguments of each restart request.
+		await running.customRequest("restart", { arguments: running.configuration });
+		return;
 	}
 	const configuration = debugConfigurationForProject(project, [], true);
 	const started = await vscode.debug.startDebugging(project.workspaceFolder, configuration);
@@ -1129,7 +1122,7 @@ async function debugFile(uriValue) {
 		void vscode.window.showErrorMessage("Save the standalone TypeRB file before debugging it.");
 		return;
 	}
-	const running = debugSessions.get(projectSessionKey(project));
+	const running = debugSessionFor(projectSessionKey(project), "application");
 	if (running !== undefined) {
 		await vscode.debug.stopDebugging(running);
 	}
@@ -1173,7 +1166,7 @@ async function stopProject(uriValue) {
 	const project = uri === undefined ? undefined : projectManager?.projectForURI(uri);
 	const session = project === undefined
 		? vscode.debug.activeDebugSession
-		: debugSessions.get(projectSessionKey(project));
+		: debugSessionFor(projectSessionKey(project));
 	if (session?.type !== "typerb") {
 		return;
 	}
@@ -1216,7 +1209,7 @@ class TypeRBDebugConfigurationProvider {
 			.map((project) => debugConfigurationForProject(
 				project,
 				[],
-				project.standalone && project.mode !== "go"
+				project.mode !== "go"
 			));
 	}
 
@@ -1246,39 +1239,28 @@ class TypeRBDebugConfigurationProvider {
 			name: configuration.name || `TypeRB: ${project.label}`,
 			env: configuration.env ?? {},
 		};
+		if (token?.isCancellationRequested) {
+			return undefined;
+		}
 		if (noDebug) {
 			return resolved;
 		}
-		try {
-			const settings = projectSettings(project);
-			if (project.standalone && typeof configuration.testFilter !== "string") {
-				const artifact = reserveDebugArtifact(process.platform === "win32" ? "app.exe" : "app");
-				return {
-					...resolved,
-					mode: "exec",
-					standaloneDebugBuild: true,
-					program: artifact.program,
-					debugArtifactDirectory: artifact.directory,
-					dlvToolPath: resolveDebugToolPath(settings.get("debug.go.path", "dlv"), project.workspaceFolder?.uri.fsPath),
-				};
-			}
-			const prepared = typeof configuration.testFilter === "string"
-				? { program: await buildDebugTestExecutable(project) }
-				: { program: await buildDebugExecutable(project) };
-			return {
-				...resolved,
-				...prepared,
-				mode: "exec",
-				cwd: project.root,
-				dlvToolPath: resolveDebugToolPath(settings.get("debug.go.path", "dlv"), project.workspaceFolder?.uri.fsPath),
-			};
-		} catch (error) {
-			if (token?.isCancellationRequested || error.name === "AbortError") {
-				return undefined;
-			}
-			void vscode.window.showErrorMessage(`Cannot prepare TypeRB debugger: ${debugBuildError(error)}`);
-			return undefined;
-		}
+		const settings = projectSettings(project);
+		const test = typeof configuration.testFilter === "string";
+		const standalone = project.standalone && !test;
+		const name = test ? "tests" : "app";
+		const artifact = reserveDebugArtifact(process.platform === "win32" ? name + ".exe" : name);
+		return {
+			...resolved,
+			mode: "exec",
+			// Delve restarts the session executable built by the TypeRB compiler.
+			rebuild: false,
+			standaloneDebugBuild: standalone,
+			configuredDebugBuild: !standalone,
+			program: artifact.program,
+			debugArtifactDirectory: artifact.directory,
+			dlvToolPath: resolveDebugToolPath(settings.get("debug.go.path", "dlv"), project.workspaceFolder?.uri.fsPath),
+		};
 	}
 
 	selectProject(folder, configuration) {
@@ -1361,6 +1343,16 @@ function debugSessionKey(session) {
 	return typeof value === "string" && value !== "" ? path.resolve(value) : undefined;
 }
 
+function debugSessionFor(projectKey, kind) {
+	const matches = (session) => {
+		if (debugSessionKey(session) !== projectKey) return false;
+		const sessionKind = typeof session.configuration.testFilter === "string" ? "test" : "application";
+		return kind === undefined || kind === sessionKind;
+	};
+	const active = debugSessions.get(vscode.debug.activeDebugSession?.id);
+	return active && matches(active) ? active : Array.from(debugSessions.values()).findLast(matches);
+}
+
 function exactTestNamePattern(names) {
 	return `^(${[...new Set(names)].map((name) => name.replace(/[\\.^$|?*+()[\]{}]/g, "\\$&")).join("|")})$`;
 }
@@ -1388,30 +1380,24 @@ class TypeRBDebugAdapterFactory {
 		if (session.configuration.noDebug === true) {
 			return new vscode.DebugAdapterInlineImplementation(new TypeRBDebugSession());
 		}
-		const standaloneBuild = session.configuration.standaloneDebugBuild === true;
-		if (
-			session.configuration.mode !== "exec" ||
-			(!standaloneBuild && typeof session.configuration.program !== "string")
-		) {
+		const configuration = session.configuration;
+		const builds = configuration.standaloneDebugBuild === true || configuration.configuredDebugBuild === true;
+		if (configuration.mode !== "exec" || typeof configuration.program !== "string") {
 			throw new Error("TypeRB source debugging requires a prepared Go executable");
 		}
-		if (standaloneBuild) {
+		if (builds) {
 			try {
 				const artifact = await this.artifactSessions.prepare(
 					session.id,
-					process.platform === "win32" ? "app.exe" : "app",
-					(program, signal) => buildStandaloneDebugExecutable(
-						session.configuration,
-						program,
-						signal
-					),
+					path.basename(configuration.program),
+					(program, signal) => buildDebugExecutable(configuration, program, signal),
 					{
-						directory: session.configuration.debugArtifactDirectory,
-						program: session.configuration.program
+						directory: configuration.debugArtifactDirectory,
+						program: configuration.program
 					}
 				);
-				session.configuration.program = artifact.program;
-				session.configuration.debugArtifactDirectory = artifact.directory;
+				configuration.program = artifact.program;
+				configuration.debugArtifactDirectory = artifact.directory;
 			} catch (error) {
 				if (error.name === "AbortError") {
 					throw error;
@@ -1478,11 +1464,16 @@ class TypeRBDebugAdapterFactory {
 	}
 }
 
-async function buildStandaloneDebugExecutable(configuration, program, signal) {
-	const build = resolveStandaloneDebugBuildOptions({
-		path: configuration.command,
-		file: configuration.file,
-	}, undefined, program);
+async function buildDebugExecutable(configuration, program, signal) {
+	const build = configuration.standaloneDebugBuild === true
+		? resolveStandaloneDebugBuildOptions({ path: configuration.command, file: configuration.file }, undefined, program)
+		: {
+			command: configuration.command,
+			args: [
+				typeof configuration.testFilter === "string" ? "test" : "build",
+				"--config", configuration.configPath, "--compile", "--debug", "--outfile", program,
+			],
+		};
 	await executeDebugBuild(build.command, build.args, {
 		cwd: configuration.cwd,
 		maxBuffer: 10 * 1024 * 1024,
@@ -1555,42 +1546,6 @@ function debugBuildAbortError() {
 	const error = new Error("TypeRB debug build was cancelled");
 	error.name = "AbortError";
 	return error;
-}
-
-async function buildDebugExecutable(project) {
-	const settings = projectSettings(project);
-	const workspaceRoot = project.workspaceFolder?.uri.fsPath;
-	const run = resolveRunOptions({ path: settings.get("server.path", "trb"), config: project.configPath }, workspaceRoot);
-	const filename = process.platform === "win32" ? "app.exe" : "app";
-	const program = path.join(project.root, ".trb", "debug", filename);
-	try {
-		await executeFile(run.command, ["build", "--config", project.configPath, "--compile", "--debug", "--outfile", program], {
-			cwd: project.root,
-			maxBuffer: 10 * 1024 * 1024,
-		});
-	} catch (error) {
-		error.debugOutput = [error.stdout, error.stderr].filter(Boolean).join("\n");
-		throw error;
-	}
-	return program;
-}
-
-async function buildDebugTestExecutable(project) {
-	const settings = projectSettings(project);
-	const workspaceRoot = project.workspaceFolder?.uri.fsPath;
-	const run = resolveRunOptions({ path: settings.get("server.path", "trb"), config: project.configPath }, workspaceRoot);
-	const filename = process.platform === "win32" ? "tests.exe" : "tests";
-	const program = path.join(project.root, ".trb", "debug", filename);
-	try {
-		await executeFile(run.command, ["test", "--config", project.configPath, "--compile", "--debug", "--outfile", program], {
-			cwd: project.root,
-			maxBuffer: 10 * 1024 * 1024,
-		});
-	} catch (error) {
-		error.debugOutput = [error.stdout, error.stderr].filter(Boolean).join("\n");
-		throw error;
-	}
-	return program;
 }
 
 function resolveDebugToolPath(value, workspaceRoot) {

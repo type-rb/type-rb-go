@@ -522,7 +522,7 @@ func requireAnalysisMatchesFullCompilation(t *testing.T, incremental []*Artifact
 	for index, artifact := range incremental {
 		incrementalPrograms[index] = artifact.IR
 	}
-	outputs, err := codegen.GenerateProject(incrementalPrograms)
+	outputs, err := codegen.GenerateProject(incrementalPrograms, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -293,8 +293,11 @@ cannot be combined with `--stdout`, `--no-copy`, or `--out-dir`.
 
 `--debug` is available with `--compile` in Go mode. It disables Go compiler
 optimizations and records the original `.trb` paths and lines for source
-debuggers such as Delve. The VS Code extension prepares this executable
-automatically when starting a Go debug session.
+debuggers such as Delve. For watches, debug builds preserve local spellings
+such as `saved_title` when they are valid, unambiguous Go identifiers. Use
+the name shown by the debugger for reserved or conflicting names. The VS
+Code extension prepares this executable automatically when starting a Go
+debug session.
 
 Ruby and TypeScript executable packaging is not implemented. `--compile`
 reports an unsupported-mode error for configured projects and file-root
@@ -458,9 +461,9 @@ An application `main()` is not started during a test build. The selected
 target backend executes each case, preserves `.trb` assertion locations, and
 returns a nonzero status when any case fails.
 `--compile` produces a Go test executable instead of running it; `--debug`
-retains source mappings for debuggers such as Delve. Positional selection,
-test-name selection, and non-human reporters are not available with
-`--compile`.
+retains the same source locations and local names as a Go debug build.
+Positional selection, test-name selection, and non-human reporters are
+not available with `--compile`.
 
 The temporary target tree lives below `.trb/test`, uses the same process lease
 and signal handling as `trb run`, and is recovered by the next test or
@@ -667,9 +670,9 @@ starts `trb run` for the owning project or file through Visual Studio Code's
 Run and Debug lifecycle and changes from `▶ Run` to `↻ Restart` while that
 program is active. Imported files share live editor overlays with every open
 standalone entry that depends on them. Output appears in the Debug Console.
-Go-mode standalone entries also support source debugging; the extension builds
-a private executable for each debug session and removes it when the session
-ends.
+Go projects, standalone entries, and test selections support source debugging.
+The extension builds a private executable for each debug session, reuses it
+on restart, and removes it when the session ends.
 
 ## Database schema
 
