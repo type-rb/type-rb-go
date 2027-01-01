@@ -44,6 +44,24 @@ func TestLexFragmentKeepsOriginalPositions(t *testing.T) {
 	}
 }
 
+func TestInterpolationSpans(t *testing.T) {
+	const source = "s := \"📚 #{名前}\\#{text}\n#{items.map { |x| x }} #{name."
+	tokens, diags := Lex([]byte(source))
+	if len(diags) != 1 {
+		t.Fatalf("expected an unfinished string: %v", diags)
+	}
+	spans := InterpolationSpans(tokens[2])
+	if len(spans) != 3 || spans[0].Start != (token.Position{Offset: 13, Line: 1, Column: 11}) ||
+		spans[1].Start.Line != 2 || spans[1].Start.Column != 3 || spans[2].End.Offset != len(source) {
+		t.Fatalf("interpolations: %+v", spans)
+	}
+	for i, want := range []string{"名前", "items.map { |x| x }", "name."} {
+		if got := source[spans[i].Start.Offset:spans[i].End.Offset]; got != want {
+			t.Fatalf("expression %d: %q, want %q", i, got, want)
+		}
+	}
+}
+
 func TestLexUnicodeIdentifier(t *testing.T) {
 	tokens, diags := Lex([]byte("名前 := \"太郎\"\n"))
 	if len(diags) != 0 || tokens[0].Lexeme != "名前" {

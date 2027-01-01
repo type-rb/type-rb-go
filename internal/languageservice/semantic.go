@@ -62,15 +62,18 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 		}
 		return HoverInfo{}, false
 	}
+	if label := callArgumentLabel(request, tokens, item); label != nil {
+		if label.Label == "" {
+			return HoverInfo{}, false
+		}
+		return HoverInfo{Range: range_, Detail: label.Label}, true
+	}
 	if len(request.Context.iterationParameters) > 0 {
 		if declaration, ok := lexicalDeclaration(tokens, item); ok {
 			if binding, found := request.Context.iterationParameters[declaration.Span.Start.Offset]; found && binding.Name == item.Lexeme {
 				return HoverInfo{Range: range_, Detail: binding.Name + ": " + displayType(binding.Type)}, true
 			}
 		}
-	}
-	if label := callArgumentLabel(request, tokens, item); label != nil && label.Label != "" {
-		return HoverInfo{Range: range_, Detail: label.Label}, true
 	}
 
 	if symbol, found := semanticSymbol(item.Lexeme, request.Source, analysisCursor, request.Context); found {
@@ -293,15 +296,15 @@ func callArgumentLabel(request SemanticRequest, tokens []token.Token, item token
 		}
 	}
 	call, ok := completionCallSymbol(significant, open, CompletionRequest{Source: request.Source, Cursor: item.Span.End.Offset, Mode: request.Mode, Context: request.Context})
-	if !ok || call.Call == nil {
-		return nil
-	}
-	for _, param := range call.Call.Parameters {
-		if param.Keyword && param.Name == item.Lexeme {
-			return &param
+	if ok && call.Call != nil {
+		for _, param := range call.Call.Parameters {
+			if param.Keyword && param.Name == item.Lexeme {
+				return &param
+			}
 		}
 	}
-	return nil
+	// Even without a signature, a keyword label cannot name a local.
+	return &CallParameter{Name: item.Lexeme}
 }
 
 // References resolves only occurrences that bind to the same checked source
@@ -314,7 +317,7 @@ func References(request SemanticRequest, documents []SemanticDocument, includeDe
 	}
 	if _, _, checked := checkedAt(request); !checked {
 		tokens, _ := lexer.Lex([]byte(request.Source))
-		origin, ok := semanticTokenAt(tokens, request.Cursor)
+		_, origin, ok := definitionTokenAt(request, tokens)
 		if !ok || origin.Kind != token.Identifier || !sameDefinitionName(origin.Lexeme, target.Name) {
 			return nil, false
 		}
@@ -349,6 +352,19 @@ func References(request SemanticRequest, documents []SemanticDocument, includeDe
 			}
 		}
 		documentTokens, _ := lexer.Lex([]byte(document.Source))
+		// An unchecked buffer has no index for names inside strings.
+		// Collect candidates from the expressions only. Resolve each one
+		// at its original position so shadowed locals stay separate.
+		if !current {
+			for i := 0; i < len(documentTokens); i++ {
+				for _, span := range lexer.InterpolationSpans(documentTokens[i]) {
+					body := document.Source[span.Start.Offset:span.End.Offset]
+					if tokens, ok := lexer.LexFragment([]byte(body), span.Start); ok {
+						documentTokens = append(documentTokens, tokens...)
+					}
+				}
+			}
+		}
 		for _, item := range documentTokens {
 			if item.Kind != token.Identifier || !sameDefinitionName(item.Lexeme, target.Name) {
 				continue

@@ -53,6 +53,47 @@ func TestVerifyImportUsesOneUnsavedGeneration(t *testing.T) {
 	}
 }
 
+func TestInterpolationNavigationCannotPublishAMaskedSource(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "main.trb")
+	unit := compiler.SourceUnit{Filename: filename, ModulePath: "main", Package: "main"}
+	service := New(nil, compiler.Options{Mode: "go", GoModule: "example.com/editor"})
+	const body = "def main()\n\tname := \"Ada\"\n\tputs(\"📚 #{name.}\")\nend\n"
+	unit.Source = []byte(body)
+	service.SetDocument(unit)
+	snapshot := service.Analyze()
+	if len(snapshot.Diagnostics) != 1 || snapshot.Diagnostics[0].Code != diagnostic.SyntaxError || snapshot.Stale || len(snapshot.Artifacts) != 0 {
+		t.Fatalf("unexpected cold snapshot: %+v", snapshot.Diagnostics)
+	}
+	if _, ok := snapshot.Context("main"); ok {
+		t.Fatal("trial published a checked context")
+	}
+	if source, ok := snapshot.Source(filename); !ok || string(source) != body {
+		t.Fatalf("source changed during navigation: %q", source)
+	}
+	if hints := snapshot.NavigationContext("main").TypeHints(filename, body); len(hints) != 1 || hints[0].Type != "String" {
+		t.Fatalf("missing hint in a new document: %v", hints)
+	}
+
+	// Establish a good snapshot, then change the receiver and its location.
+	unit.Source = []byte(strings.Replace(body, "name.", "name.upcase()", 1))
+	service.SetDocument(unit)
+	good := service.Analyze()
+	if good.HasErrors() || len(good.Artifacts) == 0 {
+		t.Fatalf("could not restore document: %v", good.Diagnostics)
+	}
+	updated := "\n" + strings.Replace(body, "\"Ada\"", "12", 1)
+	unit.Source = []byte(updated)
+	service.SetDocument(unit)
+	current := service.Analyze()
+	if !current.Stale || !current.HasErrors() || current.Artifacts[0] != good.Artifacts[0] {
+		t.Fatal("navigation replaced the last good snapshot")
+	}
+	hints := current.NavigationContext("main").TypeHints(filename, updated)
+	if len(hints) != 1 || hints[0].Type != "Integer" || hints[0].Offset != strings.Index(updated, "name :=")+4 {
+		t.Fatalf("stale hints after edit: %+v", hints)
+	}
+}
+
 func TestCheckedClassFieldsAndMethodsKeepSeparateReferences(t *testing.T) {
 	source := `class Person
 	@name: String
