@@ -27,10 +27,10 @@ func (e *providerDiagnosticError) Diagnostics() []diagnostic.Diagnostic {
 	return append([]diagnostic.Diagnostic(nil), e.diagnostics...)
 }
 
-func missingModelReference(module, name string, span token.Span) error {
+func modelReferenceError(module string, span token.Span, format string, args ...any) error {
 	return &providerDiagnosticError{diagnostics: []diagnostic.Diagnostic{{
 		Code: diagnostic.TypeError, Severity: diagnostic.Error,
 		Path: module, Span: span,
-		Message: fmt.Sprintf("name %s is not declared or imported", name),
+		Message: fmt.Sprintf(format, args...),
 	}}}
 }

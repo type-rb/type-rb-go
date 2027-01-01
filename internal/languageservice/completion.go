@@ -66,14 +66,11 @@ func Complete(request CompletionRequest) []CompletionItem {
 		request.Context = WithVisibleImports(request.Context, request.Candidates, request.Source)
 		request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor, request.Mode)
 		callRequest = withCallArgumentCandidate(request)
-		if items, ok := completeCallArgumentReferences(callRequest); ok {
-			return items
-		}
 		if items, ok := completeConstrainedArguments(callRequest); ok {
 			return items
 		}
 	}
-	// Literal and reference arguments have their own completion rules above.
+	// Literal arguments have their own completion rules above.
 	// For general suggestions, preserve cursor offsets while exposing only
 	// the active expression inside an unfinished interpolation.
 	var text bool

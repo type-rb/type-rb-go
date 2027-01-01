@@ -1764,17 +1764,24 @@ func TestPortableORMRequiresResolvedAssociationTarget(t *testing.T) {
 				SourceRoot: filepath.Join(root, "src"), ProjectRoot: root,
 				PackageOptions: map[string][]byte{"trb/orm": []byte(`{"adapter":"sqlite","database":"application.sqlite3"}`)},
 			}
-			_, compileErrValue := CompileProject(sources, options)
-			var compileErr *CompileError
-			if !errors.As(compileErrValue, &compileErr) || len(compileErr.Diagnostics) != 1 {
-				t.Fatalf("expected one structured missing import diagnostic, got %v", compileErrValue)
+			checkDiagnostic := func(input []SourceUnit, argument, message string) {
+				t.Helper()
+				_, err := CompileProject(input, options)
+				var compileErr *CompileError
+				if !errors.As(err, &compileErr) || len(compileErr.Diagnostics) != 1 {
+					t.Fatalf("expected one structured association diagnostic, got %v", err)
+				}
+				item := compileErr.Diagnostics[0]
+				wantOffset := strings.Index(string(input[0].Source), "has_many("+argument) + len("has_many(")
+				if item.Code != diagnostic.TypeError || item.Path != input[0].Filename || item.Span.Start.Offset != wantOffset ||
+					item.Span.End.Offset != wantOffset+len(argument) || item.Message != message {
+					t.Fatalf("unexpected association diagnostic for %s: %#v", argument, item)
+				}
 			}
-			item := compileErr.Diagnostics[0]
-			wantOffset := strings.Index(string(sources[0].Source), "CrossDirectoryProduct")
-			if item.Code != diagnostic.TypeError || item.Path != sources[0].Filename || item.Span.Start.Offset != wantOffset ||
-				item.Message != "name CrossDirectoryProduct is not declared or imported" {
-				t.Fatalf("unexpected missing import diagnostic: %#v", item)
-			}
+			checkDiagnostic(sources, "CrossDirectoryProduct", "name CrossDirectoryProduct is not declared or imported")
+			invalid := sources[0]
+			invalid.Source = []byte(strings.Replace(string(invalid.Source), "CrossDirectoryProduct", "42", 1))
+			checkDiagnostic([]SourceUnit{invalid, sources[1]}, "42", "trb/orm CrossDirectoryCategory.has_many expects a model type as its first argument")
 			imported := append([]SourceUnit(nil), sources...)
 			imported[0].Source = append([]byte("import { CrossDirectoryProduct } from inventory/product\n"), sources[0].Source...)
 			if _, err := CompileProject(imported, options); err != nil {
@@ -1784,9 +1791,7 @@ func TestPortableORMRequiresResolvedAssociationTarget(t *testing.T) {
 				Source: []byte("class Other\nend\n")}
 			shadow := sources[0]
 			shadow.Source = append([]byte("import { Other as CrossDirectoryProduct } from other\n"), shadow.Source...)
-			if _, err := CompileProject([]SourceUnit{shadow, sources[1], other}, options); err == nil || !strings.Contains(err.Error(), "requires a model") {
-				t.Fatalf("non-model binding selected a different declaration: %v", err)
-			}
+			checkDiagnostic([]SourceUnit{shadow, sources[1], other}, "CrossDirectoryProduct", "trb/orm CrossDirectoryCategory.has_many requires a model, got CrossDirectoryProduct")
 			other.Source = sources[1].Source
 			alias := sources[0]
 			alias.Source = []byte("import { CrossDirectoryProduct as Pick } from other\n" + strings.ReplaceAll(string(alias.Source), "has_many(CrossDirectoryProduct", "has_many(Pick"))

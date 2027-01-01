@@ -60,7 +60,7 @@ func Read(source Source) (*declaration.Catalog, error) {
 }
 
 func validateFixedCatalog(catalog packageextension.DeclarationCatalog) error {
-	if len(catalog.FunctionBlockRules) > 0 || len(catalog.FunctionArgumentReferenceRules) > 0 || len(catalog.ClassBodyDeclarationRules) > 0 || len(catalog.RuntimeTypes) > 0 {
+	if len(catalog.FunctionBlockRules) > 0 || len(catalog.ClassBodyDeclarationRules) > 0 || len(catalog.RuntimeTypes) > 0 {
 		return fmt.Errorf("fixed declaration provider %s cannot declare project rules or compiler runtime types", catalog.Provider)
 	}
 	if len(catalog.Types) == 0 && len(catalog.Modules) == 0 {

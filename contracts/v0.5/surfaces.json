@@ -5272,7 +5272,6 @@
     "source": "internal/packageextension/declarations.go",
     "members": [
       "classBodyDeclarationRules,omitempty: []DeclaredClassBodyDeclarationRule",
-      "functionArgumentReferenceRules,omitempty: []DeclaredFunctionArgumentReferenceRule",
       "functionBlockRules,omitempty: []DeclaredFunctionBlockRule",
       "modules,omitempty: []DeclaredModule",
       "protocolVersion: int",
@@ -5309,18 +5308,6 @@
       "function: string",
       "owner: DeclaredReference",
       "package: string"
-    ]
-  },
-  {
-    "id": "protocol:internal/packageextension/declarations.go:DeclaredFunctionArgumentReferenceRule",
-    "kind": "structured contract",
-    "source": "internal/packageextension/declarations.go",
-    "members": [
-      "argument: int",
-      "function: string",
-      "owner: DeclaredReference",
-      "package: string",
-      "targets,omitempty: []DeclaredReference"
     ]
   },
   {

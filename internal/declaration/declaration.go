@@ -116,23 +116,10 @@ type FunctionBlockRule struct {
 	ParameterTypeSuffix string
 }
 
-// DeclarationReference identifies a project declaration that a provider makes
-// visible only in one declarative call position. It does not create a source
-// import or make the declaration generally visible in the module.
+// DeclarationReference identifies the class that owns a declaration rule.
 type DeclarationReference struct {
 	ModulePath string
 	Name       string
-}
-
-// FunctionArgumentReferenceRule describes a positional argument whose values
-// are compiler-resolved project declarations. Language tooling uses the same
-// provider metadata as the compiler instead of hard-coding individual DSLs.
-type FunctionArgumentReferenceRule struct {
-	Package  string
-	Function string
-	Argument int
-	Owner    DeclarationReference
-	Targets  []DeclarationReference
 }
 
 // ClassBodyDeclarationRule marks a package function call directly inside one
@@ -147,11 +134,10 @@ type ClassBodyDeclarationRule struct {
 }
 
 type Catalog struct {
-	Types                          map[string]*Type
-	Modules                        map[string]*Module
-	FunctionBlockRules             []FunctionBlockRule
-	FunctionArgumentReferenceRules []FunctionArgumentReferenceRule
-	ClassBodyDeclarationRules      []ClassBodyDeclarationRule
+	Types                     map[string]*Type
+	Modules                   map[string]*Module
+	FunctionBlockRules        []FunctionBlockRule
+	ClassBodyDeclarationRules []ClassBodyDeclarationRule
 	// RuntimeTypesByModule names compiler-owned value representations required
 	// by generated declarations in a particular application module.
 	RuntimeTypesByModule map[string][]types.Type
@@ -172,7 +158,6 @@ func (c *Catalog) Merge(other *Catalog) {
 		c.Modules[name] = declaration
 	}
 	c.FunctionBlockRules = append(c.FunctionBlockRules, other.FunctionBlockRules...)
-	c.FunctionArgumentReferenceRules = append(c.FunctionArgumentReferenceRules, other.FunctionArgumentReferenceRules...)
 	c.ClassBodyDeclarationRules = append(c.ClassBodyDeclarationRules, other.ClassBodyDeclarationRules...)
 	for module, runtimeTypes := range other.RuntimeTypesByModule {
 		c.RuntimeTypesByModule[module] = append(c.RuntimeTypesByModule[module], runtimeTypes...)

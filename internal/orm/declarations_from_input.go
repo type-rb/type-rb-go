@@ -284,19 +284,21 @@ func discoverDeclarationAssociationSpecs(source Model, class packageextension.Pr
 		if directive.Name != string(BelongsTo) && directive.Name != string(HasMany) && directive.Name != string(HasOne) {
 			continue
 		}
-		if len(directive.Arguments) == 0 || directive.Arguments[0].Name != "" {
-			return nil, fmt.Errorf("trb/orm %s.%s expects a model type as its first argument", source.Name, directive.Name)
+		span := directive.Span
+		if len(directive.Arguments) > 0 {
+			span = directive.Arguments[0].Span
+		}
+		location := importProjectSourceSpan(span)
+		if len(directive.Arguments) == 0 || directive.Arguments[0].Name != "" || directive.Arguments[0].Value.Kind != "reference" {
+			return nil, modelReferenceError(source.ModulePath, location, "trb/orm %s.%s expects a model type as its first argument", source.Name, directive.Name)
 		}
 		arg := directive.Arguments[0]
-		if arg.Value.Kind != "reference" {
-			return nil, fmt.Errorf("trb/orm %s.%s expects a model type as its first argument", source.Name, directive.Name)
-		}
 		if arg.Value.Reference == nil {
-			return nil, missingModelReference(source.ModulePath, arg.Value.Name, importProjectSourceSpan(arg.Span))
+			return nil, modelReferenceError(source.ModulePath, location, "name %s is not declared or imported", arg.Value.Name)
 		}
 		target := models[arg.Value.Reference.Identity]
 		if target == nil {
-			return nil, fmt.Errorf("trb/orm %s.%s requires a model, got %s", source.Name, directive.Name, arg.Value.Name)
+			return nil, modelReferenceError(source.ModulePath, location, "trb/orm %s.%s requires a model, got %s", source.Name, directive.Name, arg.Value.Name)
 		}
 		spec := associationSpec{Kind: AssociationKind(directive.Name), TargetModel: target.Name}
 		if directive.Block != nil {

@@ -778,9 +778,6 @@ func TestSQLiteAssociationsUseDeclaredForeignKeys(t *testing.T) {
 	if product.SourceModule != program.ModulePath || category.SourceModule != program.ModulePath {
 		t.Fatalf("ORM project declarations lost their source modules: Product=%q Category=%q", product.SourceModule, category.SourceModule)
 	}
-	if len(catalog.FunctionArgumentReferenceRules) != 0 {
-		t.Fatal("association directives must use the module's ordinary bindings")
-	}
 	if len(catalog.ClassBodyDeclarationRules) != 8 {
 		t.Fatalf("class-body declaration rules=%#v, want two owners by four functions", catalog.ClassBodyDeclarationRules)
 	}
