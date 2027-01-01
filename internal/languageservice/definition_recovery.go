@@ -31,8 +31,7 @@ func RecoverDefinition(request SemanticRequest, lookup func(string) (SemanticDoc
 			return DefinitionInfo{Path: target.Path, Origin: &origin}, found
 		}
 	}
-	tokens := program.Tokens
-	item, ok := semanticTokenAt(tokens, request.Cursor)
+	tokens, item, ok := definitionTokenAt(request, program.Tokens)
 	if !ok || item.Kind != token.Identifier {
 		return DefinitionInfo{}, false
 	}

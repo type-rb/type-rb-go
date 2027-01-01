@@ -160,7 +160,7 @@ suite("TypeRB Extension Host", () => {
 
 	test("shows inferred types for an unchanged caller after a helper edit", async () => {
 		const helper = await vscode.workspace.openTextDocument(helperURI);
-		const source = originalSource.replace('puts(greet("Extension Host"))', 'greeting := greet("📚")\n\tputs(greeting)');
+		const source = originalSource.replace('puts(greet("Extension Host"))', 'greeting := greet("📚")\n\tputs("📚 #{greeting}")');
 		const hints = async (type) => {
 			const items = await vscode.commands.executeCommand(
 				"vscode.executeInlayHintProvider", sourceURI, new vscode.Range(0, 0, document.lineCount, 0)
@@ -174,6 +174,15 @@ suite("TypeRB Extension Host", () => {
 			await replaceDocument(helper, "def greet(name: String): Integer\n\treturn name.size()\nend\n");
 			await waitFor(() => hints("Integer"), "inlay hint from the unsaved helper");
 			assert.equal(document.getText(), source);
+			for (const text of [source, source.replace("#{greeting}", "#{greeting.upc}")]) {
+				if (text !== source) await replaceDocument(document, text);
+				const point = document.positionAt(text.lastIndexOf("greeting") + 1);
+				await waitFor(async () => {
+					const refs = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", sourceURI, point);
+					return refs?.some((ref) => (ref.uri ?? ref.targetUri).toString() === sourceURI.toString() &&
+						(ref.range ?? ref.targetSelectionRange).isEqual(new vscode.Range(3, 1, 3, 9)));
+				}, "definition inside the interpolated expression");
+			}
 			assert.equal(await readFile(helperURI.fsPath, "utf8"), originalHelper);
 		} finally {
 			await replaceDocument(helper, originalHelper);

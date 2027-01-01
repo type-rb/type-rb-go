@@ -153,7 +153,7 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 		return definition, true
 	}
 	tokens, _ := lexer.Lex([]byte(request.Source))
-	item, ok := semanticTokenAt(tokens, request.Cursor)
+	tokens, item, ok := definitionTokenAt(request, tokens)
 	if ok && item.Kind == token.JSXLiteral {
 		item, ok = parser.JSXComponentIdentifierAt(item, request.Cursor)
 	}
@@ -195,6 +195,20 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 		return definitionInfo(definition), true
 	}
 	return DefinitionInfo{}, false
+}
+
+// An interpolated string is one token in the outer program. Re-lex its
+// expression with the same byte positions used for completion, keeping the
+// original buffer for checked occurrences and import ownership.
+func definitionTokenAt(request SemanticRequest, tokens []token.Token) ([]token.Token, token.Token, bool) {
+	item, ok := semanticTokenAt(tokens, request.Cursor)
+	if ok && item.Kind == token.String {
+		if source, text := cursorSource(request.Source, request.Cursor); !text && source != request.Source {
+			tokens, _ = lexer.Lex([]byte(source))
+			item, ok = semanticTokenAt(tokens, request.Cursor)
+		}
+	}
+	return tokens, item, ok
 }
 
 func importModuleDefinition(request SemanticRequest) (DefinitionInfo, bool) {
