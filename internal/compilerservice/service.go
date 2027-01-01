@@ -25,6 +25,7 @@ type Snapshot struct {
 	sources       map[string][]byte
 	imports       languageservice.ProjectImportCandidates
 	recoveryFiles map[string]string
+	navigation    map[string]languageservice.Context
 }
 
 func (s Snapshot) HasErrors() bool {
@@ -39,6 +40,16 @@ func (s Snapshot) HasErrors() bool {
 func (s Snapshot) Context(modulePath string) (languageservice.Context, bool) {
 	context, ok := s.contexts[modulePath]
 	return context, ok
+}
+
+// NavigationContext contains only locations for the current generation.
+// After a type error, resolved occurrences can still support navigation.
+// Keep them separate from the last good contexts used for editing.
+func (s Snapshot) NavigationContext(modulePath string) languageservice.Context {
+	if s.navigation != nil {
+		return s.navigation[modulePath]
+	}
+	return s.contexts[modulePath]
 }
 
 // ImportCandidates returns project declarations with one unambiguous import
@@ -242,6 +253,7 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 	sources := projectImportSources(units)
 	var imports languageservice.ProjectImportCandidates
 	var recoveryFiles map[string]string
+	var navigation map[string]languageservice.Context
 	stale := err != nil && len(lastGood) > 0
 	visibleArtifacts := lastGood
 	if err == nil {
@@ -251,6 +263,8 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 		imports = buildProjectImportCandidates(artifacts)
 		stale = false
 	} else {
+		navigation = make(map[string]languageservice.Context)
+		indexCheckedSources(navigation, project, units)
 		removeConflictingImportRoots(sources)
 		imports = lastImports.WithSourceChanges(lastSources, sources)
 		// Share the same eligible modules and collision rules as completion.
@@ -270,7 +284,7 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 		Version: generation, Diagnostics: diagnostics,
 		Artifacts: append([]*compiler.Artifact(nil), visibleArtifacts...),
 		Stale:     stale, contexts: contexts, sources: sourceSnapshot(units),
-		imports: imports, recoveryFiles: recoveryFiles,
+		imports: imports, recoveryFiles: recoveryFiles, navigation: navigation,
 	}
 
 	s.mu.Lock()

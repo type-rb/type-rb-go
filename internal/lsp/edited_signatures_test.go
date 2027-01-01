@@ -118,14 +118,15 @@ func TestEditorReadsCurrentProjectSignatures(t *testing.T) {
 			check("pending", modified, "Integer")
 			analyze()
 			check("changed", modified, "Integer")
-			for index, text := range []string{strings.Replace(changed, "greet", "other", 1), valid} {
+			for index, text := range []string{strings.Replace(changed, "greet", "other", 1), changed + valid, valid} {
 				if err := s.change(didChangeParams{TextDocument: versionedTextDocumentIdentifier{URI: uriFromPath(helper), Version: index + 2}, ContentChanges: []contentChange{{Text: text}}}); err != nil {
 					t.Fatal(err)
 				}
-				if index == 0 {
-					check("removing", "", "")
+				if index < 2 {
+					stage := []string{"removed", "ambiguous"}[index]
+					check("pending "+stage, "", "")
 					analyze()
-					check("removed", "", "")
+					check(stage, "", "")
 				} else {
 					check("restoring", original, "String")
 					analyze()

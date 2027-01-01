@@ -1047,26 +1047,24 @@ func (s *Server) definition(request message) error {
 	if !current {
 		return s.stream.write(success(request.ID, nil))
 	}
-	resolve, links := languageservice.Definition, s.definitionLinks
-	if request.Method == "textDocument/typeDefinition" {
-		// A different file can invalidate an unchanged use or move its target.
-		if snapshot.Stale {
-			return s.stream.write(success(request.ID, nil))
-		}
-		resolve, links = languageservice.TypeDefinition, s.typeDefinitionLinks
-	}
-	context, _ := snapshot.Context(document.unit.ModulePath)
 	query := languageservice.SemanticRequest{
-		Path: path, Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
+		Path: path, Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode,
+		Context: snapshot.NavigationContext(document.unit.ModulePath),
 	}
-	info, ok := resolve(query)
-	if request.Method == "textDocument/definition" && (snapshot.Stale || snapshot.HasErrors()) &&
-		(!ok || !context.MatchesSource(path, query.Source) || !s.checkedTarget(snapshot, info.Path)) {
+	var info languageservice.DefinitionInfo
+	links := s.definitionLinks
+	switch {
+	case request.Method == "textDocument/typeDefinition":
+		links = s.typeDefinitionLinks
+		info, ok = languageservice.TypeDefinition(query)
+	case snapshot.Stale || snapshot.HasErrors():
 		aliases := document.unit.PackageAliases
 		if aliases == nil {
 			aliases = s.packageAliases
 		}
 		info, ok = snapshot.RecoverDefinition(query, aliases)
+	default:
+		info, ok = languageservice.Definition(query)
 	}
 	if !ok {
 		return s.stream.write(success(request.ID, nil))

@@ -19,12 +19,23 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 	const broken = "def greet(): String\n\treturn missing()\nend\n"
 	const moved = "# 📚\r\n# The declaration now begins beyond its previous end.\r\n" + broken
 	const renderer = "interface View\n\ttitle(): String\nend\n\nclass Page implements View\n\tdef title(): String\n\t\treturn \"Hello\"\n\tend\nend\n"
+	const person = "record User\n\tname: String\nend\n"
+	const callerWithField = "import { User as Person } from helper\n\nrecord User\n\tid: Integer\nend\n\ndef main()\n\tperson := Person.new(name: \"Ada\")\n\tputs(person.name.upcase())\nend\n"
+	const movedPerson = "# 📚\r\nrecord User\n\tname: Integer\nend\n"
+	unfinished := strings.Replace(callerWithField, ".upcase()", ".upc", 1)
 	for _, tc := range []struct {
-		name, caller, edit, word                string
-		cold, implementation, local, references bool
-		localRefs                               bool
-		line, character                         int
+		name, caller, edit, word                 string
+		cold, implementation, local, references  bool
+		localRefs, typeDefinition                bool
+		initialHelper, initialCaller, targetName string
+		line, character                          int
 	}{
+		{name: "unfinished receiver", caller: unfinished, initialCaller: callerWithField, edit: person, initialHelper: person, word: "name", targetName: "name", line: 1, character: 1},
+		{name: "cold field", caller: unfinished, edit: person, cold: true, word: "name", targetName: "name", line: 1, character: 1},
+		{name: "moved field", caller: callerWithField, edit: movedPerson, initialHelper: person, word: "name", targetName: "name", line: 2, character: 1},
+		{name: "moved type", caller: callerWithField, edit: movedPerson, initialHelper: person, word: "person", typeDefinition: true, targetName: "User", line: 1, character: 7},
+		{name: "removed field", caller: callerWithField, edit: strings.Replace(person, "name", "title", 1), initialHelper: person, word: "name", line: -1},
+		{name: "duplicate field", caller: callerWithField, edit: strings.Replace(person, "end", "\tname: Integer\nend", 1), initialHelper: person, word: "name", line: -1},
 		{name: "moved", edit: moved, line: 2, character: 4},
 		{name: "first open", cold: true, edit: moved, line: 2, character: 4},
 		{name: "alias", caller: strings.ReplaceAll(strings.Replace(entry, "{ greet }", "{ greet as hello }", 1), "greet()", "hello()"), word: "hello", edit: moved, line: 2, character: 4},
@@ -44,14 +55,15 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller, word := cmp.Or(tc.caller, entry), cmp.Or(tc.word, "greet")
-			before := helper
+			before := cmp.Or(tc.initialHelper, helper)
+			initialCaller := cmp.Or(tc.initialCaller, caller)
 			if tc.cold {
 				before = tc.edit
 			}
 			root := t.TempDir()
 			mainPath, helperPath := filepath.Join(root, "main.trb"), filepath.Join(root, "helper.trb")
 			units := []compiler.SourceUnit{
-				{Filename: mainPath, ModulePath: "main", Package: "main", Source: []byte(caller)},
+				{Filename: mainPath, ModulePath: "main", Package: "main", Source: []byte(initialCaller)},
 				{Filename: helperPath, ModulePath: "helper", Package: "main", Source: []byte(before)},
 			}
 			offset := strings.LastIndex(caller, word)
@@ -59,6 +71,9 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 				t.Fatalf("missing use of %s", word)
 			}
 			method := "textDocument/definition"
+			if tc.typeDefinition {
+				method = "textDocument/typeDefinition"
+			}
 			if tc.references || tc.localRefs {
 				method = "textDocument/references"
 			}
@@ -73,14 +88,18 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 				Mode: "go", Output: &output, Units: units,
 				CompilerOptions: compiler.Options{Mode: "go", Package: "main", ModulePath: "main", GoModule: "example.com/edit"},
 			})
-			if err := s.open(textDocumentItem{URI: uriFromPath(mainPath), Version: 1, Text: caller}); err != nil {
+			if err := s.open(textDocumentItem{URI: uriFromPath(mainPath), Version: 1, Text: initialCaller}); err != nil {
 				t.Fatal(err)
 			}
 			if !tc.cold {
 				if snapshot := s.currentSnapshot(); snapshot.HasErrors() {
 					t.Fatalf("bad initial project: %v", snapshot.Diagnostics)
 				}
-				if err := s.open(textDocumentItem{URI: uriFromPath(helperPath), Version: 2, Text: tc.edit}); err != nil {
+				if tc.initialCaller != "" {
+					if err := s.change(didChangeParams{TextDocument: versionedTextDocumentIdentifier{URI: uriFromPath(mainPath), Version: 2}, ContentChanges: []contentChange{{Text: caller}}}); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := s.open(textDocumentItem{URI: uriFromPath(helperPath), Version: 2, Text: tc.edit}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -124,7 +143,7 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 			}
 			var got location
 			decodeResult(t, frames[0], &got)
-			want := location{URI: uriFromPath(target), Range: rangeValue{Start: position{Line: tc.line, Character: tc.character}, End: position{Line: tc.line, Character: tc.character + len("greet")}}}
+			want := location{URI: uriFromPath(target), Range: rangeValue{Start: position{Line: tc.line, Character: tc.character}, End: position{Line: tc.line, Character: tc.character + len(cmp.Or(tc.targetName, "greet"))}}}
 			if got != want {
 				t.Fatalf("got %+v, want %+v", got, want)
 			}

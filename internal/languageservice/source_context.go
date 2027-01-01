@@ -190,14 +190,35 @@ func sourceSymbols(program *ast.Program, checked []Symbol) map[string]Symbol {
 	}
 	symbols := make(map[string]Symbol, len(exports))
 	for _, statement := range program.Statements {
-		if node, ok := statement.(*ast.MethodStatement); ok && exports[node.Name].Kind == resolver.FunctionExport {
-			symbol := sourceMethod(node)
-			symbol.Kind = CompletionFunction
-			symbols[node.Name] = symbol
-			delete(exports, node.Name)
+		node, ok := statement.(*ast.MethodStatement)
+		if !ok {
+			continue
 		}
+		if _, duplicate := symbols[node.Name]; duplicate {
+			// Keep the name visible without selecting either signature.
+			symbols[node.Name] = Symbol{Name: node.Name, Kind: CompletionFunction}
+			continue
+		}
+		if exports[node.Name].Kind != resolver.FunctionExport {
+			continue
+		}
+		symbol := sourceMethod(node)
+		symbol.Kind = CompletionFunction
+		symbols[node.Name] = symbol
+		delete(exports, node.Name)
 	}
 	for name, exported := range exports {
+		// A repeated field would give the constructor two labels and
+		// silently use the last type for all reads.
+		if exported.Kind == resolver.RecordExport && len(exported.Fields) > len(exported.Members) {
+			seen := map[string]bool{}
+			for _, field := range exported.Fields {
+				if seen[field.Name] {
+					delete(exported.Members, field.Name)
+				}
+				seen[field.Name] = true
+			}
+		}
 		symbols[name] = standardExportSymbol(exported)
 	}
 	return symbols
@@ -346,6 +367,9 @@ func addSourceConstructor(symbol *Symbol, exported resolver.Export) {
 		detail, call := standardCallDetail("new", nil, exported.Parameters, exported.Type)
 		symbol.Members = append(symbol.Members, Symbol{Name: "new", Kind: CompletionMethod, Type: exported.Type, Detail: detail, Call: call})
 	case resolver.RecordExport:
+		if len(exported.Fields) > len(exported.Members) {
+			return
+		}
 		var labels []string
 		call := &CallInfo{ParameterCount: len(exported.Fields)}
 		for _, field := range exported.Fields {

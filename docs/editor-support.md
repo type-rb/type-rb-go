@@ -132,6 +132,10 @@ saving the file. Hover and signature help in the caller show the new
 declaration. For `label := greet()`, completion on `label.` also uses the
 new result type.
 
+While you type `person.name.upc`, you can still go to the declaration
+of `name` or the type of `person` if the checker resolved those parts
+of the expression. A repeated field name has no unique destination.
+
 You can navigate, rename a symbol or request a quick fix as soon as you
 open a file. The server finishes checking the project before answering
 those requests. You can continue typing and using completion while you

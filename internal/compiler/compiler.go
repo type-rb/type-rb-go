@@ -415,7 +415,7 @@ func analyzeProjectFull(analyzer *Analyzer, sources []SourceUnit, options Option
 		return analyzeProjectFull(analyzer, specializedUnits, options, validateBackend, requestedUnits)
 	}
 	if hasErrors(typeErrors) {
-		return nil, NewCompileError("", diagnostic.TypeError, typeErrors)
+		return &projectAnalysis{checkedPrograms: checkedPrograms}, NewCompileError("", diagnostic.TypeError, typeErrors)
 	}
 	integrationSources := make([]projectintegration.Source, 0, len(units))
 	for _, source := range units {

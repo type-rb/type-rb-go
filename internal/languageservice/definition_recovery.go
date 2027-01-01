@@ -16,8 +16,8 @@ func (c Context) MatchesSource(path, source string) bool {
 }
 
 // RecoverDefinition handles a failed project check without consulting prior
-// offsets. Only lexical bindings, project paths and unambiguous direct calls
-// have a destination here. Member dispatch requires a checked receiver.
+// offsets. Use only current checked dispatch for members, and limit syntax
+// recovery to lexical bindings, project paths and unambiguous direct calls.
 func RecoverDefinition(request SemanticRequest, lookup func(string) (SemanticDocument, bool)) (DefinitionInfo, bool) {
 	if request.Path == "" || request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return DefinitionInfo{}, false
@@ -37,6 +37,9 @@ func RecoverDefinition(request SemanticRequest, lookup func(string) (SemanticDoc
 		return DefinitionInfo{}, false
 	}
 	if marker, _ := memberReceiver(request.Source, item.Span.Start.Offset); marker != "" {
+		if checked, _, ok := checkedAt(request); ok {
+			return definitionInfo(checked), true
+		}
 		return DefinitionInfo{}, false
 	}
 	if local, found := lexicalDefinition(request.Path, tokens, item); found {
