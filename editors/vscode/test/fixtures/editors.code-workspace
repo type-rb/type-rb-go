@@ -1,0 +1,9 @@
+{
+	"folders": [
+		{ "path": "standalone" },
+		{ "path": "ruby" }
+	],
+	"settings": {
+		"typerb.standalone.mode": "go"
+	}
+}
