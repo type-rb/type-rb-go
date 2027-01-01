@@ -356,8 +356,17 @@ func TestAnalyzerRechecksChangedProjectDependencies(t *testing.T) {
 	}
 
 	sources[0].Source = []byte("def alpha(): String\n\treturn \"wrong\"\nend\n")
-	if _, err := analyzer.AnalyzeProject(sources, options); err == nil {
-		t.Fatal("expected incompatible dependency edit to fail")
+	failed, err := analyzer.AnalyzeCheckedProject(sources, options)
+	if err == nil || len(failed.Artifacts) != 0 {
+		t.Fatal("expected incompatible dependency edit to fail without producing artifacts")
+	}
+	for _, source := range sources {
+		if failed.Modules[source.ModulePath].Program == nil {
+			t.Fatalf("missing navigation input for %s after type error", source.ModulePath)
+		}
+	}
+	if got := failed.Modules["alpha"].Program.Statements[0].(*ast.MethodStatement).ReturnType.Name; got != "String" {
+		t.Fatalf("partial result used stale return type %q", got)
 	}
 	if checkCalls != 11 {
 		t.Fatalf("invalid signature edit check calls=%d, want 11", checkCalls)

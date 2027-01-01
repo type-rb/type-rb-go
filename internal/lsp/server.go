@@ -938,7 +938,7 @@ func (s *Server) completion(request message) error {
 	}
 	snapshot := s.currentSnapshot()
 	isIncomplete := snapshot.Version == 0 || snapshot.Version != s.compiler.Generation()
-	context, _ := snapshot.Context(document.unit.ModulePath)
+	context := s.editorContext(snapshot, document)
 	candidates := s.candidatesForCompletion(snapshot, document.unit.ModulePath)
 	cursor := offsetAt(document.source, params.Position)
 	items := languageservice.Complete(languageservice.CompletionRequest{
@@ -979,7 +979,7 @@ func (s *Server) hover(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	snapshot := s.currentSnapshot()
-	context, _ := snapshot.Context(document.unit.ModulePath)
+	context := s.editorContext(snapshot, document)
 	context = languageservice.WithVisibleImports(context, s.candidatesForCompletion(snapshot, document.unit.ModulePath), string(document.source))
 	info, ok := languageservice.Hover(languageservice.SemanticRequest{
 		Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
@@ -1008,7 +1008,7 @@ func (s *Server) signatureHelp(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	snapshot := s.currentSnapshot()
-	context, _ := snapshot.Context(document.unit.ModulePath)
+	context := s.editorContext(snapshot, document)
 	context = languageservice.WithVisibleImports(context, s.candidatesForCompletion(snapshot, document.unit.ModulePath), string(document.source))
 	info, ok := languageservice.Signatures(languageservice.SemanticRequest{
 		Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
@@ -1044,18 +1044,28 @@ func (s *Server) definition(request message) error {
 		return s.stream.write(success(request.ID, nil))
 	}
 	snapshot, current := s.currentAnalyzedSnapshot()
-	resolve, links := languageservice.Definition, s.definitionLinks
-	if request.Method == "textDocument/typeDefinition" {
-		// A different file can invalidate an unchanged use or move its target.
-		if !current || snapshot.Stale {
-			return s.stream.write(success(request.ID, nil))
-		}
-		resolve, links = languageservice.TypeDefinition, s.typeDefinitionLinks
+	if !current {
+		return s.stream.write(success(request.ID, nil))
 	}
-	context, _ := snapshot.Context(document.unit.ModulePath)
-	info, ok := resolve(languageservice.SemanticRequest{
-		Path: path, Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
-	})
+	query := languageservice.SemanticRequest{
+		Path: path, Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode,
+		Context: snapshot.NavigationContext(document.unit.ModulePath),
+	}
+	var info languageservice.DefinitionInfo
+	links := s.definitionLinks
+	switch {
+	case request.Method == "textDocument/typeDefinition":
+		links = s.typeDefinitionLinks
+		info, ok = languageservice.TypeDefinition(query)
+	case snapshot.Stale || snapshot.HasErrors():
+		aliases := document.unit.PackageAliases
+		if aliases == nil {
+			aliases = s.packageAliases
+		}
+		info, ok = snapshot.RecoverDefinition(query, aliases)
+	default:
+		info, ok = languageservice.Definition(query)
+	}
 	if !ok {
 		return s.stream.write(success(request.ID, nil))
 	}
@@ -1076,6 +1086,15 @@ func (s *Server) definition(request message) error {
 	return s.stream.write(success(request.ID, location{URI: s.documentURI(targetPath), Range: range_}))
 }
 
+func (s *Server) checkedTarget(snapshot compilerservice.Snapshot, path string) bool {
+	target, ok := s.document(path)
+	if !ok {
+		return false
+	}
+	context, _ := snapshot.Context(target.unit.ModulePath)
+	return context.MatchesSource(cleanPath(path), string(target.source))
+}
+
 func (s *Server) implementation(request message) error {
 	params, err := decodeParams[documentPositionParams](request.Params)
 	if err != nil {
@@ -1089,7 +1108,11 @@ func (s *Server) implementation(request message) error {
 	if !ok {
 		return s.stream.write(success(request.ID, []location{}))
 	}
-	context, _ := s.currentSnapshot().Context(document.unit.ModulePath)
+	snapshot, current := s.currentAnalyzedSnapshot()
+	if !current || snapshot.Stale {
+		return s.stream.write(success(request.ID, []location{}))
+	}
+	context, _ := snapshot.Context(document.unit.ModulePath)
 	items, ok := languageservice.Implementations(languageservice.SemanticRequest{
 		Path: path, Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
 	})
@@ -1108,6 +1131,22 @@ func (s *Server) implementation(request message) error {
 	return s.stream.write(success(request.ID, result))
 }
 
+func (s *Server) referencesAt(path string, doc document, pos position, includeDeclaration bool) []languageservice.ReferenceInfo {
+	snapshot, current := s.currentAnalyzedSnapshot()
+	query := languageservice.SemanticRequest{Path: path, Source: string(doc.source), Cursor: offsetAt(doc.source, pos), Mode: s.mode}
+	var documents []languageservice.SemanticDocument
+	if current && !snapshot.Stale {
+		query.Context, _ = snapshot.Context(doc.unit.ModulePath)
+		documents = s.semanticDocuments(snapshot)
+	} else {
+		// A previous project index can still contain references to a removed
+		// declaration. Lexical bindings in the current buffer remain usable.
+		documents = []languageservice.SemanticDocument{{Path: path, Source: query.Source, Mode: s.mode}}
+	}
+	items, _ := languageservice.References(query, documents, includeDeclaration)
+	return items
+}
+
 func (s *Server) references(request message) error {
 	params, err := decodeParams[referenceParams](request.Params)
 	if err != nil {
@@ -1121,14 +1160,7 @@ func (s *Server) references(request message) error {
 	if !ok {
 		return s.stream.write(success(request.ID, []location{}))
 	}
-	snapshot := s.currentSnapshot()
-	context, _ := snapshot.Context(document.unit.ModulePath)
-	items, ok := languageservice.References(languageservice.SemanticRequest{
-		Path: path, Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
-	}, s.semanticDocuments(snapshot), params.Context.IncludeDeclaration)
-	if !ok {
-		return s.stream.write(success(request.ID, []location{}))
-	}
+	items := s.referencesAt(path, document, params.Position, params.Context.IncludeDeclaration)
 	result := make([]location, 0, len(items))
 	for _, item := range items {
 		source, exists := s.source(item.Path)
@@ -1153,14 +1185,7 @@ func (s *Server) documentHighlights(request message) error {
 	if !ok {
 		return s.stream.write(success(request.ID, []documentHighlight{}))
 	}
-	snapshot := s.currentSnapshot()
-	context, _ := snapshot.Context(document.unit.ModulePath)
-	items, ok := languageservice.References(languageservice.SemanticRequest{
-		Path: path, Source: string(document.source), Cursor: offsetAt(document.source, params.Position), Mode: s.mode, Context: context,
-	}, s.semanticDocuments(snapshot), true)
-	if !ok {
-		return s.stream.write(success(request.ID, []documentHighlight{}))
-	}
+	items := s.referencesAt(path, document, params.Position, true)
 	result := []documentHighlight{}
 	for _, item := range items {
 		if cleanPath(item.Path) != path {
@@ -1754,6 +1779,31 @@ func (s *Server) setSnapshot(snapshot compilerservice.Snapshot) {
 		s.completionCandidates = completionCandidateCache{}
 	}
 	s.snapshot = snapshot
+}
+
+// Hover, completion and signature help can run before analysis finishes.
+// Retain checked declarations only while their source is still current.
+func (s *Server) editorContext(snapshot compilerservice.Snapshot, doc document) languageservice.Context {
+	context, ok := snapshot.Context(doc.unit.ModulePath)
+	if !ok || !snapshot.Stale && snapshot.Version == s.compiler.Generation() {
+		return context
+	}
+	changed := make(map[string]bool)
+	callerChanged := !context.MatchesSource(cleanPath(doc.unit.Filename), string(doc.source))
+	if callerChanged {
+		changed[doc.unit.Filename] = true
+	}
+	for _, path := range context.ModulePaths {
+		// The import itself may have changed. Project candidates rebind
+		// these names from current syntax. Package contracts stay checked.
+		if target, found := s.document(path); found && (target.unit.CompilerOwned || target.unit.Official || target.unit.ExternalPackage) {
+			continue
+		}
+		if callerChanged || !s.checkedTarget(snapshot, path) {
+			changed[path] = true
+		}
+	}
+	return context.WithoutSources(changed)
 }
 
 func (s *Server) candidatesForCompletion(snapshot compilerservice.Snapshot, modulePath string) languageservice.Context {

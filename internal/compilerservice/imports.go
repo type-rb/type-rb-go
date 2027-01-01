@@ -7,7 +7,27 @@ import (
 	"github.com/type-rb/type-rb-go/internal/compiler"
 	"github.com/type-rb/type-rb-go/internal/diagnostic"
 	"github.com/type-rb/type-rb-go/internal/languageservice"
+	"github.com/type-rb/type-rb-go/internal/resolver"
+	"github.com/type-rb/type-rb-go/internal/stdlib"
 )
+
+// RecoverDefinition resolves navigation against the inputs of a failed
+// check. Never read through an overlay, or search outside the project graph.
+func (s Snapshot) RecoverDefinition(request languageservice.SemanticRequest, aliases map[string]string) (languageservice.DefinitionInfo, bool) {
+	return languageservice.RecoverDefinition(request, func(path string) (languageservice.SemanticDocument, bool) {
+		paths, valid := resolver.ProjectImportModuleCandidates(path)
+		if !valid || stdlib.IsReservedPath(path) {
+			return languageservice.SemanticDocument{}, false
+		}
+		for _, candidate := range paths {
+			file := s.recoveryFiles[resolver.CanonicalPackageImport(candidate, aliases)]
+			if file != "" {
+				return languageservice.SemanticDocument{Path: file, Source: string(s.sources[file])}, true
+			}
+		}
+		return languageservice.SemanticDocument{}, false
+	})
+}
 
 // CurrentImportCandidates uses syntax from the current overlays while the
 // background check is pending. The result can suggest an import, but cannot

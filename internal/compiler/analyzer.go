@@ -66,7 +66,9 @@ func (a *Analyzer) AnalyzeProject(sources []SourceUnit, options Options) ([]*Art
 
 // CheckedProject exposes syntax and the matching immutable checker results
 // from one analysis. Consumers can build source indexes without a second
-// check or retaining checker state in the executable IR.
+// check or retaining checker state in the executable IR. On a type error,
+// Modules can contain partial results for read-only editor navigation.
+// There are no artifacts and the failed analysis never enters the cache.
 type CheckedProject struct {
 	Artifacts []*Artifact
 	Modules   map[string]checker.Result
@@ -76,15 +78,14 @@ func (a *Analyzer) AnalyzeCheckedProject(sources []SourceUnit, options Options) 
 	a.analysisMu.Lock()
 	defer a.analysisMu.Unlock()
 
-	if analysis, handled, err := analyzeChangedProject(a, a.state, sources, options, true); handled {
-		if err == nil {
-			a.state = analysis
-			return CheckedProject{Artifacts: analysis.artifacts, Modules: analysis.checkedPrograms}, nil
-		}
-		return CheckedProject{}, err
+	analysis, handled, err := analyzeChangedProject(a, a.state, sources, options, true)
+	if !handled {
+		analysis, err = analyzeProjectFull(a, sources, options, true, sources)
 	}
-	analysis, err := analyzeProjectFull(a, sources, options, true, sources)
 	if err != nil {
+		if analysis != nil {
+			return CheckedProject{Modules: analysis.checkedPrograms}, err
+		}
 		return CheckedProject{}, err
 	}
 	a.state = analysis

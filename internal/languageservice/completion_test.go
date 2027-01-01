@@ -766,6 +766,21 @@ func TestProjectImportCandidatesOmitAmbiguousAndSameModuleNames(t *testing.T) {
 	if _, ok := findCompletion(service.Complete("DataT", 5), "DataTable"); ok {
 		t.Fatal("shortened index-module import candidate included its own declaration")
 	}
+
+	// A conflicting field in a draft has no unique member type, even
+	// though other fields still belong to the imported record.
+	draft := languageservice.ProjectImportCandidates{}.WithSourceChanges(nil, map[string][]byte{
+		"models/user": []byte("record User\n\tname: String\n\tid: Integer\n\tname: Integer\nend\n"),
+	})
+	service.SetCandidates(draft.ForModule("app/main"))
+	source := "import { User } from models/user\n\ndef show(person: User)\n\tperson."
+	items := service.Complete(source, len(source))
+	if _, found := findCompletion(items, "name"); found {
+		t.Fatalf("ambiguous record field offered: %v", items)
+	}
+	if _, found := findCompletion(items, "id"); !found {
+		t.Fatalf("unambiguous record field missing: %v", items)
+	}
 }
 
 func TestProjectImportCandidatesKeepIndexWhenShortPathNamesAnotherModule(t *testing.T) {

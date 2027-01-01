@@ -187,7 +187,7 @@ func analyzeChangedProject(analyzer *Analyzer, previous *projectAnalysis, source
 		typeErrors = append(typeErrors, normalizeSourceDiagnostics(diagnostics, source, diagnostic.TypeError)...)
 	}
 	if hasErrors(typeErrors) {
-		return nil, true, NewCompileError("", diagnostic.TypeError, typeErrors)
+		return &projectAnalysis{checkedPrograms: checkedPrograms}, true, NewCompileError("", diagnostic.TypeError, typeErrors)
 	}
 	if len(compilerOwnedRuntimeSourceUnits(checkedPrograms, programs, options)) > 0 {
 		return nil, false, nil
