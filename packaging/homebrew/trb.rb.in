@@ -4,14 +4,9 @@ class Trb < Formula
   license "MIT"
 
   on_macos do
-    on_arm do
-      url "https://github.com/type-rb/type-rb/releases/download/v@VERSION@/trb_@VERSION@_darwin_arm64.tar.gz"
-      sha256 "@DARWIN_ARM64_SHA256@"
-    end
-    on_intel do
-      url "https://github.com/type-rb/type-rb/releases/download/v@VERSION@/trb_@VERSION@_darwin_amd64.tar.gz"
-      sha256 "@DARWIN_AMD64_SHA256@"
-    end
+    depends_on arch: :arm64
+    url "https://github.com/type-rb/type-rb/releases/download/v@VERSION@/trb_@VERSION@_darwin_arm64.tar.gz"
+    sha256 "@DARWIN_ARM64_SHA256@"
   end
 
   on_linux do

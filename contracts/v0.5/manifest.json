@@ -5,7 +5,6 @@
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
   "catalogSHA256": "fbd7d36e8ee687807bba9d497a6a20a7220bbf25693caefde8b919f08d3eba5d",
   "hosts": [
-    "darwin-amd64",
     "darwin-arm64",
     "linux-amd64",
     "linux-arm64"
@@ -3879,7 +3878,7 @@
     {
       "id": "distribution",
       "title": "Installation and paired release artifacts",
-      "contract": "Preserve Darwin/Linux amd64/arm64 CLI archives, executable permissions, Homebrew, OCI, checksums/provenance, release notes, updated Pages documentation, package indexes and editor release routes. Rehearse history/immutable seed/support/security handoff before cutover; current Native host gaps remain unqualified. The site-browser-runtime obligation separately covers hosted Run, Transpile, Format, interactive tour and their WASM/Worker assets; it is deferred at the v0.5 cutover. Keep documentation, installation/CLI guidance, clear unavailable pages and links current. Go local play/tour remains required under cli.browser.",
+      "contract": "Preserve Darwin arm64 and Linux amd64/arm64 CLI archives, executable permissions, Homebrew, OCI, checksums/provenance, release notes, updated Pages documentation, package indexes and editor release routes. Rehearse history/immutable seed/support/security handoff before cutover; current Native host gaps remain unqualified. The site-browser-runtime obligation separately covers hosted Run, Transpile, Format, interactive tour and their WASM/Worker assets; it is deferred at the v0.5 cutover. Keep documentation, installation/CLI guidance, clear unavailable pages and links current. Go local play/tour remains required under cli.browser.",
       "failure": "Reject invalid types, visibility, arguments and unsupported target operations with the specified category/origin; retain defined runtime errors and cleanup. Known disagreements require a specification decision, not changed expectations.",
       "surfaces": [
         "delivery:.github/workflows/adapter-conformance.yml",
