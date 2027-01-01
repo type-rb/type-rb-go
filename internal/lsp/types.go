@@ -121,6 +121,21 @@ type formattingParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 }
 
+type onTypeFormattingParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Position     position               `json:"position"`
+	Ch           string                 `json:"ch"`
+	Options      struct {
+		TabSize      int  `json:"tabSize"`
+		InsertSpaces bool `json:"insertSpaces"`
+	} `json:"options"`
+}
+
+type onTypeFormattingOptions struct {
+	FirstTriggerCharacter string   `json:"firstTriggerCharacter"`
+	MoreTriggerCharacter  []string `json:"moreTriggerCharacter"`
+}
+
 type codeActionParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 	Range        rangeValue             `json:"range"`
@@ -305,23 +320,24 @@ type serverInfo struct {
 }
 
 type serverCapabilities struct {
-	TextDocumentSync           textDocumentSyncOptions `json:"textDocumentSync"`
-	CompletionProvider         completionOptions       `json:"completionProvider"`
-	HoverProvider              bool                    `json:"hoverProvider"`
-	SignatureHelpProvider      signatureOptions        `json:"signatureHelpProvider"`
-	DefinitionProvider         bool                    `json:"definitionProvider"`
-	ImplementationProvider     bool                    `json:"implementationProvider"`
-	ReferencesProvider         bool                    `json:"referencesProvider"`
-	DocumentHighlightProvider  bool                    `json:"documentHighlightProvider"`
-	SelectionRangeProvider     bool                    `json:"selectionRangeProvider"`
-	RenameProvider             renameOptions           `json:"renameProvider"`
-	DocumentSymbolProvider     bool                    `json:"documentSymbolProvider"`
-	FoldingRangeProvider       bool                    `json:"foldingRangeProvider"`
-	WorkspaceSymbolProvider    bool                    `json:"workspaceSymbolProvider"`
-	SemanticTokensProvider     semanticTokensOptions   `json:"semanticTokensProvider"`
-	DocumentFormattingProvider bool                    `json:"documentFormattingProvider"`
-	CodeActionProvider         bool                    `json:"codeActionProvider"`
-	CodeLensProvider           *codeLensOptions        `json:"codeLensProvider"`
+	TextDocumentSync                 textDocumentSyncOptions `json:"textDocumentSync"`
+	CompletionProvider               completionOptions       `json:"completionProvider"`
+	HoverProvider                    bool                    `json:"hoverProvider"`
+	SignatureHelpProvider            signatureOptions        `json:"signatureHelpProvider"`
+	DefinitionProvider               bool                    `json:"definitionProvider"`
+	ImplementationProvider           bool                    `json:"implementationProvider"`
+	ReferencesProvider               bool                    `json:"referencesProvider"`
+	DocumentHighlightProvider        bool                    `json:"documentHighlightProvider"`
+	SelectionRangeProvider           bool                    `json:"selectionRangeProvider"`
+	RenameProvider                   renameOptions           `json:"renameProvider"`
+	DocumentSymbolProvider           bool                    `json:"documentSymbolProvider"`
+	FoldingRangeProvider             bool                    `json:"foldingRangeProvider"`
+	WorkspaceSymbolProvider          bool                    `json:"workspaceSymbolProvider"`
+	SemanticTokensProvider           semanticTokensOptions   `json:"semanticTokensProvider"`
+	DocumentOnTypeFormattingProvider onTypeFormattingOptions `json:"documentOnTypeFormattingProvider"`
+	DocumentFormattingProvider       bool                    `json:"documentFormattingProvider"`
+	CodeActionProvider               bool                    `json:"codeActionProvider"`
+	CodeLensProvider                 *codeLensOptions        `json:"codeLensProvider"`
 }
 
 type textDocumentSyncOptions struct {

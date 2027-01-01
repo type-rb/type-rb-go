@@ -297,6 +297,33 @@ end
 		}
 	});
 
+	test("indents a partial declaration and links the parameter in a function snippet", async () => {
+		try {
+			const editor = await vscode.window.showTextDocument(document);
+			const command = vscode.commands.executeCommand;
+			const incomplete = "def greet(\n";
+			await replaceDocument(document, incomplete);
+			const start = document.positionAt(incomplete.length);
+			const edits = await command("vscode.executeFormatOnTypeProvider", document.uri, start, "\n",
+				{ tabSize: 2, insertSpaces: true });
+			assert.equal(edits?.length, 1);
+			assert.equal(edits[0].newText, "    ");
+			assert.ok(edits[0].range.isEqual(new vscode.Range(start, start)));
+
+			const prefix = "def main()\n\ttransform := ";
+			await replaceDocument(document, prefix);
+			const point = document.positionAt(prefix.length);
+			editor.selection = new vscode.Selection(point, point);
+			await command("editor.action.insertSnippet", { langId: "trb", name: "Function literal" });
+			await command("type", { text: "word" });
+			await command("leaveSnippet");
+			assert.match(document.getText(), /fn\(word: String\): String\n[ \t]+return word\n[ \t]+end/);
+			assert.equal(await readFile(sourceURI.fsPath, "utf8"), originalSource);
+		} finally {
+			await replaceDocument(document, originalSource);
+		}
+	});
+
 	test("completes imports and class members in an unsaved buffer", async () => {
 		const suffix = "\n\ndef main()\n\tputs(Date.new(2025, 1, 2).year())\nend\n";
 		const dateImport = "import { Date } from trb/std/time";

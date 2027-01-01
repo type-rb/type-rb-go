@@ -100,6 +100,44 @@ func TestLexRangeOperatorsLongestFirst(t *testing.T) {
 	}
 }
 
+func TestPercentLiteralsAndRemaindersInPartialBuffers(t *testing.T) {
+	for _, src := range []string{"7%q", "7%quantity", "7 %q", "n%w", "n %q", "n %quantity", "puts(n %q)", "n%(q+1)", "(n+1)%i", "items[0]%q"} {
+		tokens, diags := Lex([]byte(src + "\n"))
+		count := 0
+		for _, item := range tokens {
+			if item.Kind == token.Operator && item.Lexeme == "%" {
+				count++
+			}
+		}
+		if len(diags) != 0 || count != 1 {
+			t.Errorf("remainder %q: tokens=%#v diagnostics=%v", src, tokens, diags)
+		}
+	}
+	for _, literal := range []string{"%q{outer {inner} \\} text}", "%w[one two]", "%(alpha beta)", "%Q!ok!"} {
+		for _, prefix := range []string{"text := ", "return ", "puts "} {
+			tokens, diags := Lex([]byte(prefix + literal))
+			last := tokens[len(tokens)-2]
+			if len(diags) != 0 || last.Kind != token.NativeLiteral || last.Lexeme != literal {
+				t.Errorf("literal %q: token=%#v diagnostics=%v", prefix+literal, last, diags)
+			}
+		}
+	}
+	for _, src := range []string{"1<<2\n", "v<<amount\n", "v << 2\n", "array[0]<<amount\n"} {
+		tokens, diags := Lex([]byte(src))
+		if len(diags) != 0 || ContextAtEnd([]byte(src)).Text {
+			t.Errorf("shift %q swallowed input: tokens=%#v diagnostics=%v", src, tokens, diags)
+		}
+	}
+	for _, literal := range []string{"<<~SQL", "%q{hello\n  ", "%Q(one (two) \\)\n  name.upc", "%w[alpha\n    ", "<<~SQL\n   name.upc"} {
+		src := []byte("s := " + literal)
+		tokens, diags := Lex(src)
+		last := tokens[len(tokens)-2]
+		if len(diags) != 1 || last.Kind != token.NativeLiteral || last.Lexeme != literal || last.Span.End.Offset != len(src) || !ContextAtEnd(src).Text {
+			t.Errorf("unfinished %q: token=%#v diagnostics=%v context=%#v", literal, last, diags, ContextAtEnd(src))
+		}
+	}
+}
+
 func TestLexRegexMayStartAfterStatementSeparator(t *testing.T) {
 	tokens, diagnostics := Lex([]byte("value := 1; /a;b/ # comment; text\n"))
 	if len(diagnostics) != 0 {

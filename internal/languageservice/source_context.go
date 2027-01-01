@@ -18,7 +18,7 @@ import (
 // converts them to UTF-16 against the original document, including any emoji.
 func cursorSource(source string, cursor int) (string, bool) {
 	prefix := source[:cursor]
-	if !strings.ContainsAny(prefix, "\"'\x60#") {
+	if !strings.ContainsAny(prefix, "\"'\x60#%/") && !strings.Contains(prefix, "<<") {
 		return source, false
 	}
 	// Each expression can contain another quoted string. Lex it in turn so a

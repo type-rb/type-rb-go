@@ -3417,6 +3417,27 @@ func TestReplEvaluatesCompilerOwnedUnicodeAcrossModes(t *testing.T) {
 	}
 }
 
+func TestReplKeepsLiteralBodiesInOneSubmission(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// Even when a literal is rejected, its contents belong to that
+	// submission. Only the next ordinary line should print a number.
+	for _, literal := range []string{
+		"\"one\nputs(5678)\ntwo\"",
+		"'one\nputs(5678)\ntwo'",
+		"\x60one\nputs(5678)\ntwo\x60",
+		"%q{\nputs(5678)\n}",
+		"<<~SQL\nputs(5678)\nSQL",
+		":type <<-'TEXT'\nputs(5678)\nTEXT",
+	} {
+		var stdout, stderr bytes.Buffer
+		input := literal + "\n6 * 7\n:quit\n"
+		command := &CLI{Stdin: strings.NewReader(input), Stdout: &stdout, Stderr: &stderr}
+		if status := command.Run([]string{"repl"}); status != 0 || stdout.String() != "42 : Integer\n" || stderr.Len() == 0 {
+			t.Errorf("input %q: status=%d stdout=%q stderr=%q", literal, status, stdout.String(), stderr.String())
+		}
+	}
+}
+
 func TestReplEvaluatesPortableArithmeticSemantics(t *testing.T) {
 	root := t.TempDir()
 	config := project.New(root, "go")
@@ -3429,13 +3450,13 @@ func TestReplEvaluatesPortableArithmeticSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	input := "-5 / 2\n-5 % 2\n2 ** 3\n(1 + 2) * 3\n:quit\n"
+	input := "-5 / 2\n-5 % 2\n2 ** 3\n(1 + 2) * 3\nq := 2\n7%q\n7%(q+1)\n:quit\n"
 	var stdout, stderr bytes.Buffer
 	command := &CLI{Stdin: strings.NewReader(input), Stdout: &stdout, Stderr: &stderr}
 	if status := command.Run([]string{"repl", "--config", config.Path}); status != 0 {
 		t.Fatalf("status=%d stderr=%s", status, stderr.String())
 	}
-	want := "-2 : Integer\n-1 : Integer\n8 : Integer\n9 : Integer\n"
+	want := "-2 : Integer\n-1 : Integer\n8 : Integer\n9 : Integer\n2 : Integer\n1 : Integer\n1 : Integer\n"
 	if stdout.String() != want || stderr.Len() != 0 {
 		t.Fatalf("unexpected REPL result\nwant:\n%s\ngot:\n%s\nstderr:\n%s", want, stdout.String(), stderr.String())
 	}

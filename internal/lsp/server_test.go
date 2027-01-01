@@ -87,6 +87,102 @@ func TestServerPublishesDiagnosticsAndServesCompletionAndFormatting(t *testing.T
 	}
 }
 
+func TestServerOnTypeFormattingUsesOnlyOpenLeadingWhitespace(t *testing.T) {
+	path := cleanPath("typing.trb")
+	var output bytes.Buffer
+	server := New(Options{
+		Mode: "go", Input: bytes.NewReader(nil), Output: &output,
+		Units: []compiler.SourceUnit{{Filename: path, ModulePath: "typing", Source: []byte("def disk()\n\nend\n")}},
+	})
+	request := func(t *testing.T, method string, params, response any) {
+		t.Helper()
+		output.Reset()
+		if _, err := server.handle(message{
+			JSONRPC: "2.0", ID: json.RawMessage("1"), Method: method, Params: rawParams(t, params),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		frames := decodeFrames(t, output.Bytes())
+		if len(frames) != 1 || frames[0]["error"] != nil {
+			t.Fatalf("unexpected response to %s: %s", method, output.String())
+		}
+		decodeResult(t, frames[0], response)
+	}
+	var init map[string]map[string]any
+	request(t, "initialize", map[string]any{}, &init)
+	want := map[string]any{"firstTriggerCharacter": "\n", "moreTriggerCharacter": []any{")", "]", "}"}}
+	if got := init["capabilities"]["documentOnTypeFormattingProvider"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("on-type formatting capability = %#v, want %#v", got, want)
+	}
+
+	// A pending semantic analysis must not delay indentation.
+	server.pending.generation = 1
+	var closed []textEdit
+	request(t, "textDocument/onTypeFormatting", map[string]any{
+		"textDocument": textDocumentIdentifier{URI: uriFromPath(path)}, "position": position{Line: 1}, "ch": "\n",
+		"options": map[string]any{"tabSize": 2, "insertSpaces": true},
+	}, &closed)
+	if len(closed) != 0 {
+		t.Fatalf("unopened file edits=%#v", closed)
+	}
+
+	const unchanged = "<unchanged>"
+	for _, tc := range []struct {
+		name, marked, ch string
+		width            int
+		spaces           bool
+		want             string
+	}{
+		{"blank", "def main()\n‸", "\n", 4, false, "\t"},
+		{"CRLF", "def main()\r\n\tputs(\"🍐\")\r\n ‸# keep  this\r\nend\r\n", "\n", 4, true, "    "},
+		{"parameter", "def greet(\n ‸name: String,", "\n", 2, true, "    "},
+		{"close parameters", "def greet(\nname: String,\n    )‸: String", ")", 2, true, "  "},
+		{"array", "def main()\n  names := [\n\"Ada\",\n]‸\nend", "]", 2, true, "  "},
+		{"hash", "def main()\n  row := {\n  name: \"Ada\",\n   }‸", "}", 2, true, "  "},
+		{"guard", "def show(ok: Boolean)\nreturn if ok\n‸", "\n", 2, true, "  "},
+		{"continuation", "def main()\n name := \"a\" + # suffix\n‸", "\n", 2, true, "    "},
+		{"branch", "def main()\n if true\n puts(\"x\")\n    ‸else", "\n", 2, true, "  "},
+		{"end", "def main()\n  ‸end", "\n", 2, true, ""},
+		{"heredoc", "def main()\n return <<~SQL\n   ‸", "\n", 2, true, unchanged},
+		{"blank percent body", "def main()\n text := %q{hello\n     ‸", "\n", 2, true, unchanged},
+		{"percent contents", "def main()\n text := %Q(one (two) \\)\n   ‸three)", "\n", 2, true, unchanged},
+		{"after percent", "def main()\n text := %q{unmatched (}\n   ‸puts(text)", "\n", 2, true, "  "},
+		{"remainder", "def main()\n value := 7%quantity\n   ‸puts(value)", "\n", 2, true, "  "},
+		{"heredoc terminator", "def main()\n return <<~SQL\n  SELECT *\n‸SQL", "\n", 2, true, unchanged},
+		{"already aligned", "def main()\n  ‸", "\n", 2, true, unchanged},
+		{"inline", "def main()\n puts(\")\")‸", ")", 2, true, unchanged},
+		{"inside quote", "def main()\n name := \"value\n     ‸", "\n", 2, true, unchanged},
+		{"wrong trigger", "def main()\n  )‸", "]", 2, true, unchanged},
+		{"invalid width", "def main()\n ‸", "\n", 0, true, unchanged},
+		{"oversize width", "def main()\n ‸", "\n", 1000000, true, unchanged},
+		{"unknown trigger", "def main()\n‸", "x", 2, true, unchanged},
+		{"trailing comment", "def main()\n # }‸", "}", 2, true, unchanged},
+		{"cursor after code", "def main()\n name‸", "\n", 2, true, unchanged},
+		{"first line", "  ‸def main()", "\n", 2, true, unchanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, after, _ := strings.Cut(tc.marked, "‸")
+			source := []byte(before + after)
+			server.documents[path] = document{source: source}
+			pos := positionAt(source, len(before))
+			var edits []textEdit
+			request(t, "textDocument/onTypeFormatting", map[string]any{
+				"textDocument": textDocumentIdentifier{URI: uriFromPath(path)}, "position": pos, "ch": tc.ch,
+				"options": map[string]any{"tabSize": tc.width, "insertSpaces": tc.spaces},
+			}, &edits)
+			want := []textEdit{}
+			if tc.want != unchanged {
+				start := strings.LastIndexByte(before, '\n') + 1
+				body := len(source) - len(bytes.TrimLeft(source[start:], " \t"))
+				want = append(want, textEdit{Range: offsetRange(source, start, body), NewText: tc.want})
+			}
+			if !reflect.DeepEqual(edits, want) || string(source) != before+after {
+				t.Fatalf("edits=%#v, want %#v, source=%q", edits, want, source)
+			}
+		})
+	}
+}
+
 func TestServerFormattingCanonicalizesOnlyEquivalentIndexImports(t *testing.T) {
 	root := t.TempDir()
 	entryPath := cleanPath(filepath.Join(root, "main.trb"))

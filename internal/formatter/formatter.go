@@ -4,6 +4,7 @@
 package formatter
 
 import (
+	"bytes"
 	"sort"
 	"strconv"
 	"strings"
@@ -359,6 +360,26 @@ func ReindentPartialWithIndentation(source []byte, indentation string) []byte {
 		lines[lineIndex] = strings.Repeat(indentation, level) + strings.TrimLeft(lines[lineIndex], " \t")
 	}
 	return []byte(strings.Join(lines, "\n"))
+}
+
+// PartialLineIndent returns the leading whitespace for the last line of
+// a source prefix. Skip incomplete literals and lines covered by a multiline
+// token. A blank line inherits the next statement's indentation.
+func PartialLineIndent(source []byte, indentation string) (string, bool) {
+	tokens, diagnostics := lexer.Lex(source)
+	if hasErrors(diagnostics) {
+		return "", false
+	}
+	levels, next := partialIndentation(tokens, parser.SymbolNameOffsets(source))
+	start := bytes.LastIndexByte(source, '\n') + 1
+	if len(bytes.TrimLeft(source[start:], " \t")) == 0 {
+		return strings.Repeat(indentation, next), true
+	}
+	line := bytes.Count(source, []byte("\n"))
+	if line >= len(levels) || levels[line] < 0 {
+		return "", false
+	}
+	return strings.Repeat(indentation, levels[line]), true
 }
 
 // NextLineIndent returns the indentation for a new line following a
