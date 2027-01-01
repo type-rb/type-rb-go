@@ -64,7 +64,9 @@ They leave the file unchanged and skip explicit annotations, discards and
 unresolved types. An imported record's local name appears in the hint,
 including inside a collection. If an edit to an imported file changes a
 hint in an open caller, the server asks clients that support inlay hint
-refresh to update it.
+refresh to update it. If another edit interrupts a pending hint request,
+the server requests a refresh once the new analysis is ready, as long as
+the caller is still open and unchanged.
 
 Completion also works inside a double-quoted string interpolation. For
 example, request it after the `upc` in `"hello #{names[0].upc}"`.
@@ -117,9 +119,10 @@ For example, in `def display(day: Date)`, completing `day.ye` inserts
 `days.map { |day| day.ye }` with a `days: Array<Date>` parameter.
 Completing an unrelated `String` in the same scope leaves imports alone.
 
-Project imports include public declarations in unsaved files, even if the
-project has errors when first opened. When a name is already in the file,
-use **Quick Fix** on the missing name.
+In a configured project, you can start editing the first file in an empty
+source directory before saving it. Project imports include public declarations
+in unsaved files, even if the project has errors when first opened.
+When a name is already in the file, use **Quick Fix** on the missing name.
 For example, either part of `Process::Output` in a parameter annotation can
 offer **Add import for Process**. The edit changes only the import list.
 The same action works for a missing `Date` in `Date.new(2025, 1, 2)` or

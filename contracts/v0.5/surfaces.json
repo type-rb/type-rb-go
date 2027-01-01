@@ -6873,6 +6873,7 @@
       "TestLSPCommandRequiresProjectOrStandaloneFile (internal/cli/lsp_test.go)",
       "TestLSPCommandServesConfiguredProjectOverStandardIO (internal/cli/lsp_test.go)",
       "TestLSPCommandServesStandaloneFileAcrossModes (internal/cli/lsp_test.go)",
+      "TestLSPCommandStartsBeforeFirstProjectSave (internal/cli/lsp_test.go)",
       "TestLSPCommandWaitsForMissingStandaloneEntryOverlay (internal/cli/lsp_test.go)",
       "TestLibraryCallsPreserveFunctionResults (internal/cli/library_callable_result_test.go)",
       "TestLibraryResultsKeepNominalParameterName (internal/cli/library_generic_result_test.go)",
@@ -8542,7 +8543,8 @@
       "TestServerSuppressesEditsFromAStaleSnapshot (internal/lsp/server_test.go)",
       "TestServerTracksCreatedAndDeletedWorkspaceFiles (internal/lsp/server_test.go)",
       "TestServerTypeDefinition (internal/lsp/type_definition_test.go)",
-      "TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis (internal/lsp/server_test.go)"
+      "TestSignatureAndHoverUseUnsavedImportsBeforeAnalysis (internal/lsp/server_test.go)",
+      "TestSupersededInlayHintsRefreshUnchangedCallers (internal/lsp/pending_test.go)"
     ]
   },
   {

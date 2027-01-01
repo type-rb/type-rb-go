@@ -1651,12 +1651,15 @@ func (s *Server) requestDiagnostics() error {
 		return s.publish()
 	}
 	request := s.captureDiagnosticRequest()
+	retry := s.hintsToRefresh(request)
 	if s.pending.generation != request.generation {
 		if err := s.finishAnalysisRequests(false); err != nil {
 			return err
 		}
 		s.pending.generation = request.generation
 	}
+	s.pending.retryHints = retry
+	s.pending.versions = request.versions
 	s.diagnostics.Request(request)
 	return nil
 }

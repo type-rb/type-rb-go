@@ -147,3 +147,88 @@ func TestRequestsDuringBackgroundAnalysis(t *testing.T) {
 		t.Fatal("shutdown left a request unresolved")
 	}
 }
+
+// A null reply retires an old range, but an unchanged caller will not
+// request hints again until the server asks the editor to refresh them.
+func TestSupersededInlayHintsRefreshUnchangedCallers(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "main.trb")
+	helper := filepath.Join(root, "helper.trb")
+	doc := textDocumentIdentifier{URI: uriFromPath(path)}
+	source := "import { price } from helper\n\ndef main()\n\tvalue := price()\n\tputs(value)\nend\n"
+	for _, scenario := range []string{"changed helper", "same type", "changed caller", "version only", "closed", "cancelled", "unsupported"} {
+		t.Run(scenario, func(t *testing.T) {
+			var output bytes.Buffer
+			s := New(Options{
+				Mode: "go", Output: &output, BackgroundDiagnostics: true,
+				Units: []compiler.SourceUnit{
+					{Filename: path, ModulePath: "main", Package: "main", Source: []byte(source)},
+					{Filename: helper, ModulePath: "helper", Package: "main", Source: []byte("def price(): Integer\n return 1\nend\n")},
+				},
+				CompilerOptions: compiler.Options{Mode: "go", Package: "main", ModulePath: "main", GoModule: "example.com/lsp"},
+			})
+			s.refreshHints = scenario != "unsupported"
+			send := func(method, id string, params any) {
+				t.Helper()
+				if _, err := s.handle(message{Method: method, ID: json.RawMessage(id), Params: rawParams(t, params)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			send("textDocument/didOpen", "", didOpenParams{TextDocument: textDocumentItem{URI: doc.URI, Version: 1, Text: source}})
+			hints := inlayHintParams{TextDocument: doc, Range: &rangeValue{End: position{Line: 6}}}
+			send("textDocument/inlayHint", "1", hints)
+			if scenario == "cancelled" {
+				send("$/cancelRequest", "", map[string]any{"id": 1})
+			}
+			text := "def price(): String\n return \"Ada\"\nend\n"
+			if scenario == "same type" {
+				text = "def price(): Integer\n return 2\nend\n"
+			}
+			send("textDocument/didOpen", "", didOpenParams{TextDocument: textDocumentItem{URI: uriFromPath(helper), Version: 1, Text: text}})
+			frames := decodeFrames(t, output.Bytes())
+			if len(frames) != 1 || string(frames[0]["id"]) != "1" {
+				t.Fatalf("expected exactly one reply: %s", output.String())
+			}
+			if scenario == "cancelled" {
+				if len(frames[0]["error"]) == 0 {
+					t.Fatal("expected cancellation")
+				}
+			} else if string(frames[0]["result"]) != "null" {
+				t.Fatalf("answered a stale request: %s", output.String())
+			}
+			output.Reset()
+			if scenario == "closed" {
+				send("textDocument/didClose", "", didCloseParams{TextDocument: doc})
+			} else if scenario == "version only" {
+				send("textDocument/didChange", "", didChangeParams{TextDocument: versionedTextDocumentIdentifier{URI: doc.URI, Version: 2}})
+			} else if scenario == "changed caller" {
+				send("textDocument/didChange", "", didChangeParams{
+					TextDocument:   versionedTextDocumentIdentifier{URI: doc.URI, Version: 2},
+					ContentChanges: []contentChange{{Text: "\n" + source}},
+				})
+			}
+			if scenario == "changed helper" || scenario == "same type" {
+				// Coalesce another helper change before delivering the analysis.
+				send("textDocument/didChange", "", didChangeParams{
+					TextDocument:   versionedTextDocumentIdentifier{URI: uriFromPath(helper), Version: 2},
+					ContentChanges: []contentChange{{Text: "\n" + text}},
+				})
+			}
+			select {
+			case request := <-s.diagnostics.requests:
+				if err := s.applyDiagnosticResult(diagnosticResult{request: request, snapshot: s.compiler.Analyze()}); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				t.Fatal("missing diagnostic request")
+			}
+			var want int
+			if scenario == "changed helper" || scenario == "same type" {
+				want = 1
+			}
+			if countMethod(decodeFrames(t, output.Bytes()), "workspace/inlayHint/refresh") != want {
+				t.Fatalf("expected %d refreshes: %s", want, output.String())
+			}
+		})
+	}
+}

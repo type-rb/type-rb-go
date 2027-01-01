@@ -83,9 +83,8 @@ func (c *CLI) runLSP(args []string) error {
 		if collectErr != nil {
 			return collectErr
 		}
-		if len(files) == 0 {
-			return errors.New("no .trb files found")
-		}
+		// A project can start with an empty source directory. The editor
+		// supplies the first unsaved file through textDocument/didOpen.
 		units, options, err = projectCompilation(config, files)
 	}
 	if err != nil {
