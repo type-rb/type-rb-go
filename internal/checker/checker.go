@@ -311,6 +311,7 @@ func nullableTypeArgument(formal types.Type, substitutions map[string]types.Type
 
 type CaseBinding struct {
 	Name      string
+	NameSpan  token.Span
 	Field     EnumField
 	LabelSpan token.Span
 }
@@ -3372,7 +3373,7 @@ func (c *Checker) checkCase(node *ast.CaseStatement, sc *scope, expression bool)
 				if binding.Name != "_" {
 					branchScope.values[binding.Name] = declared
 				}
-				bindings = append(bindings, CaseBinding{Name: binding.Name, Field: field, LabelSpan: binding.LabelSpan})
+				bindings = append(bindings, CaseBinding{Name: binding.Name, NameSpan: binding.Span(), Field: field, LabelSpan: binding.LabelSpan})
 			}
 			c.result.CasePatterns[branch.Value] = CasePattern{
 				Variant:     variant,
@@ -3637,7 +3638,7 @@ func (c *Checker) checkUnionCase(node *ast.CaseStatement, sc *scope, selectorTyp
 				declared.useKind = "pattern binding"
 			}
 			branchScope.values[binding.Name] = declared
-			bindings = append(bindings, CaseBinding{Name: binding.Name, Field: EnumField{Type: matchType}})
+			bindings = append(bindings, CaseBinding{Name: binding.Name, NameSpan: binding.Span(), Field: EnumField{Type: matchType}})
 		}
 		c.result.CasePatterns[branch.Value] = CasePattern{Bindings: bindings, MatchType: matchType, TypeUnion: true}
 		if result := c.checkControlFlowBranch(branch.Body, branchScope, branch.Span(), "case", expression); result != nil {

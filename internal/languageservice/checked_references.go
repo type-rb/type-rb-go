@@ -23,6 +23,7 @@ type checkedSource struct {
 	names      map[int]checkedOccurrence
 	starts     []int
 	variables  map[int]types.Type
+	typeUses   []typeUse
 }
 
 type checkedOccurrence struct {
@@ -41,6 +42,7 @@ type checkedTarget struct {
 // across modules are independent of file order.
 func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFile) {
 	definitions := map[checkedTarget]*DefinitionLocation{}
+	typeDefinitions := map[identity.Declaration]*DefinitionLocation{}
 	parents := map[identity.Declaration]identity.Declaration{}
 	for module, file := range files {
 		context := contexts[module]
@@ -58,6 +60,9 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 			}
 		}
 		for statement, declaration := range checked.Declarations {
+			if declaration.Kind.IsType() {
+				typeDefinitions[declaration] = sourceDefinition(file.Path, declaration.LeafName(), statement.Span())
+			}
 			switch node := statement.(type) {
 			case *ast.MethodStatement:
 				method(node, identity.Dispatch{Owner: declaration})
@@ -176,6 +181,7 @@ func IndexCheckedSources(contexts map[string]Context, files map[string]CheckedFi
 			}
 		}
 		sort.Ints(source.starts)
+		source.indexTypeUses(checked, typeDefinitions)
 	}
 }
 
@@ -205,24 +211,31 @@ func checkedDispatch(checked checker.Result, expr ast.Expression) identity.Dispa
 // A declaration span may include modifiers or a complete block parameter
 // list. Select the exact name token before assigning a lexical identity.
 func (s *checkedSource) declare(tokens []token.Token, name string, span token.Span, lexical bool) *DefinitionLocation {
+	t, ok := declarationToken(tokens, name, span)
+	if !ok {
+		return nil
+	}
+	start := t.Span.Start.Offset
+	if existing, ok := s.names[start]; ok {
+		return existing.target
+	}
+	if lexical {
+		span = t.Span
+	}
+	target := sourceDefinition(s.path, strings.TrimPrefix(name, "@"), span)
+	s.add(start, name, target)
+	return target
+}
+
+func declarationToken(tokens []token.Token, name string, span token.Span) (token.Token, bool) {
 	i := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Offset >= span.Start.Offset })
 	for ; i < len(tokens) && tokens[i].Span.End.Offset <= span.End.Offset; i++ {
 		t := tokens[i]
-		if t.Kind != token.Identifier || t.Lexeme != name {
-			continue
+		if t.Kind == token.Identifier && t.Lexeme == name {
+			return t, true
 		}
-		start := t.Span.Start.Offset
-		if existing, ok := s.names[start]; ok {
-			return existing.target
-		}
-		if lexical {
-			span = t.Span
-		}
-		target := sourceDefinition(s.path, strings.TrimPrefix(name, "@"), span)
-		s.add(start, name, target)
-		return target
 	}
-	return nil
+	return token.Token{}, false
 }
 
 func (s *checkedSource) add(start int, name string, target *DefinitionLocation) {
