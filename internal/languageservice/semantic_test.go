@@ -538,6 +538,75 @@ end
 	}
 }
 
+func TestCurrentBufferReferencesInInterpolations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "main.trb")
+	for _, tc := range []struct{ name, marked string }{
+		{"same field and label", "§name := User.new(name: \"Ada\")\n" +
+			`puts("📚 name #{§name.na} / #{§name.name}")`},
+		{"adjacent", "§name := \"Ada\"\n" +
+			`puts("\#{name} #{§name.upc}#{§name} #{ "name" }") # name`},
+		{"block in string", "name := \"outer\"\n" +
+			`puts("📚 #{users.map { |§name| §name.na }[0]} #{name}")`},
+		{"string in block", "name := \"outer\"\nusers.each do |§name|\n" +
+			`  puts("📚 #{§name.} #{§name.name}")` + "\nend\nputs(name)"},
+		{"outer", "§name := \"outer\"\n" +
+			`puts("#{[User.new(name: §name)].map { |name| name.na }[0]} #{§name}")`},
+		{"nested", `puts("📚 #{users.map { |§name| "#{§name.} / #{§name.name}" }[0]}")`},
+		{"open", "§name := \"Ada\"\n" + `puts("📚 #{§name.upcase()} #{§name.`},
+		{"parameter", "def show(§name: String)\n" + `  puts("#{§name.upc}")` + "\nend"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Mark just the intended declaration and its uses, in source order.
+			var offsets []int
+			var text strings.Builder
+			for i, part := range strings.Split(tc.marked, "§") {
+				if i > 0 {
+					offsets = append(offsets, text.Len())
+				}
+				text.WriteString(part)
+			}
+			source := text.String()
+			docs := []languageservice.SemanticDocument{{Path: path, Source: source, Mode: "go"}}
+			for _, offset := range offsets {
+				req := languageservice.SemanticRequest{Path: path, Source: source, Cursor: offset + len("name"), Mode: "go"}
+				for skip := range 2 {
+					got, ok := languageservice.References(req, docs, skip == 0)
+					want := offsets[skip:]
+					if !ok || len(got) != len(want) {
+						t.Fatalf("from %d: got %+v, want offsets %v", offset, got, want)
+					}
+					for i, off := range want {
+						if got[i].Range.Start != off || got[i].Range.End != off+len("name") || got[i].Declaration != (off == offsets[0]) {
+							t.Fatalf("from %d: got %+v, want offsets %v", offset, got, want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestMissingSignatureDoesNotTurnALabelIntoALocal(t *testing.T) {
+	const source = "name := \"Ada\"\nmissing(name: name)\n"
+	req := languageservice.SemanticRequest{
+		Path: filepath.Join(t.TempDir(), "main.trb"), Source: source,
+		Cursor: strings.Index(source, "name:") + 1, Mode: "go",
+	}
+	if target, ok := languageservice.Definition(req); ok {
+		t.Errorf("unresolved label has a definition: %+v", target)
+	}
+	if target, ok := languageservice.RecoverDefinition(req, nil); ok {
+		t.Errorf("unresolved label has a recovered definition: %+v", target)
+	}
+	if info, ok := languageservice.Hover(req); ok {
+		t.Errorf("unresolved label has a local's hover: %+v", info)
+	}
+	req.Cursor = strings.LastIndex(source, "name") + 1
+	if target, ok := languageservice.RecoverDefinition(req, nil); !ok || target.Range.Start != 0 {
+		t.Errorf("missing definition on the argument value: %+v", target)
+	}
+}
+
 func TestResultCatchBindingUsesItsOwnLexicalScope(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "main.trb")
 	source := `value := load() catch |error|

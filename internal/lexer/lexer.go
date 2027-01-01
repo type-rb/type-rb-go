@@ -129,7 +129,7 @@ func (l *Lexer) run() {
 		case b == '/' && l.atExpressionStart():
 			l.scanRegex(start)
 		case b == '\'' || b == '"' || b == '`':
-			l.scanString(start, b)
+			l.scanString(start, b, nil)
 		case isDigit(b):
 			l.scanNumber(start)
 		case isIdentifierStart(l.peekRune()):
@@ -333,7 +333,25 @@ func (l *Lexer) scanComment(start token.Position) {
 	l.emit(token.Comment, string(l.source[begin:l.offset]), start)
 }
 
-func (l *Lexer) scanString(start token.Position, quote byte) {
+// InterpolationSpans returns the code regions of a double-quoted string,
+// including a final expression still being typed. Positions belong to the
+// original file. Nested strings are tokens in their enclosing expression.
+func InterpolationSpans(item token.Token) []token.Span {
+	if item.Kind != token.String || !strings.HasPrefix(item.Lexeme, "\"") || !strings.Contains(item.Lexeme, "#{") {
+		return nil
+	}
+	l := &Lexer{source: []byte(item.Lexeme), line: 1, column: 1}
+	var spans []token.Span
+	l.scanString(l.position(), '"', func(start, end token.Position) {
+		spans = append(spans, token.Span{
+			Start: shiftEmbeddedPosition(start, item.Span.Start),
+			End:   shiftEmbeddedPosition(end, item.Span.Start),
+		})
+	})
+	return spans
+}
+
+func (l *Lexer) scanString(start token.Position, quote byte, expression func(token.Position, token.Position)) {
 	begin := l.offset
 	kind := token.String
 	if quote == '`' {
@@ -341,7 +359,7 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 	}
 	l.advance()
 	interpolationDepth := 0
-	expressionStart := 0
+	var expressionStart token.Position
 	innerQuote := byte(0)
 	for l.offset < len(l.source) {
 		if l.source[l.offset] == '\\' {
@@ -352,12 +370,12 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 			continue
 		}
 		if quote == '"' && l.offset+1 < len(l.source) && l.source[l.offset] == '#' && l.source[l.offset+1] == '{' && innerQuote == 0 {
+			l.advance()
+			l.advance()
 			if interpolationDepth == 0 {
-				expressionStart = l.offset + 2
+				expressionStart = l.position()
 			}
 			interpolationDepth++
-			l.advance()
-			l.advance()
 			continue
 		}
 		if interpolationDepth > 0 {
@@ -379,7 +397,10 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 			} else if b == '}' {
 				interpolationDepth--
 				if interpolationDepth == 0 {
-					expressionStart = 0
+					if expression != nil {
+						expression(expressionStart, l.position())
+					}
+					expressionStart = token.Position{}
 				}
 			}
 			l.advance()
@@ -392,7 +413,10 @@ func (l *Lexer) scanString(start token.Position, quote byte) {
 		}
 		l.advance()
 	}
-	l.end = PrefixContext{ContinuesLiteral: true, Text: interpolationDepth == 0 || innerQuote != 0, StringStart: begin, ExpressionStart: expressionStart}
+	if interpolationDepth != 0 && expression != nil {
+		expression(expressionStart, l.position())
+	}
+	l.end = PrefixContext{ContinuesLiteral: true, Text: interpolationDepth == 0 || innerQuote != 0, StringStart: begin, ExpressionStart: expressionStart.Offset}
 	l.emit(kind, string(l.source[begin:l.offset]), start)
 	l.diags = append(l.diags, diagnostic.Diagnostic{
 		Severity: diagnostic.Error,

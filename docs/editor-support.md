@@ -176,6 +176,20 @@ unrelated interface named `Labeler` in a second module has its own results.
 Implementation results and project-wide references resume after a successful
 project check. You can still find references to local variables while editing.
 
+Try this inside a method where `people` is an `Array<User>` and `User` has a
+`name: String` field.
+
+```trb
+people.each do |person|
+  puts("📚 #{person.name} / #{person.name}")
+end
+```
+
+Delete the first `name`, leaving the dot. **Find All References** on either
+`person` still finds both uses and the block parameter. **Go to Type Definition**
+opens `User` when the editor can check the receiver. Complete the expression
+before renaming the parameter.
+
 ## Finding references and renaming
 
 Use **Find All References** or **Rename Symbol** on a declaration or a use.
