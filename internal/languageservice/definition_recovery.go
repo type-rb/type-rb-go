@@ -35,7 +35,7 @@ func RecoverDefinition(request SemanticRequest, lookup func(string) (SemanticDoc
 	if !ok || item.Kind != token.Identifier {
 		return DefinitionInfo{}, false
 	}
-	if marker, _ := memberReceiver(request.Source, item.Span.Start.Offset); marker != "" {
+	if marker, _ := memberReceiver(request.Source, item.Span.Start.Offset); marker != "" || callArgumentLabel(request, tokens, item) != nil {
 		if checked, _, ok := checkedAt(request); ok {
 			return definitionInfo(checked), true
 		}

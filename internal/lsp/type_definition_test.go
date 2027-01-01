@@ -301,7 +301,37 @@ end
 			// A qualified member is not the same-named block binding.
 			changeCaller(4, strings.Replace(source, "writer.name", "member.writer.", 1))
 			check("member.writer.", "writer", "", 0, 0, "")
-			changeCaller(5, source)
+			// The receiver can also be in the string and the block outside it.
+			// A bare dot leaves no parsed string expression.
+			for i, field := range []string{"writer.na", "writer.", "writer.name"} {
+				line := `group.each { |writer| puts("📚 #{` + field + `} / #{writer.name}") }`
+				text := strings.Replace(source, `puts("📚 #{group.map { |writer| writer.name }[0]}")`, line, 1)
+				changeCaller(5+i, text)
+				if snapshot := server.currentSnapshot(); snapshot.HasErrors() != (field != "writer.name") {
+					t.Fatalf("%s: unexpected diagnostics: %v", field, snapshot.Diagnostics)
+				}
+				check("writer.", "writer", people, 0, 7, "User")
+				var want []location
+				for _, start := range []int{strings.Index(text, "writer|"), strings.Index(text, "writer."), strings.LastIndex(text, "writer.")} {
+					want = append(want, location{uri, offsetRange([]byte(text), start, start+len("writer"))})
+				}
+				for _, site := range want {
+					var got []location
+					raw := request("textDocument/references", referenceParams{doc, site.Range.Start, referenceContext{IncludeDeclaration: true}})
+					if err := json.Unmarshal(raw, &got); err != nil || !slices.Equal(got, want) {
+						t.Fatalf("%s: references at %+v: %s, want %+v", field, site, raw, want)
+					}
+				}
+				raw := request("textDocument/inlayHint", inlayHintParams{TextDocument: doc, Range: &rangeValue{End: positionAt([]byte(text), len(text))}})
+				if err := json.Unmarshal(raw, &hints); err != nil || !slices.Contains(hints, inlayHint{want[0].Range.End, ": Author", 1}) {
+					t.Errorf("%s: missing block hint: %s", field, raw)
+				}
+				rename := request("textDocument/rename", renameParams{doc, want[1].Range.Start, "reader"})
+				if (string(rename) == "null") != (field != "writer.name") {
+					t.Errorf("%s: unexpected rename: %s", field, rename)
+				}
+			}
+			changeCaller(8, source)
 
 			open(people, "\n\n"+helper)
 			check("entry.author", "author", people, 2, 7, "User")
