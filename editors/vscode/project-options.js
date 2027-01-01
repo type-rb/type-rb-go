@@ -81,10 +81,17 @@ function projectPaths(configPath, source) {
 	};
 }
 
-// This implementation builds go, ruby, and typescript. A trb project is
-// analyzed but not run here, and browser TypeScript has no process runtime.
+// Before the language server starts, assume the Go compiler's process modes.
 function modeRunnable(mode, typeScriptRuntime) {
 	return mode !== "trb" && (mode !== "typescript" || typeScriptRuntime !== "browser");
+}
+
+function isNativeCompiler(project) {
+	return project.client?.initializeResult?.serverInfo?.name === "TypeRB Native";
+}
+
+function projectRunnable(project) {
+	return project.mode === "trb" ? isNativeCompiler(project) : project.runnable;
 }
 
 function containsPath(root, filename) {
@@ -116,4 +123,4 @@ function excludeGeneratedProjects(projects) {
 	));
 }
 
-module.exports = { containsPath, excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths, stripJSONCComments };
+module.exports = { containsPath, excludeGeneratedProjects, isNativeCompiler, literalGlobPattern, modeRunnable, projectForPath, projectPaths, projectRunnable, stripJSONCComments };

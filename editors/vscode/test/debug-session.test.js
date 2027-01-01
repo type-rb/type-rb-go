@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const { PassThrough } = require("node:stream");
 const test = require("node:test");
 const { TypeRBDebugSession, TypeRBProcess, formatCommand } = require("../debug-session");
 
@@ -122,6 +123,25 @@ test("restarts a TypeRB process without terminating the debug session", async ()
 	assert.equal(runners[1].started, true);
 	assert.ok(messages.some((message) => message.type === "response" && message.command === "restart" && message.success));
 	assert.equal(messages.some((message) => message.event === "terminated"), false);
+});
+
+test("preserves partial UTF-8 characters separately on stdout and stderr", () => {
+	const child = new EventEmitter();
+	child.stdout = new PassThrough();
+	child.stderr = new PassThrough();
+	const runner = new TypeRBProcess({ command: "trb" }, { spawnProcess: () => child });
+	const output = { stdout: "", stderr: "" };
+	runner.on("output", (channel, text) => { output[channel] += text; });
+	runner.start();
+	const name = Buffer.from('{"name":"桁📚"}\n');
+	const warning = Buffer.from("確認\n");
+	for (let i = 0; i < name.length; i++) {
+		child.stdout.write(name.subarray(i, i + 1));
+		if (i + 1 < warning.length) child.stderr.write(warning.subarray(i, i + 1));
+	}
+	child.stdout.end();
+	child.stderr.end(warning.subarray(-1));
+	assert.deepEqual(output, { stdout: name.toString(), stderr: warning.toString() });
 });
 
 test("stops a TypeRB process tree and forwards output", async () => {

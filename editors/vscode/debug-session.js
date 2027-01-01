@@ -40,6 +40,8 @@ class TypeRBProcess extends EventEmitter {
 			}
 		);
 		this.child = child;
+		child.stdout?.setEncoding?.("utf8");
+		child.stderr?.setEncoding?.("utf8");
 		child.stdout?.on("data", (data) => this.emit("output", "stdout", data.toString()));
 		child.stderr?.on("data", (data) => this.emit("output", "stderr", data.toString()));
 		child.once("spawn", () => this.emit("started", child.pid));

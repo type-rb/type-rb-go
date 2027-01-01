@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
-const { excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths } = require("../project-options");
+const { excludeGeneratedProjects, literalGlobPattern, modeRunnable, projectForPath, projectPaths, projectRunnable } = require("../project-options");
 const { resolveReplOptions, resolveRunOptions, resolveServerOptions, resolveStandaloneDebugBuildOptions, runCodeLensTitle } = require("../server-options");
 const { transitionStandaloneClient } = require("../standalone-client-state");
 
@@ -38,7 +38,7 @@ test("registers the canonical TypeRB language, grammar, and debugger", async () 
 	assert.equal(manifest.contributes.grammars[0].scopeName, "source.trb");
 	assert.deepEqual(
 		manifest.contributes.commands.map((command) => command.command),
-		["typerb.startRepl", "typerb.restartLanguageServers", "typerb.runProject", "typerb.debugFile", "typerb.runTest", "typerb.debugTest", "typerb.stopProject"]
+		["typerb.startRepl", "typerb.restartLanguageServers", "typerb.runProject", "typerb.debugFile", "typerb.runTestFile", "typerb.runTest", "typerb.debugTest", "typerb.stopProject"]
 	);
 	assert.equal(manifest.contributes.configuration.properties["typerb.repl.path"].default, "");
 	assert.equal(manifest.contributes.debuggers[0].type, "typerb");
@@ -205,6 +205,7 @@ test("builds a standalone Go debug executable at the session-private path", () =
 			command: path.resolve("/workspace/bin/trb"),
 			args: [
 				"build",
+				"--mode", "go",
 				"--compile",
 				"--debug",
 				"--outfile",
@@ -282,10 +283,16 @@ test("derives independent project roots from JSONC configuration", () => {
 	assert.equal(projectForPath([api, web], "/workspace/shared/todo.trb"), undefined);
 });
 
-test("marks trb projects as non-runnable in this implementation", () => {
+test("runs trb projects only with a compiler providing that target", () => {
 	const project = projectPaths("/workspace/apps/native/trbconfig.jsonc", '{"mode":"trb"}');
 	assert.equal(project.runnable, false);
 	assert.equal(project.mode, "trb");
+	assert.equal(projectRunnable(project), false);
+	const client = { initializeResult: { serverInfo: { name: "TypeRB" } } };
+	assert.equal(projectRunnable({ ...project, client }), false);
+	client.initializeResult.serverInfo.name = "TypeRB Native";
+	assert.equal(projectRunnable({ ...project, client }), true);
+	assert.equal(projectRunnable({ ...project, mode: "typescript", client }), false);
 	assert.equal(modeRunnable("trb", "node"), false);
 	assert.equal(modeRunnable("go"), true);
 	assert.equal(modeRunnable("typescript", "browser"), false);
