@@ -1,0 +1,4 @@
+def main()
+	name := "Ada"
+	puts(name.upcase())
+end

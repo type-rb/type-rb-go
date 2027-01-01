@@ -572,6 +572,37 @@ end
 		}
 	});
 
+	test("uses the active folder's standalone mode for completion and the REPL", async () => {
+		const folder = vscode.workspace.workspaceFolders?.find((item) => item.name === "ruby");
+		assert.ok(folder);
+		const file = vscode.Uri.joinPath(folder.uri, "hello.trb");
+		const ruby = await vscode.workspace.openTextDocument(file);
+		const existing = new Set(vscode.window.terminals);
+		let terminal;
+		try {
+			await vscode.window.showTextDocument(ruby, { preview: false });
+			const mode = (uri) => vscode.workspace.getConfiguration("typerb", uri).get("standalone.mode");
+			assert.equal(mode(sourceURI), "go");
+			assert.equal(mode(file), "ruby");
+			const cursor = ruby.positionAt(ruby.getText().indexOf("name.upcase") + "name.upc".length);
+			await waitFor(async () => {
+				const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", file, cursor);
+				return result?.items.some((item) => (item.label.label ?? item.label) === "upcase");
+			}, "second folder member completion");
+			await vscode.commands.executeCommand("typerb.startRepl");
+			await waitFor(() => vscode.window.terminals.some((item) => !existing.has(item)), "second folder REPL");
+			terminal = vscode.window.terminals.find((item) => !existing.has(item));
+			assert.deepEqual(terminal.creationOptions.shellArgs, ["repl", "--mode", "ruby"]);
+			assert.equal(terminal.creationOptions.cwd, folder.uri.fsPath);
+			await terminal.processId;
+			terminal.sendText(":quit");
+			await waitFor(() => terminal.exitStatus?.code === 0, "second folder REPL exit");
+		} finally {
+			terminal?.dispose();
+			await vscode.window.showTextDocument(document, { preview: false });
+		}
+	});
+
 	test("runs the standalone file through the real debug adapter lifecycle", async () => {
 		const commands = await vscode.commands.getCommands(true);
 		assert.ok(commands.includes("workbench.debug.panel.action.clearReplAction"), "the supported VS Code host should expose Debug Console clearing");

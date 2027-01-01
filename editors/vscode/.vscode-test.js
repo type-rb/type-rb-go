@@ -4,7 +4,7 @@ const { defineConfig } = require("@vscode/test-cli");
 
 const common = {
 	files: "test/integration/**/*.test.js",
-	workspaceFolder: "test/fixtures/standalone",
+	workspaceFolder: "test/fixtures/editors.code-workspace",
 	extensionDevelopmentPath: ".",
 	mocha: {
 		ui: "tdd",

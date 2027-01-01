@@ -214,6 +214,7 @@
 			"properties": {
 				"typerb.server.path": {
 					"type": "string",
+					"scope": "resource",
 					"default": "trb",
 					"description": "Path to the trb executable used for language services. Relative paths are resolved from the workspace folder."
 				},
@@ -225,11 +226,13 @@
 				},
 				"typerb.server.config": {
 					"type": "string",
+					"scope": "resource",
 					"default": "",
 					"description": "Optional additional path to trbconfig.jsonc when automatic workspace discovery is not sufficient. Relative paths are resolved from the workspace folder."
 				},
 				"typerb.standalone.mode": {
 					"type": "string",
+					"scope": "resource",
 					"enum": [
 						"go",
 						"ruby",
@@ -241,6 +244,7 @@
 				},
 				"typerb.standalone.typescript.runtime": {
 					"type": "string",
+					"scope": "resource",
 					"enum": [
 						"node",
 						"bun"
@@ -250,6 +254,7 @@
 				},
 				"typerb.debug.go.path": {
 					"type": "string",
+					"scope": "resource",
 					"default": "dlv",
 					"description": "Path to the Delve executable used for source debugging in mode: go."
 				}
