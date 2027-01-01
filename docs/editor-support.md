@@ -163,6 +163,11 @@ the command on `entry` or `post` opens the declared result type of `post`.
 On `entry.author`, place the cursor on `author` to open the field's type.
 **Go to Definition** on the same field still opens the field declaration.
 
+You can also follow the checked parts of an unfinished call. For example,
+while typing `puts(item.author.na`, go to the type of `item` or `author`.
+The editor keeps the syntax error and leaves the unknown member `na`
+unresolved. Finish the call before using Rename Symbol.
+
 The server follows checked identities across files and import aliases.
 It returns no location for built-in types such as `String`, for a union
 without a single declaration, or while project errors prevent a fresh

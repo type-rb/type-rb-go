@@ -11,7 +11,6 @@ import (
 	"github.com/type-rb/type-rb-go/internal/diagnostic"
 	"github.com/type-rb/type-rb-go/internal/ir"
 	"github.com/type-rb/type-rb-go/internal/nativepackage"
-	"github.com/type-rb/type-rb-go/internal/parser"
 	"github.com/type-rb/type-rb-go/internal/resolver"
 	"github.com/type-rb/type-rb-go/internal/schemalock"
 )
@@ -19,9 +18,9 @@ import (
 func TestAnalyzerReusesOnlyCompilerIdenticalParsedUnits(t *testing.T) {
 	analyzer := NewAnalyzer()
 	parseCalls := 0
-	analyzer.parse = func(source []byte) (*ast.Program, []diagnostic.Diagnostic) {
+	analyzer.parse = func(source SourceUnit) (*ast.Program, []diagnostic.Diagnostic) {
 		parseCalls++
-		return parser.Parse(source)
+		return parseSourceUnit(source)
 	}
 	sources := []SourceUnit{
 		{Filename: "/project/src/alpha.trb", ModulePath: "alpha", Package: "main", Source: []byte("def alpha(): Integer\n\treturn 1\nend\n")},
@@ -104,9 +103,9 @@ func TestAnalyzerReusesEquivalentNativePackageCatalog(t *testing.T) {
 func TestAnalyzerReusesNormalizedSyntaxDiagnostics(t *testing.T) {
 	analyzer := NewAnalyzer()
 	parseCalls := 0
-	analyzer.parse = func(source []byte) (*ast.Program, []diagnostic.Diagnostic) {
+	analyzer.parse = func(source SourceUnit) (*ast.Program, []diagnostic.Diagnostic) {
 		parseCalls++
-		return parser.Parse(source)
+		return parseSourceUnit(source)
 	}
 	sources := []SourceUnit{{
 		Filename: "/project/src/broken.trb", ModulePath: "broken", Package: "main", Source: []byte("def broken(\n"),

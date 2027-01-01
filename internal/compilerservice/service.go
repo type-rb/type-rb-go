@@ -264,8 +264,8 @@ func (s *Service) AnalyzeOnce() (result Snapshot, current bool) {
 		stale = false
 	} else {
 		navigation = make(map[string]languageservice.Context)
-		if len(project.Modules) == 0 {
-			project = interpolationNavigation(units, options, diagnostics)
+		if recovered := memberNavigation(units, options, diagnostics); len(recovered.Modules) > 0 {
+			project = recovered
 		}
 		indexCheckedSources(navigation, project, units)
 		removeConflictingImportRoots(sources)

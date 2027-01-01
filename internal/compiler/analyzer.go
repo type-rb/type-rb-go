@@ -24,7 +24,7 @@ type Analyzer struct {
 	mu         sync.Mutex
 	cache      map[parseCacheIdentity]parseCacheEntry
 	state      *projectAnalysis
-	parse      func([]byte) (*ast.Program, []diagnostic.Diagnostic)
+	parse      func(SourceUnit) (*ast.Program, []diagnostic.Diagnostic)
 	check      func(*ast.Program, resolver.Result, checker.Options) (checker.Result, []diagnostic.Diagnostic)
 }
 
@@ -52,7 +52,7 @@ type parseOptions struct {
 func NewAnalyzer() *Analyzer {
 	return &Analyzer{
 		cache: map[parseCacheIdentity]parseCacheEntry{},
-		parse: parser.Parse,
+		parse: parseSourceUnit,
 		check: checker.CheckWithOptions,
 	}
 }
@@ -92,6 +92,28 @@ func (a *Analyzer) AnalyzeCheckedProject(sources []SourceUnit, options Options) 
 	return CheckedProject{Artifacts: analysis.artifacts, Modules: analysis.checkedPrograms}, nil
 }
 
+// CheckIncompleteCall isolates a single recovered syntax tree from the live
+// analyzer. Only locations from the temporary check are used for navigation.
+func CheckIncompleteCall(sources []SourceUnit, options Options, unit SourceUnit) CheckedProject {
+	program := parser.ParseIncompleteCall(sourceUnitContents(unit))
+	if program == nil {
+		return CheckedProject{}
+	}
+	analyzer := NewAnalyzer()
+	analyzer.parse = func(source SourceUnit) (*ast.Program, []diagnostic.Diagnostic) {
+		if equalParsedUnit(source, unit) {
+			return program, nil
+		}
+		return parseSourceUnit(source)
+	}
+	project, _ := analyzer.AnalyzeCheckedProject(sources, options)
+	return CheckedProject{Modules: project.Modules}
+}
+
+func parseSourceUnit(unit SourceUnit) (*ast.Program, []diagnostic.Diagnostic) {
+	return parser.Parse(sourceUnitContents(unit))
+}
+
 func (a *Analyzer) checkProgram(program *ast.Program, resolution resolver.Result, options checker.Options) (checker.Result, []diagnostic.Diagnostic) {
 	a.mu.Lock()
 	if a.check == nil {
@@ -115,7 +137,7 @@ func (a *Analyzer) parseUnit(unit SourceUnit, options Options, initial bool) (*a
 		a.cache = map[parseCacheIdentity]parseCacheEntry{}
 	}
 	if a.parse == nil {
-		a.parse = parser.Parse
+		a.parse = parseSourceUnit
 	}
 	cached, exists := a.cache[identity]
 	if exists && equalParsedUnit(cached.unit, unit) && cached.options == configured {
@@ -127,7 +149,7 @@ func (a *Analyzer) parseUnit(unit SourceUnit, options Options, initial bool) (*a
 	parse := a.parse
 	a.mu.Unlock()
 
-	program, diagnostics := parse(sourceUnitContents(unit))
+	program, diagnostics := parse(unit)
 	configureProgram(program, options, unit.ModulePath, unit.Package)
 	program.CompilerGeneratedStart = compilerGeneratedStart(unit)
 	normalizeRubyNativeParameterSyntax(program, options.Mode, aliases)

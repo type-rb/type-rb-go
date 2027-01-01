@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/type-rb/type-rb-go/internal/compiler"
+	"github.com/type-rb/type-rb-go/internal/diagnostic"
 )
 
 func TestServerTypeDefinition(t *testing.T) {
@@ -269,8 +270,10 @@ end
 
 			// The current project still knows the array element type while
 			// the imported field is being completed inside an interpolation.
-			changeCaller := func(version int, text string) {
+			version := 1
+			changeCaller := func(text string) {
 				t.Helper()
+				version++
 				active = text
 				if err := server.change(didChangeParams{
 					TextDocument:   versionedTextDocumentIdentifier{URI: uri, Version: version},
@@ -279,9 +282,9 @@ end
 					t.Fatal(err)
 				}
 			}
-			for i, field := range []string{"writer.na", "writer."} {
+			for _, field := range []string{"writer.na", "writer."} {
 				partial := strings.Replace(source, "writer.name", field, 1)
-				changeCaller(i+2, partial)
+				changeCaller(partial)
 				at := strings.Index(partial, field)
 				check(field, "writer", people, 0, 7, "User")
 				query.Position = positionAt([]byte(partial), at+1)
@@ -299,14 +302,14 @@ end
 				}
 			}
 			// A qualified member is not the same-named block binding.
-			changeCaller(4, strings.Replace(source, "writer.name", "member.writer.", 1))
+			changeCaller(strings.Replace(source, "writer.name", "member.writer.", 1))
 			check("member.writer.", "writer", "", 0, 0, "")
 			// The receiver can also be in the string and the block outside it.
 			// A bare dot leaves no parsed string expression.
-			for i, field := range []string{"writer.na", "writer.", "writer.name"} {
+			for _, field := range []string{"writer.na", "writer.", "writer.name"} {
 				line := `group.each { |writer| puts("📚 #{` + field + `} / #{writer.name}") }`
 				text := strings.Replace(source, `puts("📚 #{group.map { |writer| writer.name }[0]}")`, line, 1)
-				changeCaller(5+i, text)
+				changeCaller(text)
 				if snapshot := server.currentSnapshot(); snapshot.HasErrors() != (field != "writer.name") {
 					t.Fatalf("%s: unexpected diagnostics: %v", field, snapshot.Diagnostics)
 				}
@@ -331,16 +334,65 @@ end
 					t.Errorf("%s: unexpected rename: %s", field, rename)
 				}
 			}
-			changeCaller(8, source)
+			// Keep the checked part of a chain while editing an argument.
+			// The local Post and the aliased field type have distinct targets.
+			for _, edit := range []struct {
+				call string
+				code diagnostic.Code
+			}{
+				{"puts(item.author.name)", ""},
+				{"puts(item.author.na)", diagnostic.TypeError},
+				{"puts(item.author.na", diagnostic.SyntaxError},
+				{"puts(item.author.na # )", diagnostic.SyntaxError},
+				{"puts(item.author.", diagnostic.SyntaxError},
+				{"puts(item.author.)", diagnostic.TypeError},
+				{"puts( item.author. )", diagnostic.TypeError},
+				{"puts(item.author. # field\n\t\t)", diagnostic.TypeError},
+				{"puts(\n\t\t\titem.author.na", diagnostic.SyntaxError},
+				{"puts((item.author.na", diagnostic.SyntaxError},
+				{`puts("📚 #{item.author.na}"`, diagnostic.SyntaxError},
+				{"puts(item.author.name", diagnostic.SyntaxError},
+				{"puts(item.author.name)", ""},
+			} {
+				call := edit.call
+				text := strings.Replace(source, "puts(item.author.name)", call, 1)
+				changeCaller(text)
+				snapshot := server.currentSnapshot()
+				if edit.code == "" && snapshot.HasErrors() || edit.code != "" && !slices.ContainsFunc(snapshot.Diagnostics, func(d diagnostic.Diagnostic) bool {
+					return d.Code == edit.code && d.Severity == diagnostic.Error
+				}) {
+					t.Fatalf("%s: expected %q, got %v", call, edit.code, snapshot.Diagnostics)
+				}
+				check(call, "item", entry, 6, 7, "Post")
+				check(call, "author", people, 0, 7, "User")
+				check("user.id", "user", entry, 2, 7, "User")
+				if strings.Contains(call, ".na") && !strings.Contains(call, ".name") {
+					check(call, "na", "", 0, 0, "")
+					query.Position = positionAt([]byte(text), strings.Index(text, "item.author.na")+len("item.author.n"))
+					if got := request("textDocument/definition", query); string(got) != "null" {
+						t.Errorf("%s: incomplete field resolved to %s", call, got)
+					}
+				}
+				if edit.code != "" {
+					at := positionAt([]byte(text), strings.Index(text, "item.author")+1)
+					if got := request("textDocument/rename", renameParams{doc, at, "other"}); string(got) != "null" {
+						t.Errorf("%s: unexpected rename: %s", call, got)
+					}
+				}
+			}
 
 			open(people, "\n\n"+helper)
 			check("entry.author", "author", people, 2, 7, "User")
+			changeCaller(strings.Replace(source, "item.author.name)", "item.author.na", 1))
+			check("item.author", "author", people, 2, 7, "User")
 			if err := server.change(didChangeParams{
 				TextDocument:   versionedTextDocumentIdentifier{URI: uriFromPath(people), Version: 2},
 				ContentChanges: []contentChange{{Text: "record User\n"}},
 			}); err != nil {
 				t.Fatal(err)
 			}
+			check("item.author", "author", "", 0, 0, "")
+			changeCaller(source)
 			check("entry.author", "author", "", 0, 0, "")
 		})
 	}
