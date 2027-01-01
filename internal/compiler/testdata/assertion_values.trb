@@ -225,6 +225,12 @@ describe("Values") do
 		value: Boolean? := true
 		expect(value).to_be_nil()
 	end
+	test("branch equality") do
+		yes := [1].size() == 1
+		x: Any := yes ? 1 : 0.5
+		i: Any := 1
+		expect(x).to_equal(i)
+	end
 	test("continued") do
 		expect(1).to_equal(1)
 	end

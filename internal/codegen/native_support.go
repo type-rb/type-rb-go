@@ -20,17 +20,21 @@ func nativeSupport(programs []*ir.Program) ([]SupportFile, map[string]string) {
 	if len(programs) == 0 || programs[0].Mode != "go" {
 		return nil, nil
 	}
+	usesJSONWire := func(name string) bool {
+		switch name {
+		case "trb.internal.json.stringify", "trb.internal.json.parse", "trb.internal.json.parse_jsonc":
+			return true
+		}
+		return false
+	}
 	var locks, json bool
 	plan := effectplan.Analyze(programs, effectplan.Options{Intrinsic: func(name string) bool {
-		return name == "trb.std.dir.try_lock" || name == "trb.internal.json.stringify"
+		return name == "trb.std.dir.try_lock" || usesJSONWire(name)
 	}})
 	for call := range plan.Calls {
-		switch anchoredIntrinsic(call.Callee) {
-		case "trb.std.dir.try_lock":
-			locks = true
-		case "trb.internal.json.stringify":
-			json = true
-		}
+		name := anchoredIntrinsic(call.Callee)
+		locks = locks || name == "trb.std.dir.try_lock"
+		json = json || usesJSONWire(name)
 	}
 	var files []SupportFile
 	if json {

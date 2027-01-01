@@ -1746,23 +1746,35 @@ func portableLog(value, operation string) string {
 	return "->(value) { if value < 0; Float::NAN; elsif value.zero?; -Float::INFINITY; else; Math." + operation + "(value); end }.call(" + value + ")"
 }
 
-// Keep Array#inspect for arrays whose elements never need Float conversion.
-func mayContainFloat(t types.Type) bool {
+// Keep Array#inspect for arrays whose elements need no portable formatting.
+func needsElementFormatting(t types.Type) bool {
 	if t.Kind == types.Array || t.Kind == types.Union {
 		for _, item := range t.Args {
-			if mayContainFloat(item) {
+			if needsElementFormatting(item) {
 				return true
 			}
 		}
 		return len(t.Args) == 0
 	}
-	return t.Kind == types.Float || t.Kind == types.Any || t.TypeParameter
+	return t.Kind == types.Float || t.Kind == types.String || t.Kind == types.StringLiteral || t.Kind == types.Any || t.TypeParameter
 }
 
 func (g *generator) outputRuntimeSupport() {
 	// Track the current path by identity, so repeated siblings print in full.
 	g.b.WriteString(`def __trb_output_text(value, active = nil)
   return ` + portableFloatString("value") + ` if value.is_a?(::Float)
+  if active && value.is_a?(::String)
+    text = value.gsub(/["\\\u0000-\u001f\u007f-\u00a0\u200b\ufeff\u2028\u2029]|#(?=\{)/) do |c|
+      case c
+      when "\n" then '\n'
+      when "\r" then '\r'
+      when "\t" then '\t'
+      when '"', "\\", "#" then "\\" + c
+      else "\\u%04x" % c.ord
+      end
+    end
+    return '"' + text + '"'
+  end
   unless value.is_a?(::Array)
     return (active || value.nil?) ? value.inspect : value
   end
@@ -1823,7 +1835,14 @@ func rubyParseWithShape(argument string, comments bool, shape string) string {
 	    fields = {}
 	    members = target.is_a?(Hash) ? target : nil
 	    element = members&.[](:hash)
-	    value.each do |key, item|
+	    keys = value.keys
+	    if keys.all?(&:ascii_only?)
+	      keys.sort!
+	    else
+	      keys.sort_by! { |key| key.encode(Encoding::UTF_16BE) }
+	    end
+	    keys.each do |key|
+	      item = value.fetch(key)
 	      escaped = key.match?(%r{[~/]}) ? key.gsub("~", "~0").gsub("/", "~1") : key
 	      child = element || members&.[](key)
 	      fields[key] = convert.call(item, path + "/" + escaped, child)
@@ -1836,7 +1855,7 @@ func rubyParseWithShape(argument string, comments bool, shape string) string {
 	}`
 	syntaxError := errorValue("Syntax", "error.message", `""`, "line", "column")
 	genericError := errorValue("Syntax", "error.message", `""`, "nil", "nil")
-	return "->(source) { begin; require \"json\"; " + strip + convert + "; raw = JSON.parse(source); outcome = catch(:__trb_json_error) { [:ok, convert.call(raw, \"\", " + shape + ")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(outcome[1]); end; rescue JSON::ParserError => error; line_match = error.message.match(/line (\\d+)/); column_match = error.message.match(/column (\\d+)/); line = line_match && line_match[1].to_i; column = column_match && column_match[1].to_i; Result::Err.new(" + syntaxError + "); rescue StandardError => error; Result::Err.new(" + genericError + "); end }.call(" + argument + ")"
+	return "->(source) { begin; require \"json\"; " + strip + convert + "; raw = JSON.parse(source, allow_duplicate_key: true); outcome = catch(:__trb_json_error) { [:ok, convert.call(raw, \"\", " + shape + ")] }; if outcome[0] == :error; Result::Err.new(outcome[1]); else; Result::Ok.new(outcome[1]); end; rescue JSON::ParserError => error; line_match = error.message.match(/line (\\d+)/); column_match = error.message.match(/column (\\d+)/); line = line_match && line_match[1].to_i; column = column_match && column_match[1].to_i; Result::Err.new(" + syntaxError + "); rescue StandardError => error; Result::Err.new(" + genericError + "); end }.call(" + argument + ")"
 }
 
 func rubyJSONStringify(argument string) string {

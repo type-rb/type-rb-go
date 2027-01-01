@@ -595,6 +595,18 @@ func (g *generator) tsWebContextFetch(call *ir.Call, arguments []string) string 
 
 // T and Any have no numeric tag at runtime. A fractional number must
 // be a Float, but an integral number may also be an Integer.
+func quotedElement(value string) string {
+	return `('"' + ` + value + `.replace(/["\\\x00-\x1f\x7f-\xa0\u200b\ufeff\u2028\u2029]|#(?=\{)/g, (c: string) => {
+    switch (c) {
+      case "\n": return "\\n";
+      case "\r": return "\\r";
+      case "\t": return "\\t";
+      case '"': case "\\": case "#": return "\\" + c;
+      default: return "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0");
+    }
+  }) + '"')`
+}
+
 func dynamicOutput(value string) string {
 	return `((value: unknown) => {
   if (value == null) return "nil";
@@ -605,7 +617,7 @@ func dynamicOutput(value string) string {
   function format(item: unknown): string {
     if (item == null) return "nil";
     if (typeof item === "number") return numberText(item);
-    if (!Array.isArray(item)) return typeof item === "string" ? JSON.stringify(item) : String(item);
+    if (!Array.isArray(item)) return typeof item === "string" ? ` + quotedElement("item") + ` : String(item);
     if (active.has(item)) return "[...]";
     active.add(item);
     const text = "[" + item.map(format).join(", ") + "]";
@@ -641,7 +653,7 @@ func unionOutput(value string, alternatives []types.Type, element bool) string {
 	}
 	result := "value"
 	if element {
-		result = `typeof value === "string" ? JSON.stringify(value) : String(value)`
+		result = `typeof value === "string" ? ` + quotedElement("value") + ` : String(value)`
 	}
 	// Both numeric kinds become number. Keep the default spelling when
 	// both are possible at this depth.
@@ -667,7 +679,7 @@ func (g *generator) portableArrayString(value string, typ types.Type) string {
 	element := "String(item)"
 	switch elementType.Kind {
 	case types.String, types.StringLiteral:
-		element = "JSON.stringify(item)"
+		element = quotedElement("item")
 	case types.Float:
 		element = portableFloatString("item")
 	case types.Array:

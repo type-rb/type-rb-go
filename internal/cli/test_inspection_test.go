@@ -127,18 +127,18 @@ func TestAssertionValuesUseAuthoredNamesAcrossBackends(t *testing.T) {
 					}
 					failures++
 				case "test_passed":
-					if event.Name != "Values / continued" && event.Name != "Values / optional flags" {
+					if event.Name != "Values / continued" && event.Name != "Values / optional flags" && event.Name != "Values / branch equality" {
 						t.Errorf("unexpected pass: %+v", event)
 					}
 					passes++
 				case "test_summary":
-					if event.Total != len(expected)+2 || event.Failed != len(expected) {
+					if event.Total != len(expected)+3 || event.Failed != len(expected) {
 						t.Errorf("summary: %+v", event)
 					}
 					summaries++
 				}
 			}
-			if failures != len(expected) || passes != 2 || summaries != 1 {
+			if failures != len(expected) || passes != 3 || summaries != 1 {
 				t.Fatalf("events=%d failures,%d passes,%d summaries\n%s\n%s", failures, passes, summaries, stdout.String(), stderr.String())
 			}
 		})
