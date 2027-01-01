@@ -14,6 +14,7 @@ import (
 	"github.com/type-rb/type-rb-go/internal/packageextensionhost"
 	"github.com/type-rb/type-rb-go/internal/parser"
 	"github.com/type-rb/type-rb-go/internal/schemalock"
+	"github.com/type-rb/type-rb-go/internal/token"
 	"github.com/type-rb/type-rb-go/internal/types"
 )
 
@@ -472,7 +473,7 @@ func TestModelDeclarationsArePortableAcrossModes(t *testing.T) {
 	}
 }
 
-func TestORMDeclarationInputPreservesASTDiscoverySemantics(t *testing.T) {
+func TestORMDeclarationCatalogMatchesRuntimeManifest(t *testing.T) {
 	root, options := sqliteAssociationFixture(t, true)
 	program, diagnostics := parser.Parse([]byte(`import { Model, belongs_to, has_many } from trb/orm
 
@@ -494,7 +495,7 @@ end
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := discoverModels([]*ast.Program{program}, schema, nil)
+	manifest, err := Analyze([]*ast.Program{program}, root, options, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +511,7 @@ end
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(declarationsForModels(got, schema.Adapter), declarationsForModels(want, schema.Adapter)) {
+	if !reflect.DeepEqual(declarationsForModels(got, schema.Adapter), declarationsForModels(manifest.Models, schema.Adapter)) {
 		t.Fatal("data-only ORM discovery changed declaration catalog semantics")
 	}
 }
@@ -777,13 +778,8 @@ func TestSQLiteAssociationsUseDeclaredForeignKeys(t *testing.T) {
 	if product.SourceModule != program.ModulePath || category.SourceModule != program.ModulePath {
 		t.Fatalf("ORM project declarations lost their source modules: Product=%q Category=%q", product.SourceModule, category.SourceModule)
 	}
-	if len(catalog.FunctionArgumentReferenceRules) != 6 {
-		t.Fatalf("association reference rules=%#v, want two owners by three functions", catalog.FunctionArgumentReferenceRules)
-	}
-	for _, rule := range catalog.FunctionArgumentReferenceRules {
-		if rule.Package != PackageName || rule.Argument != 0 || rule.Owner.ModulePath != program.ModulePath || len(rule.Targets) != 2 || rule.Targets[0].Name != "Category" || rule.Targets[1].Name != "Product" {
-			t.Fatalf("unexpected association reference rule: %#v", rule)
-		}
+	if len(catalog.FunctionArgumentReferenceRules) != 0 {
+		t.Fatal("association directives must use the module's ordinary bindings")
 	}
 	if len(catalog.ClassBodyDeclarationRules) != 8 {
 		t.Fatalf("class-body declaration rules=%#v, want two owners by four functions", catalog.ClassBodyDeclarationRules)
@@ -1097,8 +1093,8 @@ func TestCaptureAssociationScopesUsesScopedManifestEntry(t *testing.T) {
 		Name:       "Category",
 		ModulePath: "main",
 		Associations: []Association{
-			{Name: "active_products", Kind: HasMany, TargetModel: "Product", Scoped: true},
-			{Name: "archived_products", Kind: HasMany, TargetModel: "Product", Scoped: true},
+			{Name: "active_products", Kind: HasMany, TargetModel: "Product", Scoped: true, scopeOffset: 17},
+			{Name: "archived_products", Kind: HasMany, TargetModel: "Product", Scoped: true, scopeOffset: 42},
 			{Name: "products", Kind: HasMany, TargetModel: "Product"},
 		},
 	}}}
@@ -1108,7 +1104,7 @@ func TestCaptureAssociationScopesUsesScopedManifestEntry(t *testing.T) {
 			&ir.ExpressionStatement{Expression: &ir.Call{
 				Callee: &ir.Identifier{Name: "has_many"},
 				Arguments: []ir.CallArgument{
-					{Value: &ir.Identifier{Name: "Product"}},
+					{Value: &ir.Identifier{Name: "Item", ExprBase: ir.ExprBase{Base: ir.Base{Span: token.Span{Start: token.Position{Offset: 17}}}}}},
 					{Value: &ir.Symbol{Name: "active_products"}},
 				},
 				Block: activeScope,
@@ -1116,7 +1112,7 @@ func TestCaptureAssociationScopesUsesScopedManifestEntry(t *testing.T) {
 			&ir.ExpressionStatement{Expression: &ir.Call{
 				Callee: &ir.Identifier{Name: "has_many"},
 				Arguments: []ir.CallArgument{
-					{Value: &ir.Identifier{Name: "Product"}},
+					{Value: &ir.Identifier{Name: "Item", ExprBase: ir.ExprBase{Base: ir.Base{Span: token.Span{Start: token.Position{Offset: 42}}}}}},
 					{Value: &ir.Symbol{Name: "archived_products"}},
 				},
 				Block: archivedScope,

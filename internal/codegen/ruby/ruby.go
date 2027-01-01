@@ -298,6 +298,11 @@ func (g *generator) statement(statement ir.Statement) {
 		g.testClassView(n, fields)
 		g.indent--
 		g.line("end", "")
+		if deferred {
+			if model, ok := g.orm.Model(n.Name); ok && model.ModulePath == g.modulePath {
+				g.ormRegisterModel(model)
+			}
+		}
 	case *ir.Record:
 		name := g.declarationName(n.Name, n.Declaration)
 		fields := []*ir.RecordField{}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/ir"
+	"github.com/type-rb/type-rb-go/internal/packageextensionhost"
 	"github.com/type-rb/type-rb-go/internal/stringliteral"
 	"github.com/type-rb/type-rb-go/internal/types"
 )
@@ -131,6 +132,7 @@ type Association struct {
 	Dependent           DependentAction
 	Scoped              bool
 	Scope               *ir.Block
+	scopeOffset         int
 	Preloadable         bool
 	CardinalityVerified bool
 }
@@ -279,7 +281,12 @@ func Analyze(programs []*ast.Program, projectRoot string, options map[string][]b
 	if err != nil {
 		return nil, err
 	}
-	models, err := discoverModels(programs, schema, packageAliasesByModule)
+	// Use the same resolved declaration identities as the type provider.
+	project, err := packageextensionhost.ExportProjectDeclarationInput(PackageName, programs, packageextensionhost.ProjectDeclarationInputOptions{PackageAliasesByModule: packageAliasesByModule})
+	if err != nil {
+		return nil, err
+	}
+	models, err := discoverDeclarationModels(project, schema)
 	if err != nil {
 		return nil, err
 	}
@@ -601,11 +608,7 @@ func (m *Manifest) augmentProgram(program *ir.Program, entrypoint bool) {
 	}
 }
 
-// Association targets are compiler-resolved declarations rather than runtime
-// source expressions. Loading every model from the runnable root lets Ruby and
-// TypeScript register the manifest in source-import order without adding
-// initialization edges between model modules. Go resolves associations inside
-// each generated model-group package and needs no registration bootstrap.
+// The entrypoint must load every model module for runtime registration.
 func (m *Manifest) ensureModelRuntimeImports(program *ir.Program) {
 	loaded := map[string]*ir.Import{}
 	for _, statement := range program.Statements {
@@ -664,45 +667,18 @@ func (m *Manifest) captureAssociationScopes(program *ir.Program) {
 			if !ok || call.Block == nil {
 				continue
 			}
-			callee, ok := call.Callee.(*ir.Identifier)
-			if !ok || callee.Name != string(BelongsTo) && callee.Name != string(HasMany) && callee.Name != string(HasOne) || len(call.Arguments) == 0 {
+			// Bind the checked block to its own directive, even when several
+			// associations refer to the same class through an import alias.
+			if len(call.Arguments) == 0 {
 				continue
 			}
-			target, ok := call.Arguments[0].Value.(*ir.Identifier)
-			if !ok {
-				continue
-			}
-			name := ""
-			for index, argument := range call.Arguments[1:] {
-				if argument.Name == "name" || index == 0 {
-					if explicit, ok := irStaticName(argument.Value); ok {
-						name = explicit
-					}
+			offset := call.Arguments[0].Value.SourceSpan().Start.Offset
+			for i := range m.Models[modelIndex].Associations {
+				association := &m.Models[modelIndex].Associations[i]
+				if association.Scoped && association.scopeOffset == offset {
+					association.Scope = call.Block
+					break
 				}
-			}
-			if name == "" {
-				if callee.Name == string(HasMany) {
-					if targetModel, exists := m.Model(target.Name); exists {
-						name = targetModel.Table
-					}
-				} else {
-					name = modelBaseName(target.Name)
-				}
-			}
-			candidates := make([]*Association, 0, 1)
-			for associationIndex := range m.Models[modelIndex].Associations {
-				association := &m.Models[modelIndex].Associations[associationIndex]
-				if association.Scoped && association.TargetModel == target.Name && string(association.Kind) == callee.Name {
-					candidates = append(candidates, association)
-					if association.Name == name {
-						association.Scope = call.Block
-						candidates = nil
-						break
-					}
-				}
-			}
-			if len(candidates) == 1 {
-				candidates[0].Scope = call.Block
 			}
 		}
 	}

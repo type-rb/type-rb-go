@@ -443,12 +443,9 @@ Go, Ruby, and TypeScript; TypeScript server applications currently select Bun.
 It reads SQLite, PostgreSQL, or MySQL schema metadata directly and exposes typed
 models, immutable queries, associations and preload, aggregates, transactions,
 batching, writes, conflict handling, and destroy lifecycles.
-Each source directory is an ORM model group: separate model files can declare
-typed direct and through associations without mutual imports, while ordinary
-model references still require explicit imports. Cross-group object navigation
-is a located project diagnostic; foreign-key based repository queries remain
-available across the boundary. Runnable roots bootstrap Ruby and TypeScript
-model registration without adding cyclic imports between model modules.
+Model associations use ordinary imports across directories. Mutual imports,
+aliases and self-references work for direct and through associations. A model
+module must not import the runnable entrypoint directly or transitively.
 String- and Integer-backed enum columns preserve nominal enum types throughout
 queries and writes, while ordinary enums use a checked lower-snake-case storage
 convention. Unknown stored values become structured invalid-data errors.

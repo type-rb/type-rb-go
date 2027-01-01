@@ -47,7 +47,14 @@ func (g *generator) ormModelRuntime(model ormintegration.Model) {
 	for _, column := range model.Columns {
 		g.line("type " + model.GroupType(column) + " = __trbOrm.TrbOrmGroupedQuery;")
 	}
-	g.line("__trbOrm.registerModel(" + g.ormModelDescriptor(model) + ", " + model.Name + ");")
+	// In a cycle the class is assigned by its preparation action.
+	if len(g.initializationActions) == 0 {
+		g.line(g.ormRegistration(model))
+	}
+}
+
+func (g *generator) ormRegistration(model ormintegration.Model) string {
+	return "__trbOrm.registerModel(" + g.ormModelDescriptor(model) + ", " + model.Name + ");"
 }
 
 func (g *generator) ormModelDescriptor(model ormintegration.Model) string {

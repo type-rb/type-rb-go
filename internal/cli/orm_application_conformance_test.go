@@ -47,11 +47,8 @@ func TestRunORMApplicationConformanceAcrossBackendsAndDatabases(t *testing.T) {
 					if err := config.Save(); err != nil {
 						t.Fatal(err)
 					}
-					if err := os.MkdirAll(config.SourcePath(), 0o755); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(filepath.Join(config.SourcePath(), "main.trb"), []byte(ormApplicationConformanceSource), 0o644); err != nil {
-						t.Fatal(err)
+					for name, source := range ormApplicationFiles {
+						writeTRBModeFile(t, filepath.Join(config.SourcePath(), name), source)
 					}
 
 					var stdout, stderr bytes.Buffer
@@ -119,7 +116,7 @@ def main()
 	return
 end
 `,
-				"models/category.trb": `import { WebConformanceState } from models/product
+				"models/category.trb": `import { WebConformanceProduct, WebConformanceState } from models/product
 import { Model, enum_column, has_many } from trb/orm
 
 class WebConformanceCategory < Model
@@ -127,7 +124,8 @@ class WebConformanceCategory < Model
 	has_many(WebConformanceProduct, foreign_key: :category_id)
 end
 `,
-				"models/product.trb": `import { Model, belongs_to } from trb/orm
+				"models/product.trb": `import { WebConformanceCategory } from models/category
+import { Model, belongs_to } from trb/orm
 
 enum WebConformanceState
 	Active
@@ -245,39 +243,67 @@ func prepareORMApplicationConformanceSchema(t *testing.T, driver, databaseSource
 	}
 }
 
-const ormApplicationConformanceSource = `import { Database, DbErrorKind, DbResult, Model, belongs_to, has_many, has_one } from trb/orm
+var ormApplicationFiles = map[string]string{
+	"catalog/category.trb": `import { TrbConformanceProduct as Item } from stock/product
+import { Model, has_many } from trb/orm
 
 class TrbConformanceCategory < Model
-	has_many(TrbConformanceProduct, foreign_key: :category_id, dependent: :delete)
-	has_many(TrbConformanceProduct, name: :active_products, foreign_key: :category_id) do |products|
+	has_many(Item, foreign_key: :category_id, dependent: :delete)
+	has_many(Item, name: :active_products, foreign_key: :category_id) do |products|
 		products.where(active: true).order(id: :asc)
 	end
 end
+`,
+	"stock/product.trb": `import { TrbConformanceCategory as Owner } from catalog/category
+import { Model, belongs_to } from trb/orm
 
 class TrbConformanceProduct < Model
-	belongs_to(TrbConformanceCategory, name: :category, foreign_key: :category_id)
+	belongs_to(Owner, name: :category, foreign_key: :category_id)
 end
+`,
+	"people/user.trb": `import { TrbConformanceMembership } from teams/membership
+import { TrbConformanceProfile } from people/profile
+import { TrbConformanceProject as Workspace } from teams/project
+import { Model, has_many, has_one } from trb/orm
 
 class TrbConformanceUser < Model
 	has_many(TrbConformanceMembership, foreign_key: :user_id)
-	has_many(TrbConformanceProject, through: :trb_conformance_memberships, source: :trb_conformance_project) do |projects|
+	has_many(Workspace, through: :trb_conformance_memberships, source: :trb_conformance_project) do |projects|
 		projects.where(name: "TypeRB").order(id: :asc)
 	end
 	has_one(TrbConformanceProfile, name: :profile, foreign_key: :user_id, inverse: :user)
 end
+`,
+	"people/profile.trb": `import { TrbConformanceUser } from people/user
+import { Model, belongs_to } from trb/orm
 
 class TrbConformanceProfile < Model
 	belongs_to(TrbConformanceUser, name: :user, foreign_key: :user_id, inverse: :profile)
 end
+`,
+	"teams/project.trb": `import { TrbConformanceMembership } from teams/membership
+import { Model, has_many } from trb/orm
 
 class TrbConformanceProject < Model
 	has_many(TrbConformanceMembership, foreign_key: :project_id)
 end
+`,
+	"teams/membership.trb": `import { TrbConformanceUser } from people/user
+import { TrbConformanceProject } from teams/project
+import { Model, belongs_to } from trb/orm
 
 class TrbConformanceMembership < Model
 	belongs_to(TrbConformanceUser, foreign_key: :user_id)
 	belongs_to(TrbConformanceProject, foreign_key: :project_id)
 end
+`,
+	"main.trb": `import { TrbConformanceCategory } from catalog/category
+import { TrbConformanceProduct } from stock/product
+import { TrbConformanceUser } from people/user
+import { TrbConformanceProfile } from people/profile
+import { TrbConformanceProject } from teams/project
+import { TrbConformanceMembership } from teams/membership
+import { Database, DbErrorKind, DbResult } from trb/orm
 
 def exercise(): DbResult<Integer>
 	category := try TrbConformanceCategory.create(name: "books")
@@ -455,7 +481,8 @@ def main()
 		puts(error.message)
 	end
 end
-`
+`,
+}
 
 const ormApplicationConformanceOutput = `true
 2

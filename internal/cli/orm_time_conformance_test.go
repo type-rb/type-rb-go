@@ -95,16 +95,18 @@ func testGoORMTimeAcrossModelFiles(t *testing.T) {
 			if err := config.Save(); err != nil {
 				t.Fatal(err)
 			}
-			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "models/project.trb"), `import { Model, has_many } from trb/orm
+			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "models/project.trb"), `import models/task
+import { Model, has_many } from trb/orm
 
 class Project < Model
 	has_many(Task)
 end
 `)
-			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "models/task.trb"), `import { Model, belongs_to } from trb/orm
+			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "models/task.trb"), `import models/project as Owner
+import { Model, belongs_to } from trb/orm
 
 class Task < Model
-	belongs_to(Project)
+	belongs_to(Owner)
 end
 `)
 			writeTRBModeFile(t, filepath.Join(config.SourcePath(), "main.trb"), "def main()\n\tputs(\"ready\")\nend\n")
