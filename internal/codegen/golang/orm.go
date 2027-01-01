@@ -2437,7 +2437,9 @@ func (g *generator) ormThroughAssociationPreloader(manifest *ormintegration.Mani
 	g.line("middleQuery = " + middleQualifier + goORMQueryWhere(middle) + "(middleQuery, []string{" + strconv.Quote(middleParentColumn.Name) + "}, []string{\"IN\"}, []any{parentArguments})")
 	g.line("loadedMiddle := " + middleQualifier + goORMLoader(middle) + "(middleQuery)")
 	g.line("if loadedMiddle.Kind == " + g.ormPackageAlias() + ".DbResultErrTag { return &loadedMiddle.ErrError }")
-	g.line("links := map[" + g.goType(parentKeyType) + "][]" + g.goType(targetKeyType) + "{}")
+	// Index links by the target join key. Distribute each target to all of
+	// its parents in query order, including multiple rows with the same key.
+	g.line("parents := map[" + g.goType(targetKeyType) + "][]" + g.goType(parentKeyType) + "{}")
 	g.line("targetArguments := []any{}")
 	g.line("for _, middleValue := range " + g.arrayValues("loadedMiddle.OkValue") + " {")
 	g.indent++
@@ -2456,7 +2458,7 @@ func (g *generator) ormThroughAssociationPreloader(manifest *ormintegration.Mani
 		g.line("if " + strings.Join(conditions, " && ") + " {")
 		g.indent++
 	}
-	g.line("links[" + parentExpression + "] = append(links[" + parentExpression + "], " + linkExpression + ")")
+	g.line("parents[" + linkExpression + "] = append(parents[" + linkExpression + "], " + parentExpression + ")")
 	g.line("targetArguments = append(targetArguments, " + linkExpression + ")")
 	if len(conditions) > 0 {
 		g.indent--
@@ -2464,7 +2466,7 @@ func (g *generator) ormThroughAssociationPreloader(manifest *ormintegration.Mani
 	}
 	g.indent--
 	g.line("}")
-	g.line("related := map[" + g.goType(targetKeyType) + "]" + targetType + "{}")
+	g.line("related := map[" + g.goType(parentKeyType) + "][]" + targetType + "{}")
 	g.line("if len(targetArguments) > 0 {")
 	g.indent++
 	g.line("targetQuery.scope = scope; targetQuery.transaction = transaction")
@@ -2475,10 +2477,20 @@ func (g *generator) ormThroughAssociationPreloader(manifest *ormintegration.Mani
 	g.indent++
 	targetExpression := "relatedValue." + goFieldName(targetColumn.Name)
 	if targetColumn.Nullable {
-		g.line("if " + targetExpression + " != nil { related[*" + targetExpression + "] = relatedValue }")
-	} else {
-		g.line("related[" + targetExpression + "] = relatedValue")
+		g.line("if " + targetExpression + " == nil { continue }")
+		targetExpression = "*" + targetExpression
 	}
+	g.line("for _, parent := range parents[" + targetExpression + "] {")
+	g.indent++
+	g.line("items := related[parent]")
+	// Repeated links to the current row are consecutive for each parent.
+	g.line("if targetQuery.distinct && len(items) > 0 && items[len(items)-1] == relatedValue { continue }")
+	if association.Kind == ormintegration.HasOne {
+		g.line("if len(items) > 0 { databaseError := " + g.ormErrorValue("InvalidData", "database has_one through association returned multiple rows") + "; return &databaseError }")
+	}
+	g.line("related[parent] = append(items, relatedValue)")
+	g.indent--
+	g.line("}")
 	g.indent--
 	g.line("}")
 	g.indent--
@@ -2494,12 +2506,11 @@ func (g *generator) ormThroughAssociationPreloader(manifest *ormintegration.Mani
 		g.line("continue }")
 		sourceExpression = "*" + sourceExpression
 	}
-	g.line("items := []" + targetType + "{}")
-	g.line("for _, key := range links[" + sourceExpression + "] { if relatedValue := related[key]; relatedValue != nil { items = append(items, relatedValue) } }")
+	g.line("items := related[" + sourceExpression + "]")
 	if association.Kind == ormintegration.HasMany {
-		g.line("value." + valueField + " = " + g.arrayReference("items"))
+		// Separate the mutable slices even when the owner occurs more than once.
+		g.line("value." + valueField + " = " + g.arrayReference("append([]"+targetType+"{}, items...)"))
 	} else {
-		g.line("if len(items) > 1 { databaseError := " + g.ormErrorValue("InvalidData", "database has_one through association returned multiple rows") + "; return &databaseError }")
 		g.line("if len(items) == 1 { value." + valueField + " = items[0] }")
 	}
 	g.line("value." + loadedField + " = true")
