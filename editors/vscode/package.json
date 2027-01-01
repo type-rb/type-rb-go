@@ -90,6 +90,11 @@
 				"category": "TypeRB"
 			},
 			{
+				"command": "typerb.restartLanguageServers",
+				"title": "Restart Language Servers",
+				"category": "TypeRB"
+			},
+			{
 				"command": "typerb.runProject",
 				"title": "Run Project or File",
 				"category": "TypeRB",

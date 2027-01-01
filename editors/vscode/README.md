@@ -142,6 +142,13 @@ workspace, use the **Folder** tab in Settings or edit that folder’s
 `.vscode/settings.json`. Folder values take precedence over workspace and
 user settings.
 
+VS Code reloads affected language servers when you change the compiler,
+standalone mode or TypeScript runtime, add or remove a workspace folder,
+or save, create or remove a project configuration. Your editor buffers
+stay open, including unsaved edits. After updating a compiler at the same
+path, run **TypeRB: Restart Language Servers** from the Command Palette
+to reconnect all projects. Running terminals and debug sessions continue.
+
 For example, to edit a Ruby project with `trb` and start a Ruby-mode REPL
 with the Go companion, put the following in that folder’s settings file.
 `typerb.standalone.mode` also applies to files outside the project.
