@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestORMModelReferencesCompleteWithoutImports(t *testing.T) {
+func TestORMModelReferencesCompleteUsingImports(t *testing.T) {
 	project := compileORMReferenceProject(t)
 	context := project.contexts["models/category"]
 
@@ -31,46 +31,17 @@ func TestORMModelReferencesCompleteWithoutImports(t *testing.T) {
 	cursor = strings.Index(empty, "has_many(") + len("has_many(")
 	items = languageservice.Complete(languageservice.CompletionRequest{Source: empty, Cursor: cursor, Mode: "go", Context: context})
 	if _, found := findCompletion(items, "InventoryProduct"); found {
-		t.Fatalf("association completion leaked another model group: %v", labels(items))
+		t.Fatalf("association completion leaked an unimported model: %v", labels(items))
 	}
 	if _, found := findCompletion(items, "Category"); !found {
 		t.Fatalf("association completion omitted the self model: %v", labels(items))
 	}
 
-	secondArgument := strings.Replace(project.sources["models/category"], "has_many(Product)", "has_many(Product, name: Pro)", 1)
-	cursor = strings.Index(secondArgument, "name: Pro") + len("name: Pro")
-	items = languageservice.Complete(languageservice.CompletionRequest{Source: secondArgument, Cursor: cursor, Mode: "go", Context: context})
-	if item, found := findCompletion(items, "Product"); found && item.Detail == "class Product" {
-		t.Fatalf("model reference completion escaped the first argument: %#v", items)
-	}
-
-	outside := project.sources["models/category"] + "\nhas_many(Pro)\n"
-	cursor = strings.LastIndex(outside, "Pro") + len("Pro")
-	items = languageservice.Complete(languageservice.CompletionRequest{Source: outside, Cursor: cursor, Mode: "go", Context: context})
-	if item, found := findCompletion(items, "Product"); found && item.Detail == "class Product" {
-		t.Fatalf("model reference completion escaped its owning class: %#v", items)
-	}
-
-	movedOutside := strings.Replace(project.sources["models/category"], "\thas_many(Product)\nend", "end\nhas_many(Pro)", 1)
-	cursor = strings.LastIndex(movedOutside, "Pro") + len("Pro")
-	items = languageservice.Complete(languageservice.CompletionRequest{Source: movedOutside, Cursor: cursor, Mode: "go", Context: context})
-	if item, found := findCompletion(items, "Product"); found && item.Detail == "class Product" {
-		t.Fatalf("last-good model reference range escaped its current owner: %#v", items)
-	}
-
-	classStart := strings.Index(project.sources["models/category"], "class Category")
-	removedOwner := project.sources["models/category"][:classStart] + "has_many(Pro)\n"
-	cursor = strings.LastIndex(removedOwner, "Pro") + len("Pro")
-	items = languageservice.Complete(languageservice.CompletionRequest{Source: removedOwner, Cursor: cursor, Mode: "go", Context: context})
-	if item, found := findCompletion(items, "Product"); found && item.Detail == "class Product" {
-		t.Fatalf("last-good model reference range survived a removed owner: %#v", items)
-	}
-
-	nested := strings.Replace(project.sources["models/category"], "\thas_many(Product)\nend", "\thas_many(Product)\n\n\tdef invalid_association()\n\t\thas_many(Pro)\n\tend\nend", 1)
-	cursor = strings.LastIndex(nested, "Pro") + len("Pro")
-	items = languageservice.Complete(languageservice.CompletionRequest{Source: nested, Cursor: cursor, Mode: "go", Context: context})
-	if item, found := findCompletion(items, "Product"); found && item.Detail == "class Product" {
-		t.Fatalf("model reference completion escaped into a method: %#v", items)
+	ordinary := project.sources["models/category"] + "\ndef use_product(): Product\n\treturn Pro\nend\n"
+	cursor = strings.LastIndex(ordinary, "Pro") + len("Pro")
+	items = languageservice.Complete(languageservice.CompletionRequest{Source: ordinary, Cursor: cursor, Mode: "go", Context: context})
+	if item, found := findCompletion(items, "Product"); !found || len(item.AdditionalEdits) != 0 {
+		t.Fatalf("missing ordinary import completion: %#v", items)
 	}
 }
 
@@ -152,9 +123,9 @@ func compileORMReferenceProject(t *testing.T) ormReferenceProject {
 		t.Fatal(err)
 	}
 	sources := map[string]string{
-		"models/category":   "import { Model, has_many } from trb/orm\n\nclass Category < Model\n\thas_many(Product)\nend\n",
-		"models/product":    "import { Model, belongs_to, has_many } from trb/orm\n\nclass Product < Model\n\tbelongs_to(Category)\n\thas_many(Review)\nend\n",
-		"models/review":     "import { Model, belongs_to } from trb/orm\n\nclass Review < Model\n\tbelongs_to(Product)\nend\n",
+		"models/category":   "import models/product\nimport { Model, has_many } from trb/orm\n\nclass Category < Model\n\thas_many(Product)\nend\n",
+		"models/product":    "import models/category\nimport models/review\nimport { Model, belongs_to, has_many } from trb/orm\n\nclass Product < Model\n\tbelongs_to(Category)\n\thas_many(Review)\nend\n",
+		"models/review":     "import models/product\nimport { Model, belongs_to } from trb/orm\n\nclass Review < Model\n\tbelongs_to(Product)\nend\n",
 		"inventory/product": "import { Model } from trb/orm\n\nclass InventoryProduct < Model\nend\n",
 	}
 	paths := map[string]string{}

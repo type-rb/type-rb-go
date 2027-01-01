@@ -27,31 +27,10 @@ func (e *providerDiagnosticError) Diagnostics() []diagnostic.Diagnostic {
 	return append([]diagnostic.Diagnostic(nil), e.diagnostics...)
 }
 
-func associationModelGroupError(source, target Model, targetSpan *token.Span, association string, span token.Span) error {
-	sourceGroup := displayModelGroup(modelGroup(source.ModulePath))
-	targetGroup := displayModelGroup(modelGroup(target.ModulePath))
-	item := diagnostic.Diagnostic{
-		Code:     diagnostic.ProjectIntegration,
-		Severity: diagnostic.Error,
-		Path:     source.ModulePath,
-		Span:     span,
-		Message: fmt.Sprintf(
-			"ORM association %s.%s targets %s in model group %q, but %s is in %q; associated models must be declared in the same source directory; move the models into one directory, or keep the foreign key and query through an application repository",
-			source.Name, association, target.Name, targetGroup, source.Name, sourceGroup,
-		),
-	}
-	if targetSpan != nil {
-		item.Related = []diagnostic.RelatedInformation{{
-			Message:  "target model " + target.Name + " is declared here",
-			Location: diagnostic.Location{Path: target.ModulePath, Span: *targetSpan},
-		}}
-	}
-	return &providerDiagnosticError{diagnostics: []diagnostic.Diagnostic{item}}
-}
-
-func displayModelGroup(group string) string {
-	if group == "" {
-		return "."
-	}
-	return group
+func modelReferenceError(module string, span token.Span, format string, args ...any) error {
+	return &providerDiagnosticError{diagnostics: []diagnostic.Diagnostic{{
+		Code: diagnostic.TypeError, Severity: diagnostic.Error,
+		Path: module, Span: span,
+		Message: fmt.Sprintf(format, args...),
+	}}}
 }

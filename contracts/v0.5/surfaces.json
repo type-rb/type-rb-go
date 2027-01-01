@@ -5272,7 +5272,6 @@
     "source": "internal/packageextension/declarations.go",
     "members": [
       "classBodyDeclarationRules,omitempty: []DeclaredClassBodyDeclarationRule",
-      "functionArgumentReferenceRules,omitempty: []DeclaredFunctionArgumentReferenceRule",
       "functionBlockRules,omitempty: []DeclaredFunctionBlockRule",
       "modules,omitempty: []DeclaredModule",
       "protocolVersion: int",
@@ -5309,18 +5308,6 @@
       "function: string",
       "owner: DeclaredReference",
       "package: string"
-    ]
-  },
-  {
-    "id": "protocol:internal/packageextension/declarations.go:DeclaredFunctionArgumentReferenceRule",
-    "kind": "structured contract",
-    "source": "internal/packageextension/declarations.go",
-    "members": [
-      "argument: int",
-      "function: string",
-      "owner: DeclaredReference",
-      "package: string",
-      "targets,omitempty: []DeclaredReference"
     ]
   },
   {
@@ -7116,6 +7103,7 @@
       "TestRunORMAssociationTargetsRejectModifiedQueriesAcrossBackends (internal/cli/orm_association_write_test.go)",
       "TestRunORMBackedWebJSONAcrossBackends (internal/cli/orm_application_conformance_test.go)",
       "TestRunORMExpiredTransactionReturnsErrors (internal/cli/orm_result_transaction_runtime_test.go)",
+      "TestRunORMImportedModelDefaultsAcrossBackends (internal/cli/orm_association_write_test.go)",
       "TestRunORMNullableAssociationsAndRelationWritesAcrossBackends (internal/cli/orm_association_write_test.go)",
       "TestRunORMOrRejectsModifiedQueriesAcrossBackends (internal/cli/orm_association_write_test.go)",
       "TestRunORMResultStreamingAcrossBackends (internal/cli/orm_result_streaming_test.go)",
@@ -7890,9 +7878,9 @@
       "TestPortableORMEnumColumnResolvesPackageAlias (internal/compiler/orm_integration_test.go)",
       "TestPortableORMFindsAndIteratesInPrimaryKeyBatches (internal/compiler/orm_integration_test.go)",
       "TestPortableORMPropagatesExecutionScopeThroughImportedInterface (internal/compiler/orm_integration_test.go)",
-      "TestPortableORMRejectsAssociationTargetsOutsideModelDirectory (internal/compiler/orm_integration_test.go)",
       "TestPortableORMRejectsModelImportsOfRunnableEntrypoint (internal/compiler/orm_integration_test.go)",
       "TestPortableORMRequiresImportsOutsideAssociationTargets (internal/compiler/orm_integration_test.go)",
+      "TestPortableORMRequiresResolvedAssociationTarget (internal/compiler/orm_integration_test.go)",
       "TestPortableORMResolvesAssociationTargetsAcrossModelModules (internal/compiler/orm_integration_test.go)",
       "TestPortableORMResolvesThroughAssociationsAcrossModelModules (internal/compiler/orm_integration_test.go)",
       "TestPortableORMThroughAssociationCompilesToGo (internal/compiler/orm_integration_test.go)",
@@ -8420,7 +8408,7 @@
       "TestMissingSignatureDoesNotTurnALabelIntoALocal (internal/languageservice/semantic_test.go)",
       "TestNamedOnlyBoundaryAppearsInEnumMemberSignatures (internal/languageservice/named_only_test.go)",
       "TestNamedOnlyBoundaryAppearsInSourceSignatures (internal/languageservice/named_only_test.go)",
-      "TestORMModelReferencesCompleteWithoutImports (internal/languageservice/orm_reference_test.go)",
+      "TestORMModelReferencesCompleteUsingImports (internal/languageservice/orm_reference_test.go)",
       "TestORMModelReferencesSupportHoverDefinitionAndRenameReferences (internal/languageservice/orm_reference_test.go)",
       "TestPathCompletionUsesNominalValueAndFactoryContracts (internal/languageservice/path_completion_test.go)",
       "TestPatternBindingBoundaries (internal/languageservice/binding_completion_test.go)",
@@ -8682,8 +8670,8 @@
       "TestMySQLAdapterDefinesPortableRuntimeSyntax (internal/orm/orm_test.go)",
       "TestMySQLColumnTypes (internal/orm/orm_test.go)",
       "TestMySQLLiveIntrospection (internal/orm/mysql_integration_test.go)",
+      "TestORMDeclarationCatalogMatchesRuntimeManifest (internal/orm/orm_test.go)",
       "TestORMDeclarationInputIsVersionedSerializableAndDataOnly (internal/orm/declaration_input_test.go)",
-      "TestORMDeclarationInputPreservesASTDiscoverySemantics (internal/orm/orm_test.go)",
       "TestORMDeclarationInputRejectsInvalidBoundaryData (internal/orm/declaration_input_test.go)",
       "TestPositionalPredicatePreservesColumnAndOperator (internal/orm/orm_test.go)",
       "TestPostgreSQLAdapterDefinesPortableRuntimeSyntax (internal/orm/orm_test.go)",

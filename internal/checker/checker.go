@@ -6293,45 +6293,6 @@ func (c *Checker) declarationTypeVisible(name string) bool {
 	return imported && (binding.Import == nil || !binding.Import.CompilerGenerated)
 }
 
-func (c *Checker) declarationFunctionArgumentReference(call *ast.CallExpression, argumentIndex int) bool {
-	if call == nil || argumentIndex < 0 || argumentIndex >= len(call.Arguments) || call.Arguments[argumentIndex].Name != "" || c.current == nil || c.result.Program == nil {
-		return false
-	}
-	if c.declarationCalls[call] != c.current.name {
-		return false
-	}
-	target, ok := call.Arguments[argumentIndex].Value.(*ast.Identifier)
-	if !ok {
-		return false
-	}
-	binding, referenced := c.result.References[call.Callee]
-	if !referenced || binding.Import == nil {
-		return false
-	}
-	position := -1
-	for index := range call.Arguments {
-		if call.Arguments[index].Name != "" {
-			continue
-		}
-		position++
-		if index == argumentIndex {
-			break
-		}
-	}
-	packagePath := strings.TrimSuffix(binding.Import.RuntimePath(), "/index")
-	for _, rule := range c.declarations().FunctionArgumentReferenceRules {
-		if rule.Package == packagePath && rule.Function == binding.Name && rule.Argument == position &&
-			rule.Owner.ModulePath == c.result.Program.ModulePath && rule.Owner.Name == c.current.name {
-			for _, reference := range rule.Targets {
-				if reference.Name == target.Name {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 func (c *Checker) declarationOnlyClassBodyCall(call *ast.CallExpression) bool {
 	if call == nil || c.result.Program == nil {
 		return false
@@ -7622,9 +7583,8 @@ func (c *Checker) checkExpression(expression ast.Expression, sc *scope) types.Ty
 			c.result.DeclarationOnlyCalls[n] = true
 		}
 		argumentTypes := make([]types.Type, 0, len(n.Arguments))
-		for index, arg := range n.Arguments {
-			declarationReference := c.declarationFunctionArgumentReference(n, index) ||
-				declarationOnlyCall && c.declarationOwnerExpression(arg.Value, sc)
+		for _, arg := range n.Arguments {
+			declarationReference := declarationOnlyCall && c.declarationOwnerExpression(arg.Value, sc)
 			if declarationReference {
 				c.declarationReferences++
 			}

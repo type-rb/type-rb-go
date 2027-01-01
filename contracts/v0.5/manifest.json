@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "86ce5438a9d7a7f1b7c9c735dd03523e485fe86973220869c8ecf2805cb3ea42",
+  "catalogSHA256": "e920de88fbeca3360e92c10560cf76d455744b1c538184a7faef003f3490f8ca",
   "hosts": [
     "darwin-arm64",
     "linux-amd64",
@@ -3546,7 +3546,6 @@
         "protocol:internal/packageextension/declarations.go:DeclarationProtocolVersion",
         "protocol:internal/packageextension/declarations.go:DeclaredBlock",
         "protocol:internal/packageextension/declarations.go:DeclaredClassBodyDeclarationRule",
-        "protocol:internal/packageextension/declarations.go:DeclaredFunctionArgumentReferenceRule",
         "protocol:internal/packageextension/declarations.go:DeclaredFunctionBlockRule",
         "protocol:internal/packageextension/declarations.go:DeclaredMember",
         "protocol:internal/packageextension/declarations.go:DeclaredModule",

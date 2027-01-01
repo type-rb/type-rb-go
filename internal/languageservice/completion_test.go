@@ -691,15 +691,6 @@ func TestCompletionUsesCandidateCalleeArgumentMetadata(t *testing.T) {
 				Name: "mode", LiteralValues: []string{"fast", "safe"},
 			}}},
 		},
-		{
-			Name: "associate", Kind: languageservice.CompletionFunction,
-			Call: &languageservice.CallInfo{ParameterCount: 1, Parameters: []languageservice.CallParameter{{
-				Name: "target", ReferenceScopes: []languageservice.ReferenceScope{{
-					Owner: "Owner", Range: languageservice.OffsetRange{Start: 0, End: 1000},
-					Symbols: []languageservice.Symbol{{Name: "Target", Kind: languageservice.CompletionType}},
-				}},
-			}}},
-		},
 	}}
 
 	literalSource := `configure("fa`
@@ -708,15 +699,6 @@ func TestCompletionUsesCandidateCalleeArgumentMetadata(t *testing.T) {
 	}), "fast")
 	if !ok || literal.Kind != languageservice.CompletionValue {
 		t.Fatalf("candidate callee literal completion=%#v, ok=%v", literal, ok)
-	}
-
-	referenceSource := "class Owner\n\tassociate(Tar)\nend\n"
-	referenceCursor := strings.Index(referenceSource, "Tar") + len("Tar")
-	reference, ok := findCompletion(languageservice.Complete(languageservice.CompletionRequest{
-		Source: referenceSource, Cursor: referenceCursor, Mode: "go", Candidates: candidates,
-	}), "Target")
-	if !ok || reference.Kind != languageservice.CompletionType {
-		t.Fatalf("candidate callee reference completion=%#v, ok=%v", reference, ok)
 	}
 }
 
