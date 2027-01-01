@@ -7,14 +7,21 @@ temporary="$(mktemp -d)"
 trap 'rm -rf "$temporary"' EXIT
 
 checksum="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-for target in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
+for target in darwin_arm64 linux_arm64 linux_amd64; do
 	printf '%s  trb_9.8.7_%s.tar.gz\n' "$checksum" "$target"
 done > "$temporary/checksums.txt"
 
 formula="$temporary/trb.rb"
 "$root_dir/scripts/render-homebrew-formula.sh" 9.8.7 "$temporary/checksums.txt" "$formula"
 
-grep -Fq 'releases/download/v9.8.7/trb_9.8.7_darwin_arm64.tar.gz' "$formula"
+for target in darwin_arm64 linux_arm64 linux_amd64; do
+	grep -Fq "releases/download/v9.8.7/trb_9.8.7_${target}.tar.gz" "$formula"
+done
+grep -Fq 'depends_on arch: :arm64' "$formula"
+if grep -Fq 'darwin_amd64' "$formula"; then
+	echo "unexpected Intel Mac archive" >&2
+	exit 1
+fi
 grep -Fq 'IO.puts("installed with Homebrew")' "$formula"
 if grep -Fq 'io.puts("installed with Homebrew")' "$formula"; then
 	echo "Homebrew smoke source uses a legacy package namespace" >&2
@@ -45,7 +52,7 @@ cat > "$project/trbconfig.jsonc" <<'JSON'
 }
 JSON
 
-GOCACHE="$temporary/go-cache" go build -o "$temporary/trb" "$root_dir/cmd/trb"
+go build -o "$temporary/trb" "$root_dir/cmd/trb"
 "$temporary/trb" fmt "$project/src/main.trb"
 "$temporary/trb" build --config "$project/trbconfig.jsonc"
 grep -Fq 'fmt.Println("installed with Homebrew")' "$project/build/trb/application/"*.go

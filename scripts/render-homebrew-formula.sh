@@ -38,7 +38,6 @@ checksum_for() {
 }
 
 darwin_arm64=$(checksum_for "trb_${version}_darwin_arm64.tar.gz")
-darwin_amd64=$(checksum_for "trb_${version}_darwin_amd64.tar.gz")
 linux_arm64=$(checksum_for "trb_${version}_linux_arm64.tar.gz")
 linux_amd64=$(checksum_for "trb_${version}_linux_amd64.tar.gz")
 
@@ -46,7 +45,6 @@ repository_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 sed \
   -e "s/@VERSION@/$version/g" \
   -e "s/@DARWIN_ARM64_SHA256@/$darwin_arm64/g" \
-  -e "s/@DARWIN_AMD64_SHA256@/$darwin_amd64/g" \
   -e "s/@LINUX_ARM64_SHA256@/$linux_arm64/g" \
   -e "s/@LINUX_AMD64_SHA256@/$linux_amd64/g" \
   "$repository_root/packaging/homebrew/trb.rb.in" > "$output"

@@ -48,7 +48,7 @@ func TestReviewedInventoryOwnsEveryCurrentSurfaceAndView(t *testing.T) {
 }
 
 func TestInventoryRejectsDisappearingOrUnownedContracts(t *testing.T) {
-	for _, change := range []string{"new-surface", "duplicate-owner", "host-removed", "native-removed", "unknown-command", "missing-owner"} {
+	for _, change := range []string{"new-surface", "duplicate-owner", "host-removed", "intel-mac", "linux-amd64-removed", "native-removed", "unknown-command", "missing-owner"} {
 		t.Run(change, func(t *testing.T) {
 			manifest, catalog, _, err := Load("../..")
 			if err != nil {
@@ -61,6 +61,10 @@ func TestInventoryRejectsDisappearingOrUnownedContracts(t *testing.T) {
 				manifest.Rows[1].Surfaces = append(manifest.Rows[1].Surfaces, manifest.Rows[0].Surfaces[0])
 			case "host-removed":
 				manifest.Hosts = manifest.Hosts[1:]
+			case "intel-mac":
+				manifest.Hosts = append([]string{"darwin-amd64"}, manifest.Hosts...)
+			case "linux-amd64-removed":
+				manifest.Hosts = []string{"darwin-arm64", "linux-arm64"}
 			case "native-removed":
 				manifest.Rows[0].Implementations = []string{"go"}
 			case "unknown-command":
