@@ -150,6 +150,26 @@ suite("Go application debugging", () => {
 		}
 	});
 
+	test("runs the test under the cursor, a CodeLens target and the current file", async function () {
+		this.timeout(90000);
+		const folder = vscode.workspace.workspaceFolders[0];
+		const file = (name) => vscode.Uri.file(path.join(folder.uri.fsPath, "src", name));
+		await vscode.extensions.getExtension("type-rb.typerb").activate();
+		const first = file("first_test.trb");
+		const editor = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(first));
+		editor.selection = new vscode.Selection(8, 2, 8, 2);
+		assert.equal(await vscode.commands.executeCommand("typerb.runTest"), true);
+		const lenses = await vscode.commands.executeCommand("vscode.executeCodeLensProvider", first);
+		const command = (id) => lenses.find((lens) => lens.command?.command === id && lens.range.start.line === 7).command;
+		const run = command("typerb.runTest");
+		assert.deepEqual(run.arguments, [first.toString(), "Numbers / 桁 + [1].*"]);
+		assert.deepEqual(command("typerb.debugTest").arguments, run.arguments);
+		await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file("second_test.trb")));
+		assert.equal(await vscode.commands.executeCommand(run.command, ...run.arguments), true);
+		assert.equal(await vscode.commands.executeCommand("typerb.runTestFile", first), true);
+		assert.equal(await vscode.commands.executeCommand("typerb.runTestFile"), true);
+	});
+
 	test("debugs a selected same-name test while the application restarts", async function () {
 		this.timeout(90000);
 		const folder = vscode.workspace.workspaceFolders[0];
@@ -189,9 +209,10 @@ suite("Go application debugging", () => {
 			}));
 			await until(() => applicationThread, "the application breakpoint");
 			vscode.debug.removeBreakpoints([applicationBreakpoint]);
-			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(second));
+			const editor = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(second));
+			editor.selection = new vscode.Selection(5, 2, 5, 2);
 			vscode.debug.addBreakpoints(breakpoints);
-			await vscode.commands.executeCommand("typerb.debugTest", second, "Numbers / same name");
+			await vscode.commands.executeCommand("typerb.debugTest");
 			const threadId = await until(() => stopped, "the selected test breakpoint");
 			const stack = await active.customRequest("stackTrace", { threadId, levels: 1 });
 			assert.equal(stack.stackFrames[0].source.path, second.fsPath);

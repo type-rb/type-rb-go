@@ -70,10 +70,10 @@ Run every project test with:
 trb test
 ```
 
-Select a suite or case by its full display name:
+Match the full display name to run a single case in a nested suite:
 
 ```sh
-trb test -t "Calculator / negative values$"
+trb test -t "^Calculator / negative values / preserves the sign$"
 ```
 
 Pass files or directories positionally to select their tests. Directories are
@@ -165,10 +165,12 @@ can build on this portable core without changing the runner protocol.
 
 The VS Code extension discovers suites through `trb lsp` and groups them by
 file in Test Explorer. Run a project or a file to execute all its tests.
-Suite and case selections use the compiler's test-name filter when available.
-Go projects can also debug those selections with ordinary `.trb`
-breakpoints, stepping, and variable inspection through Delve. Test CodeLens
-actions use that same native Testing API and debugger integration.
+Use **TypeRB: Run Test File** in the Command Palette to run the current file.
+With `trbg`, use **TypeRB: Run Test** inside a `test` block to run just that
+case, or select a suite in Test Explorer. Go projects also support
+**TypeRB: Debug Test** at the cursor, with `.trb` breakpoints, stepping, and
+variable inspection through Delve. CodeLens actions use the same selection
+and debugger integration.
 
 TypeScript process tests currently require the Bun or Node runtime. Browser
 test execution is staged separately because it needs a browser host rather

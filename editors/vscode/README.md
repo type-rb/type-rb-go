@@ -114,12 +114,19 @@ You can leave an application paused at a breakpoint while debugging a test.
 Stop a session to remove its executable. Ruby and TypeScript programs support Run
 Without Debugging while their source-debugger adapters are developed.
 
-Open the Testing view to run every TypeRB test, a nested `describe` suite, or
-one `test` case. The extension also shows **▶ Run Test** above individual test
-declarations. For Go projects, choose the Testing view's **Debug Test** action
-or the CodeLens action to stop at `.trb` breakpoints and inspect variables.
-Failures link to the original assertion in the `.trb` source. The project must
-use a process runtime; TypeScript browser test hosting is not yet available.
+Use the Testing view to run a project or a file. In the Command Palette,
+**TypeRB: Run Test File** runs the current file. Failures link to the
+original assertion in the `.trb` source.
+
+- With `trbg`, place the cursor inside a `test` block and choose
+  **TypeRB: Run Test**, or use **▶ Run Test** above the case. Select a
+  nested `describe` suite in the Testing view to run its cases.
+- Go projects also support **TypeRB: Debug Test** at the cursor, through
+  CodeLens or in the Testing view. Inspect variables and stop at `.trb`
+  breakpoints. With the Native compiler, a case or suite runs in a
+  temporary Go test executable filtered by file and exact case names.
+- The Native compiler offers **▶ Run Test File** in `trb`, Ruby and
+  server-side TypeScript projects. Browser projects have no test host.
 
 Create a small Go-targeted project from a terminal with:
 
