@@ -66,10 +66,13 @@ func protocolTypeHints(source []byte, hints []languageservice.TypeHint, r rangeV
 
 // Editors request fresh hints when a document changes. An edit to an
 // imported file can also change types in an untouched caller. Only request
-// a workspace refresh if the client has asked for hints there and they changed.
+// a workspace refresh for changed hints or a superseded hint request.
 func (s *Server) inlayHintsChanged(previous, current compilerservice.Snapshot) bool {
 	if !s.refreshHints || previous.Version == current.Version {
 		return false
+	}
+	if len(s.pending.retryHints) > 0 {
+		return true
 	}
 	for path, doc := range s.documents {
 		if !doc.hintsRequested {

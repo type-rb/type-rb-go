@@ -38,6 +38,44 @@ func TestLSPCommandServesConfiguredProjectOverStandardIO(t *testing.T) {
 	}
 }
 
+func TestLSPCommandStartsBeforeFirstProjectSave(t *testing.T) {
+	root := t.TempDir()
+	config := project.New(root, "go")
+	config.Go.Module = "example.com/editor"
+	config.SourceDir = "src"
+	if err := config.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(config.SourcePath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(config.SourcePath(), "main.trb")
+	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(filename)}).String()
+	input := lspFrames(t,
+		map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{}},
+		map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}},
+		map[string]any{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": map[string]any{
+			"textDocument": map[string]any{"uri": uri, "languageId": "trb", "version": 1, "text": "def greet(): String\n\treturn \"Ada\"\nend\n"},
+		}},
+		map[string]any{"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentSymbol", "params": map[string]any{
+			"textDocument": map[string]any{"uri": uri},
+		}},
+		map[string]any{"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": nil},
+		map[string]any{"jsonrpc": "2.0", "method": "exit"},
+	)
+	var stdout, stderr bytes.Buffer
+	command := &CLI{Stdin: bytes.NewReader(input), Stdout: &stdout, Stderr: &stderr}
+	if status := command.Run([]string{"lsp", "--config", config.Path}); status != 0 {
+		t.Fatalf("status=%d stderr=%s", status, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"name":"greet"`) || stderr.Len() != 0 {
+		t.Fatalf("first buffer was not analyzed: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(filename); !os.IsNotExist(err) {
+		t.Fatalf("LSP wrote an unsaved file: %v", err)
+	}
+}
+
 func TestLSPCommandServesStandaloneFileAcrossModes(t *testing.T) {
 	for _, mode := range []string{"go", "ruby", "typescript"} {
 		t.Run(mode, func(t *testing.T) {
