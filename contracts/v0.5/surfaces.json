@@ -6612,6 +6612,7 @@
       "TestAddAndRemoveLocalTypeRBPackage (internal/cli/package_system_test.go)",
       "TestAnchoredLockBuildTreeIncludesNativeSupport (internal/cli/anchored_lock_test.go)",
       "TestAnchoredLockStandaloneRunAndBuild (internal/cli/anchored_lock_test.go)",
+      "TestAnyStoragePreservesBranchValues (internal/cli/any_storage_test.go)",
       "TestArrayAssignmentChecksBoundsBeforeRHSAndBeforeStore (internal/cli/array_assignment_runtime_test.go)",
       "TestArrayAssignmentPreservesRHSControlFlowAndTypedValues (internal/cli/array_assignment_runtime_test.go)",
       "TestArrayAssignmentRetainsPositionAcrossAllExecutionPaths (internal/cli/array_assignment_runtime_test.go)",
@@ -6722,6 +6723,7 @@
       "TestEnumSafeCallsKeepNilAndArgumentLazinessAcrossTargetsAndREPL (internal/cli/enum_call_contract_test.go)",
       "TestExactDynamicCollectionLiterals (internal/cli/array_output_test.go)",
       "TestExpandedUnionAliasesAcrossTargetsAndREPL (internal/cli/union_alias_boundary_test.go)",
+      "TestExpectedAnyPreservesBranchValues (internal/cli/branch_any_test.go)",
       "TestExplicitAnyBranchResults (internal/cli/cli_test.go)",
       "TestFloatContractionContractAcrossBackendsAndREPL (internal/cli/float_contraction_test.go)",
       "TestFloatNegationPreservesSignedZeroAcrossBackendsAndREPL (internal/cli/float_negation_test.go)",
@@ -6800,6 +6802,8 @@
       "TestIterationBindingsShadowReceiversAcrossBackendsAndREPL (internal/cli/go_keyword_bindings_test.go)",
       "TestJSONCodecKeepsTransitiveEnumIdentityAcrossBackends (internal/cli/declaration_root_codec_test.go)",
       "TestJSONCodecUsesDeclarationRootsAcrossEmissionGroups (internal/cli/declaration_root_codec_test.go)",
+      "TestJSONConversionOrder (internal/cli/json_order_test.go)",
+      "TestJSONDuplicateKeysKeepLastValue (internal/cli/json_duplicate_test.go)",
       "TestJobApplicationConformanceAcrossServerDatabases (internal/cli/jobs_database_conformance_test.go)",
       "TestJobEnqueueFromProjectREPLAcrossBackends (internal/cli/jobs_repl_conformance_test.go)",
       "TestJobResultControlsAcknowledgementAndRetryAcrossBackends (internal/cli/jobs_result_runtime_test.go)",
@@ -7131,6 +7135,7 @@
       "TestStandaloneGoOIDCRunAndBuild (internal/cli/standalone_dependencies_test.go)",
       "TestStandaloneTRBModeSupportsAnalysisOnly (internal/cli/trb_mode_test.go)",
       "TestStringEscapesAcrossTargetsAndREPL (internal/cli/string_escape_test.go)",
+      "TestStringLiteralDisplay (internal/cli/string_display_test.go)",
       "TestSymbolKeywordsAcrossTargetsAndREPL (internal/cli/symbol_keyword_test.go)",
       "TestSymbolNamesDoNotHideControlValuesAfterColons (internal/cli/symbol_keyword_test.go)",
       "TestTRBModeRespectsPackagesRestrictedToOtherModes (internal/cli/trb_mode_test.go)",
@@ -9094,6 +9099,14 @@
       "TestStringBuilderPublicContractOnlyContainsFactories (internal/stdlib/registry_test.go)",
       "TestStringCharacterReceiverContracts (internal/stdlib/registry_test.go)",
       "TestStringTrimmingReceiversShareInternalContracts (internal/stdlib/registry_test.go)"
+    ]
+  },
+  {
+    "id": "tests:internal/stringliteral",
+    "kind": "existing test owner",
+    "source": "internal/stringliteral",
+    "members": [
+      "TestQuoteRoundTrip (internal/stringliteral/quote_test.go)"
     ]
   },
   {

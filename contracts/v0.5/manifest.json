@@ -3,7 +3,7 @@
   "release": "0.5.0",
   "sourceRepository": "type-rb/type-rb",
   "sourceRevision": "3f67cb8ecc39c330df6e1e1bdc75eb7d53f18271",
-  "catalogSHA256": "0dd61d0432d78843c4ca721810b58f98891bed8019fff461a1d99bc789f53eae",
+  "catalogSHA256": "754a07d2f5dfd18fd60f8a960049fe7d97c0a33b16c4a08bdef0048e04f0ecd7",
   "hosts": [
     "darwin-amd64",
     "darwin-arm64",
@@ -282,6 +282,7 @@
         "tests:internal/parser",
         "tests:internal/resolver",
         "tests:internal/runtimeoperation",
+        "tests:internal/stringliteral",
         "tests:internal/types"
       ],
       "implementations": [
