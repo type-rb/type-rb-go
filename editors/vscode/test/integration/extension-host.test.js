@@ -572,6 +572,78 @@ end
 		}
 	});
 
+	test("uses the active folder's standalone mode for completion and the REPL", async () => {
+		const folder = vscode.workspace.workspaceFolders?.find((item) => item.name === "ruby");
+		assert.ok(folder);
+		const file = vscode.Uri.joinPath(folder.uri, "hello.trb");
+		const ruby = await vscode.workspace.openTextDocument(file);
+		const existing = new Set(vscode.window.terminals);
+		let terminal;
+		try {
+			await vscode.window.showTextDocument(ruby, { preview: false });
+			const mode = (uri) => vscode.workspace.getConfiguration("typerb", uri).get("standalone.mode");
+			assert.equal(mode(sourceURI), "go");
+			assert.equal(mode(file), "ruby");
+			const cursor = ruby.positionAt(ruby.getText().indexOf("name.upcase") + "name.upc".length);
+			await waitFor(async () => {
+				const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", file, cursor);
+				return result?.items.some((item) => (item.label.label ?? item.label) === "upcase");
+			}, "second folder member completion");
+			await vscode.commands.executeCommand("typerb.startRepl");
+			await waitFor(() => vscode.window.terminals.some((item) => !existing.has(item)), "second folder REPL");
+			terminal = vscode.window.terminals.find((item) => !existing.has(item));
+			assert.deepEqual(terminal.creationOptions.shellArgs, ["repl", "--mode", "ruby"]);
+			assert.equal(terminal.creationOptions.cwd, folder.uri.fsPath);
+			await terminal.processId;
+			terminal.sendText(":quit");
+			await waitFor(() => terminal.exitStatus?.code === 0, "second folder REPL exit");
+		} finally {
+			terminal?.dispose();
+			await vscode.window.showTextDocument(document, { preview: false });
+		}
+	});
+
+	test("reloads project ownership and restarts servers without saving an editor", async function() {
+		this.timeout(60000);
+		const root = await mkdtemp(path.join(workspaceRoot, "reload-"));
+		const file = vscode.Uri.file(path.join(root, "main.trb"));
+		const config = vscode.Uri.file(path.join(root, "trbconfig.jsonc"));
+		const disk = 'def main()\n\tputs("disk")\nend\n';
+		const changes = 'def main()\n\tcomment := "unsaved"\n\tputs(comment.downcase())\nend\n';
+		let entry;
+		try {
+			await writeFile(file.fsPath, disk);
+			entry = await vscode.workspace.openTextDocument(file);
+			await vscode.window.showTextDocument(entry, { preview: false });
+			await replaceDocument(entry, changes);
+			const cursor = entry.positionAt(changes.indexOf("comment.downc") + "comment.downc".length);
+			const check = async (standalone, description) => {
+				await waitFor(async () => {
+					const lenses = await vscode.commands.executeCommand("vscode.executeCodeLensProvider", file, 10);
+					const has = (command) => lenses?.some((lens) => lens.command?.command === command);
+					if (!has("typerb.runProject") || has("typerb.debugFile") !== standalone) return false;
+					const result = await vscode.commands.executeCommand("vscode.executeCompletionItemProvider", file, cursor);
+					return result?.items.some((item) => (item.label.label ?? item.label) === "downcase");
+				}, description);
+				assert.equal(entry.getText(), changes);
+				assert.equal(entry.isDirty, true);
+				assert.equal(await readFile(file.fsPath, "utf8"), disk);
+			};
+			await check(true, "initial standalone file");
+			await vscode.workspace.fs.writeFile(config, Buffer.from('{"name":"reload","mode":"ruby"}\n'));
+			await check(false, "configured project after creation");
+			await vscode.commands.executeCommand("typerb.restartLanguageServers");
+			await check(false, "restarted project with unsaved completion");
+			await vscode.workspace.fs.delete(config);
+			await check(true, "standalone file after project removal");
+		} finally {
+			if (entry?.isDirty) await replaceDocument(entry, disk);
+			await closeDocumentAndSave(entry);
+			await rm(root, { recursive: true, force: true });
+			await vscode.window.showTextDocument(document, { preview: false });
+		}
+	});
+
 	test("runs the standalone file through the real debug adapter lifecycle", async () => {
 		const commands = await vscode.commands.getCommands(true);
 		assert.ok(commands.includes("workbench.debug.panel.action.clearReplAction"), "the supported VS Code host should expose Debug Console clearing");
