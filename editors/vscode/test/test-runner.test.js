@@ -60,7 +60,12 @@ test("supports complete project and file runs without broadening a case selectio
 	for (const mode of ["trb", "typescript", "ruby", "go"]) {
 		const project = { ...go, mode };
 		for (const path of ["", file]) {
-			const result = await runTests(project, path, [], {}, undefined, async (spec) => spec.args);
+			const result = await runTests(project, path, [], {}, undefined, async (spec) => {
+				assert.equal(spec.env.TRB_TEST_FILE, "");
+				assert.equal(spec.env.TRB_TEST_NAMES, "");
+				assert.equal(spec.env.TRB_TEST_REPORTER, "json");
+				return spec.args;
+			});
 			assert.deepEqual(result, ["test", "--config", go.configPath, "--reporter", "json", ...(path ? [path] : [])]);
 		}
 		if (mode !== "go") {
