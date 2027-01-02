@@ -8779,6 +8779,7 @@
       "TestBraceBodiesPreserveStatementsCommentsAndOrigins (internal/parser/brace_body_test.go)",
       "TestBraceBodyRejectsMissingInnerTerminator (internal/parser/brace_body_test.go)",
       "TestControlExpressionSpanExcludesEnclosingCall (internal/parser/control_expression_tail_test.go)",
+      "TestIncompleteCallNavigationBoundaries (internal/parser/recovery_test.go)",
       "TestIncompleteStringExpressionReportsItsSourceRange (internal/parser/interpolation_test.go)",
       "TestJSXComponentIdentifierAtFindsNestedAndClosingNames (internal/parser/jsx_test.go)",
       "TestNestedFunctionAnnotationsPreserveTypeStructureAndOrigins (internal/parser/nested_function_annotations_test.go)",

@@ -24,6 +24,7 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 	const movedPerson = "# 📚\r\nrecord User\n\tname: Integer\nend\n"
 	unfinished := strings.Replace(callerWithField, ".upcase()", ".upc", 1)
 	unclosed := strings.Replace(unfinished, "person.name.upc)", "person.name.upc", 1)
+	grouped := strings.Replace(unfinished, "puts(person", "puts((person", 1)
 	interpolated := strings.Replace(unfinished, "person.name.upc", `"📚 #{person.name.upc}"`, 1)
 	for _, tc := range []struct {
 		name, caller, edit, word                 string
@@ -40,6 +41,10 @@ func TestDefinitionAcrossBrokenEdits(t *testing.T) {
 		{name: "first open inside unclosed call", caller: unclosed, edit: person, cold: true, word: "name", targetName: "name", line: 1, character: 1},
 		{name: "moved field in unclosed call", caller: unclosed, edit: movedPerson, cold: true, word: "name", targetName: "name", line: 2, character: 1},
 		{name: "removed field in unclosed call", caller: unclosed, edit: strings.Replace(person, "name", "title", 1), cold: true, word: "name", line: -1},
+		{name: "moved field inside parentheses", caller: grouped, edit: movedPerson, cold: true, word: "name", targetName: "name", line: 2, character: 1},
+		{name: "removed field inside parentheses", caller: grouped, edit: strings.Replace(person, "name", "title", 1), cold: true, word: "name", line: -1},
+		{name: "two malformed interpolations", caller: strings.Replace(unclosed, "person.name.upc", `"#{person.name.} / #{person.name.}"`, 1), edit: person, cold: true, word: "name", line: -1},
+		{name: "unfinished range inside parentheses", caller: strings.Replace(grouped, ".upc", "..", 1), edit: person, cold: true, word: "name", line: -1},
 		{name: "separate unclosed calls", caller: strings.Replace(unclosed, "puts(person", "puts(person.name.upc\n\tputs(person", 1), edit: person, cold: true, word: "name", line: -1},
 		{name: "unclosed range", caller: strings.Replace(unclosed, ".upc", "..", 1), edit: person, cold: true, word: "name", line: -1},
 		{name: "cold field", caller: unfinished, edit: person, cold: true, word: "name", targetName: "name", line: 1, character: 1},

@@ -1,13 +1,11 @@
 package compilerservice
 
 import (
-	"bytes"
 	"slices"
 
 	"github.com/type-rb/type-rb-go/internal/compiler"
 	"github.com/type-rb/type-rb-go/internal/diagnostic"
-	"github.com/type-rb/type-rb-go/internal/lexer"
-	"github.com/type-rb/type-rb-go/internal/token"
+	"github.com/type-rb/type-rb-go/internal/parser"
 )
 
 // Check a single unfinished member access in isolation. Keep the original
@@ -39,52 +37,14 @@ func memberNavigation(units []compiler.SourceUnit, options compiler.Options, pro
 				continue
 			}
 		}
-		dot, ok := unfinishedMemberDot(source, problem)
-		if !ok {
+		masked := parser.MaskIncompleteMember(source, problem)
+		if masked == nil {
 			continue
 		}
 		trial := slices.Clone(units)
-		trial[i].Source = bytes.Clone(source)
-		for j := dot.Start.Offset; j < dot.End.Offset; j++ {
-			trial[i].Source[j] = ' '
-		}
+		trial[i].Source = masked
 		project, _ := compiler.NewAnalyzer().AnalyzeCheckedProject(trial, options)
 		return project
 	}
 	return compiler.CheckedProject{}
-}
-
-func unfinishedMemberDot(source []byte, problem diagnostic.Diagnostic) (token.Span, bool) {
-	start, end := problem.Span.Start.Offset, problem.Span.End.Offset
-	if start < 0 || end <= start || end > len(source) {
-		return token.Span{}, false
-	}
-	if problem.Code == diagnostic.SyntaxError &&
-		(start < 2 || end == len(source) || string(source[start-2:start]) != "#{" || source[end] != '}') {
-		return token.Span{}, false
-	}
-	expr := source[start:end]
-	if !bytes.ContainsRune(expr, '.') {
-		return token.Span{}, false
-	}
-	tokens, ok := lexer.LexFragment(expr, problem.Span.Start)
-	if !ok {
-		return token.Span{}, false
-	}
-	// Skip EOF and the closing parentheses of a call like puts(item.).
-	// Do not remove a range operator, part of a literal or a dot after
-	// an incomplete subexpression.
-	i := len(tokens) - 2
-	for i > 0 && (tokens[i].Lexeme == ")" || tokens[i].Kind == token.Newline || tokens[i].Kind == token.Comment) {
-		i--
-	}
-	if i < 1 {
-		return token.Span{}, false
-	}
-	dot, receiver := tokens[i], tokens[i-1]
-	if dot.Lexeme != "." && dot.Lexeme != "&." ||
-		receiver.Kind != token.Identifier && receiver.Lexeme != ")" && receiver.Lexeme != "]" {
-		return token.Span{}, false
-	}
-	return dot.Span, true
 }
