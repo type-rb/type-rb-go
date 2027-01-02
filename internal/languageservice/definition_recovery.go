@@ -22,7 +22,8 @@ func RecoverDefinition(request SemanticRequest, lookup func(string) (SemanticDoc
 	if request.Path == "" || request.Cursor < 0 || request.Cursor > len(request.Source) {
 		return DefinitionInfo{}, false
 	}
-	program, _ := parser.Parse([]byte(request.Source))
+	program, _, literals := parseEditorSource(request.Source)
+	request.Context.literalNames = literals
 	for _, statement := range program.Statements {
 		node, ok := statement.(*ast.ImportStatement)
 		if ok && node.PathSpan.Start.Offset <= request.Cursor && request.Cursor <= node.PathSpan.End.Offset {

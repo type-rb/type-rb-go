@@ -304,6 +304,9 @@ end
 			// A qualified member is not the same-named block binding.
 			changeCaller(strings.Replace(source, "writer.name", "member.writer.", 1))
 			check("member.writer.", "writer", "", 0, 0, "")
+			// A Symbol is not the same-named record, even during recovery.
+			changeCaller(strings.Replace(source, "writer.name", ":writer.", 1))
+			check(":writer.", "writer", "", 0, 0, "")
 			// The receiver can also be in the string and the block outside it.
 			// A bare dot leaves no parsed string expression.
 			for _, field := range []string{"writer.na", "writer.", "writer.name"} {

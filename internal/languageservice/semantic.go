@@ -18,13 +18,17 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 		return HoverInfo{}, false
 	}
 	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor, request.Mode)
-	request.Source, _ = cursorSource(request.Source, request.Cursor)
+	request.Source, _ = request.Context.cursorSource(request.Source, request.Cursor)
 	tokens, _ := lexer.Lex([]byte(request.Source))
 	item, ok := semanticTokenAt(tokens, request.Cursor)
 	if !ok {
 		return HoverInfo{}, false
 	}
 	range_ := OffsetRange{Start: item.Span.Start.Offset, End: item.Span.End.Offset}
+	if request.Context.literalNames[item.Span.Start.Offset] {
+		return HoverInfo{Range: range_, Detail: "String"}, true
+	}
+	classifyLiteralNames(tokens, request.Context.literalNames)
 	switch item.Kind {
 	case token.String:
 		return HoverInfo{Range: range_, Detail: "String"}, true
@@ -94,7 +98,7 @@ func Signatures(request SemanticRequest) (SignatureHelp, bool) {
 		return SignatureHelp{}, false
 	}
 	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor, request.Mode)
-	request.Source, _ = cursorSource(request.Source, request.Cursor)
+	request.Source, _ = request.Context.cursorSource(request.Source, request.Cursor)
 	// Keep the active label when the cursor moves into its spelling.
 	end := request.Cursor
 	word := completionRange(request.Source, request.Cursor)
@@ -149,11 +153,12 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 	if checked, _, ok := checkedAt(request); ok {
 		return definitionInfo(checked), true
 	}
-	if definition, found := importModuleDefinition(request); found {
+	program, _, literals := parseEditorSource(request.Source)
+	if definition, found := importModuleDefinition(request, program); found {
 		return definition, true
 	}
-	tokens, _ := lexer.Lex([]byte(request.Source))
-	tokens, item, ok := definitionTokenAt(request, tokens)
+	request.Context.literalNames = literals
+	tokens, item, ok := definitionTokenAt(request, program.Tokens)
 	if ok && item.Kind == token.JSXLiteral {
 		item, ok = parser.JSXComponentIdentifierAt(item, request.Cursor)
 	}
@@ -200,16 +205,16 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 func definitionTokenAt(request SemanticRequest, tokens []token.Token) ([]token.Token, token.Token, bool) {
 	item, ok := semanticTokenAt(tokens, request.Cursor)
 	if ok && item.Kind == token.String {
-		if source, text := cursorSource(request.Source, request.Cursor); !text && source != request.Source {
+		if source, text := request.Context.cursorSource(request.Source, request.Cursor); !text && source != request.Source {
 			tokens, _ = lexer.Lex([]byte(source))
 			item, ok = semanticTokenAt(tokens, request.Cursor)
 		}
 	}
-	return tokens, item, ok
+	classifyLiteralNames(tokens, request.Context.literalNames)
+	return tokens, item, ok && !request.Context.literalNames[item.Span.Start.Offset]
 }
 
-func importModuleDefinition(request SemanticRequest) (DefinitionInfo, bool) {
-	program, _ := parser.Parse([]byte(request.Source))
+func importModuleDefinition(request SemanticRequest, program *ast.Program) (DefinitionInfo, bool) {
 	for _, statement := range program.Statements {
 		imported, ok := statement.(*ast.ImportStatement)
 		if !ok || imported.PathSpan.Start.Offset > request.Cursor || request.Cursor > imported.PathSpan.End.Offset {
@@ -534,6 +539,9 @@ func lexicalScopeRanges(tokens []token.Token) []lexicalScopeRange {
 	scopes := []lexicalScopeRange{{Start: 0, End: end}}
 	frames := []lexicalScopeFrame{}
 	for index, item := range tokens {
+		if item.Kind == token.String {
+			continue
+		}
 		if len(frames) > 0 && frames[len(frames)-1].Branches && (item.Lexeme == "else" || item.Lexeme == "elsif" || item.Lexeme == "when") {
 			// Each arm has its own locals, even before the closing end exists.
 			frame := &frames[len(frames)-1]

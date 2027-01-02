@@ -150,6 +150,76 @@ func TestIterationSignatureHelp(t *testing.T) {
 	}
 }
 
+func TestLiteralNamesInCompletion(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			const locals = "name := \"Ada\"\nother := 2\n"
+			service := languageservice.New(mode)
+			service.Update([]*ir.Program{compile(t, mode, locals).IR}, "repl")
+			// An empty expectation forbids suggestions, including automatic imports.
+			for _, tc := range []struct{ body, want string }{
+				{`puts(:nam^)`, ""},
+				{`tag := :Str^`, ""},
+				{`{nam^: name}`, ""},
+				{`{((na^me)): name}`, ""},
+				{`{key: :nam^}`, ""},
+				{`{nam^ => name}`, "name"},
+				{`{name: nam^}`, "name"},
+				{`false ? "" : nam^`, "name"},
+				{`tag: Str^ := name`, "String"},
+				{`tag := :"#{nam^}"`, ""},
+				{`"📚 #{ :"#{name.upc^}" }"`, ""},
+				{`puts(:"#{name.upc^`, ""},
+				{`"#{:nam^}"`, ""},
+				{`{key: "#{name.upc^}"}`, "upcase"},
+				{`false ? "" : "#{name.upc^}"`, "upcase"},
+				{`tag := :other.upc^`, "upcase"},
+				{`puts(:other.pos^)`, ""},
+				{`puts(:other.upc^)`, "upcase"},
+				{`puts(other.pos^)`, "positive?"},
+				{`[:other.strip().upc^]`, "upcase"},
+				{`tag := :end.upc^`, "upcase"},
+				{"puts(:end)\nputs(name.upc^)", "upcase"},
+				{"if true\nstep := other\nputs(:else)\nputs(step.pos^)\nend", "positive?"},
+				{`puts("#{:nam^`, ""},
+				{`puts("#{ {nam^: 1}`, ""},
+				{`puts("#{ {nam^ => name}`, "name"},
+				{`puts("#{ {key: nam^}`, "name"},
+				{`[1].map { |name| :name.upc^ }`, "upcase"},
+				{`[1].map { |name| :name.pos^ }`, ""},
+				{`[1].map { |name| :nam^ }`, ""},
+				{`[1].map { |name| :"#{name.pos^}" }`, ""},
+				{`[1].map { |name| :"#{name.pos^`, ""},
+				{`[1].map { |name| {key: "#{name.pos^}"} }`, "positive?"},
+				{`[1].map { |name| :name.upc^`, "upcase"},
+				{`[1].map { |name| :nam^`, ""},
+				{`[1].map { |name| {nam^: 3} }`, ""},
+				{`puts("#{ :other.upc^`, "upcase"},
+				{`puts("#{ :other.pos^`, ""},
+				{`puts("#{ :other.pos^}")`, ""},
+				{`puts("#{name} / #{:nam^`, ""},
+				{`"#{[1].map { |name| :name.upc^ }}"`, "upcase"},
+				{`tag := :"blue sky".upc^`, "upcase"},
+			} {
+				source := strings.Replace(tc.body, "^", "", 1)
+				cursor := strings.Index(tc.body, "^")
+				header := "def main()\n" + locals
+				for name, items := range map[string][]languageservice.CompletionItem{
+					"repl": service.Complete(source, cursor),
+					"editor": languageservice.Complete(languageservice.CompletionRequest{
+						Source: header + source + "\nend\n", Cursor: len(header) + cursor, Mode: mode,
+					}),
+				} {
+					_, found := findCompletion(items, tc.want)
+					if (tc.want == "" && len(items) != 0) || (tc.want != "" && !found) {
+						t.Errorf("%s %q: got %v, want %q", name, tc.body, labels(items), tc.want)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestCompletionUsesOnlyTheActiveInterpolation(t *testing.T) {
 	for _, tc := range []struct{ source, want string }{
 		{`"🍐 Ada".upc`, "upcase"},

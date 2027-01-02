@@ -75,6 +75,11 @@ opens before its first successful check, the editor can still use visible
 type declarations in that file, including the type arguments in
 `Box<String>.new(...)`. The next successful check supplies project-wide types.
 
+A Symbol such as `:name` has type `String`. Try completing `puts(:name.upc`
+even when a variable called `name` holds a number. A quoted Symbol such as
+`:"#{name}"` stores the braces and their contents as text, so the language
+server skips expression completions inside it.
+
 Inside an instance method, type `@` to list the declared fields. For
 example, if the class declares `@name: String`, Tab after `@na` completes
 the field and `@name.upc` completes to `@name.upcase()`. This also works
@@ -210,6 +215,11 @@ a separate identity from top-level functions. In a pattern such as
 declaration, constructions and matching patterns. Rename `label` to update
 only the binding in this branch and its uses. The two operations stay
 separate even when the source reads `text: text`.
+
+Renaming the variable `name` to `label` changes `{name: name}` to
+`{name: label}` and `{name => name}` to `{label => label}`. The first Hash
+uses a literal key. The second reads the variable twice. A Symbol such as
+`:name` keeps its spelling.
 
 Renaming an instance field keeps the `@` in its declaration and updates
 checked reads such as `profile.name`. For an inherited member, navigation
