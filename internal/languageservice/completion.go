@@ -79,7 +79,7 @@ func Complete(request CompletionRequest) []CompletionItem {
 		return nil
 	}
 	replacement := completionRange(request.Source, request.Cursor)
-	if request.Context.literalNames[replacement.Start] {
+	if request.Context.literalNames[replacement.Start] || request.Context.symbolStart(request.Source[:replacement.Start]) {
 		return nil
 	}
 	if items, active := completeExplicitImport(request, replacement); active || request.ImportPathOnly {
@@ -154,7 +154,7 @@ func Complete(request CompletionRequest) []CompletionItem {
 		items = append(items, argumentLabels(callRequest, replacement)...)
 	}
 	add := func(symbol Symbol) {
-		if !strings.HasPrefix(symbol.Name, prefix) {
+		if symbol.Type.Kind == types.Invalid || !strings.HasPrefix(symbol.Name, prefix) {
 			return
 		}
 		if !typePosition || symbol.Kind == CompletionType {
@@ -657,7 +657,10 @@ func completionCallSymbol(tokens []token.Token, open int, request CompletionRequ
 }
 
 func checkedSymbolLookup(source string, cursor int, context Context) func(string) (Symbol, bool) {
-	lexical := lexicalSymbols(source, cursor, context)
+	return symbolLookup(lexicalSymbols(source, cursor, context), context)
+}
+
+func symbolLookup(lexical []Symbol, context Context) func(string) (Symbol, bool) {
 	return func(name string) (Symbol, bool) {
 		for _, symbol := range lexical {
 			if symbol.Name == name && (symbol.Kind == CompletionVariable || symbol.Kind == CompletionParameter || symbol.Kind == CompletionConstant || symbol.Kind == CompletionMethod || symbol.Kind == CompletionField || symbol.Name == "self") {
@@ -827,6 +830,9 @@ func memberSymbols(receiver, marker string, request CompletionRequest, at int) [
 	lookup := checkedSymbolLookup(request.Source, request.Cursor, request.Context)
 
 	symbol, ok := resolveCompletionExpression(receiver, lookup, request.Context)
+	if symbol.Type.Kind == types.Invalid {
+		return nil
+	}
 	if ok && marker == "::" && symbol.Kind == CompletionType {
 		raw, _ := lexer.Lex([]byte(request.Source[:at]))
 		part := completionTokens(raw)
@@ -926,8 +932,10 @@ func resolveCompletionTokens(tokens []token.Token, lookup func(string) (Symbol, 
 			current.Import = receiverImport(current.Type, context)
 		}
 	}
-	if !ok {
-		return Symbol{}, false
+	// Preserve a conflicting binding across grouping and chained calls.
+	// Returning an unresolved receiver would retry the first binding.
+	if !ok || current.Type.Kind == types.Invalid {
+		return current, ok
 	}
 	for index < len(tokens) {
 		if tokens[index].Span.Start.Line > tokens[index-1].Span.End.Line && tokens[index].Lexeme != "." && tokens[index].Lexeme != "&." {
@@ -1840,19 +1848,26 @@ func lexicalSymbols(source string, cursor int, context Context) []Symbol {
 }
 
 func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Symbol, map[string]bool) {
+	return lexicalSymbolsAt(source, cursor, cursor, context)
+}
+
+// On the declared name itself, read ahead to infer its type. Resolve names
+// in the initializer at the actual query position.
+func lexicalSymbolsAt(source string, cursor, readUntil int, context Context) ([]Symbol, map[string]bool) {
 	tokens, _ := lexer.Lex([]byte(source))
 	classifyLiteralNames(tokens, context.literalNames)
 	significant := make([]token.Token, 0, len(tokens))
 	// Ignore locals from closed scopes, including a nested block that
 	// temporarily shadowed the receiver. Keep completed declarations visible.
 	scopes := lexicalScopeRanges(tokens)
+	initializers := activeInitializers(tokens, scopes, cursor)
 	closedUntil, nextScope := 0, 1
 	inScope := make([]bool, 0, len(tokens))
 	visibleOwner := make([]bool, 0, len(tokens))
 	patterns := map[int]*lexicalPattern{}
 	for _, item := range tokens {
 		start := item.Span.Start.Offset
-		if start >= cursor || item.Kind == token.Comment || item.Kind == token.Newline || item.Kind == token.EOF {
+		if start >= readUntil || item.Kind == token.Comment || item.Kind == token.Newline || item.Kind == token.EOF {
 			continue
 		}
 		// A declaration is visible in its enclosing scope, while its
@@ -1933,7 +1948,7 @@ func lexicalSymbolsWithLocals(source string, cursor int, context Context) ([]Sym
 			collectImportedNames(significant, index+1, known)
 		default:
 			if inScope[index] && !strings.HasPrefix(item.Lexeme, "@") {
-				collectVariable(significant, index, known, context, locals)
+				collectVariable(significant, index, known, context, locals, initializers)
 			}
 		}
 	}
@@ -2067,7 +2082,7 @@ func collectImportedNames(tokens []token.Token, start int, symbols map[string]Sy
 	}
 }
 
-func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol, context Context, locals map[string]bool) {
+func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol, context Context, locals map[string]bool, initializers []int) {
 	name := tokens[index].Lexeme
 	if _, keyword := keywordDetails[name]; keyword || name == "_" || index > 0 && tokens[index-1].Lexeme == "def" {
 		return
@@ -2077,15 +2092,15 @@ func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol,
 	if declaration+1 < len(tokens) && tokens[declaration].Lexeme == ":" {
 		typ, declaration = annotatedType(tokens, declaration+1)
 	}
-	if declaration >= len(tokens) || tokens[declaration].Lexeme != ":=" {
+	if declaration >= len(tokens) || tokens[declaration].Lexeme != ":=" || slices.Contains(initializers, tokens[declaration].Span.Start.Offset) {
 		return
 	}
-	if typ.Kind == "" {
-		statement := index
-		if statement > 0 && tokens[statement-1].Lexeme == "mut" {
-			statement--
-		}
-		typ = context.variables[tokens[statement].Span.Start.Offset]
+	statement := index
+	if statement > 0 && tokens[statement-1].Lexeme == "mut" {
+		statement--
+	}
+	if checked := context.variables[tokens[statement].Span.Start.Offset]; checked.Kind == types.Invalid || typ.Kind == "" {
+		typ = checked
 		if typ.Kind == "" {
 			typ = inferLexicalValue(tokens, declaration+1, symbols, context)
 		}

@@ -586,7 +586,11 @@ If evaluation fails or is interrupted, writes and external effects that already
 completed remain observable. The session discards earlier flow narrowing at that
 input boundary, so a nullable value may need a new guard before member access.
 A statically rejected input does not change runtime state or invalidate earlier
-facts. `:reload` and `:load` replay accepted inputs with their recorded checking
+facts. For example, after `name := "Ada"`, a second `name := "Grace"` fails
+and `name.upcase()` still returns `"ADA"`. To change a value later, start
+with `mut label := "Ada"` and use `label = "Grace"`.
+
+`:reload` and `:load` replay accepted inputs with their recorded checking
 boundaries; they do not replay the failed input or its partial effects.
 
 Ordinary results retain the `value : Type` form. A result directly associated

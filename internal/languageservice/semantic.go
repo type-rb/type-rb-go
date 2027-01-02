@@ -9,6 +9,7 @@ import (
 	"github.com/type-rb/type-rb-go/internal/lexer"
 	"github.com/type-rb/type-rb-go/internal/parser"
 	"github.com/type-rb/type-rb-go/internal/token"
+	"github.com/type-rb/type-rb-go/internal/types"
 )
 
 // Hover resolves the checked symbol at a source position without exposing any
@@ -49,7 +50,7 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 		return HoverInfo{}, false
 	}
 
-	analysisCursor := semanticCursor(request.Source, item)
+	analysisCursor := semanticCursor(tokens, item)
 	completionRequest := CompletionRequest{
 		Source: request.Source, Cursor: analysisCursor, Mode: request.Mode, Context: request.Context,
 	}
@@ -80,7 +81,7 @@ func Hover(request SemanticRequest) (HoverInfo, bool) {
 		}
 	}
 
-	if symbol, found := semanticSymbol(item.Lexeme, request.Source, analysisCursor, request.Context); found {
+	if symbol, found := semanticSymbol(item, request.Source, analysisCursor, request.Context); found {
 		if symbol.Type.Nullable {
 			if typ, ok := checkedExpressionAt(request.Source, request.Mode, item.Span.Start.Offset, false); ok {
 				symbol.Type = typ
@@ -165,7 +166,7 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 	if !ok || item.Kind != token.Identifier {
 		return DefinitionInfo{}, false
 	}
-	analysisCursor := semanticCursor(request.Source, item)
+	analysisCursor := semanticCursor(tokens, item)
 	completionRequest := CompletionRequest{
 		Source: request.Source, Cursor: analysisCursor, Mode: request.Mode, Context: request.Context,
 	}
@@ -184,7 +185,7 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 		// A label without a known declaration cannot be a same-named local.
 		return DefinitionInfo{}, false
 	}
-	if symbol, found := semanticSymbol(item.Lexeme, request.Source, analysisCursor, request.Context); found && symbol.Definition != nil {
+	if symbol, found := semanticSymbol(item, request.Source, analysisCursor, request.Context); found && symbol.Definition != nil {
 		return definitionInfo(symbol.Definition), true
 	}
 	if definition, found := declarationAt(request.Context, request.Path, tokens, item); found {
@@ -489,6 +490,7 @@ func lexicalDefinition(path string, tokens []token.Token, reference token.Token)
 
 func lexicalDeclaration(tokens []token.Token, reference token.Token) (token.Token, bool) {
 	scopes := lexicalScopeRanges(tokens)
+	initializers := activeInitializers(tokens, scopes, reference.Span.Start.Offset)
 	var found token.Token
 	matched := false
 	foundScopeSize := 0
@@ -500,7 +502,7 @@ func lexicalDeclaration(tokens []token.Token, reference token.Token) (token.Toke
 			continue
 		}
 		scope := innermostLexicalScope(scopes, item.Span.Start.Offset)
-		if !lexicalAssignmentDeclaration(tokens, index) && !lexicalParameterDeclaration(tokens, index) && !lexicalBlockDeclaration(tokens, index) && !scope.Pattern.declares(item) {
+		if !lexicalAssignmentDeclaration(tokens, index, initializers) && !lexicalParameterDeclaration(tokens, index) && !lexicalBlockDeclaration(tokens, index) && !scope.Pattern.declares(item) {
 			continue
 		}
 		if reference.Span.Start.Offset < scope.Start || scope.End < reference.Span.End.Offset {
@@ -561,7 +563,7 @@ func lexicalScopeRanges(tokens []token.Token) []lexicalScopeRange {
 		if item.Kind == token.Identifier && lexicalEndBlockOpener(item.Lexeme) {
 			if item.Lexeme == "if" && index > 0 && tokens[index-1].Span.Start.Line == item.Span.Start.Line && tokens[index-1].Kind != token.Newline {
 				switch tokens[index-1].Lexeme {
-				case ":=", "=", "(", ",", "return", "then":
+				case ":=", "=", "(", ",", "return", "then", ";", "|":
 				default:
 					continue
 				}
@@ -573,7 +575,7 @@ func lexicalScopeRanges(tokens []token.Token) []lexicalScopeRange {
 		if item.Lexeme == "{" {
 			scopeIndex := -1
 			if lexicalBraceBlock(tokens, index) {
-				scopes = append(scopes, lexicalScopeRange{Start: item.Span.Start.Offset, End: end})
+				scopes = append(scopes, lexicalScopeRange{Kind: "{", Start: item.Span.Start.Offset, End: end})
 				scopeIndex = len(scopes) - 1
 			}
 			frames = append(frames, lexicalScopeFrame{Close: "}", Scope: scopeIndex})
@@ -616,7 +618,47 @@ func innermostLexicalScope(scopes []lexicalScopeRange, offset int) lexicalScopeR
 	return result
 }
 
-func lexicalAssignmentDeclaration(tokens []token.Token, index int) bool {
+// A local becomes visible after its initializer. Keep the active := at
+// each nesting level so a newline inside an argument or block cannot
+// make the new name hide the one used to compute its value.
+func activeInitializers(tokens []token.Token, scopes []lexicalScopeRange, cursor int) []int {
+	active := []int{-1}
+	nextScope := 1
+	for _, item := range tokens {
+		start := item.Span.Start.Offset
+		if start >= cursor {
+			break
+		}
+		if item.Kind == token.String || item.Kind == token.Comment {
+			continue
+		}
+		if nextScope < len(scopes) && scopes[nextScope].Start == start {
+			kind := scopes[nextScope].Kind
+			nextScope++
+			if kind != "" {
+				active = append(active, -1)
+			} else {
+				active[len(active)-1] = -1 // next branch of if or case
+			}
+			continue
+		}
+		switch {
+		case item.Lexeme == ":=":
+			active[len(active)-1] = start
+		case item.Kind == token.Newline || item.Lexeme == ";":
+			active[len(active)-1] = -1
+		case item.Lexeme == "(" || item.Lexeme == "[" || item.Lexeme == "{":
+			active = append(active, -1)
+		case item.Lexeme == ")" || item.Lexeme == "]" || item.Lexeme == "}" || item.Lexeme == "end":
+			if len(active) > 1 {
+				active = active[:len(active)-1]
+			}
+		}
+	}
+	return active
+}
+
+func lexicalAssignmentDeclaration(tokens []token.Token, index int, initializers []int) bool {
 	for next := index + 1; next < len(tokens); next++ {
 		if tokens[next].Kind == token.Comment {
 			continue
@@ -625,7 +667,7 @@ func lexicalAssignmentDeclaration(tokens []token.Token, index int) bool {
 			return false
 		}
 		if tokens[next].Lexeme == ":=" {
-			return true
+			return !slices.Contains(initializers, tokens[next].Span.Start.Offset)
 		}
 		if tokens[next].Lexeme != ":" && tokens[next].Kind != token.Identifier && tokens[next].Lexeme != "<" && tokens[next].Lexeme != ">" && tokens[next].Lexeme != "?" && tokens[next].Lexeme != "," {
 			return false
@@ -696,26 +738,25 @@ func nextSemanticToken(tokens []token.Token, index int) int {
 
 // Read through a declaration's annotation or initializer, but keep a use
 // inside its own lexical scope even when the closing brace is on this line.
-func semanticCursor(source string, item token.Token) int {
+func semanticCursor(tokens []token.Token, item token.Token) int {
 	offset := item.Span.End.Offset
-	if offset <= len(source) && !strings.HasPrefix(strings.TrimLeft(source[offset:], " \t"), ":") {
+	i := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Offset >= offset })
+	if i == len(tokens) || tokens[i].Lexeme != ":" && tokens[i].Lexeme != ":=" {
 		return offset
 	}
-	if offset < 0 {
-		return 0
+	for _, next := range tokens[i:] {
+		if next.Kind == token.Newline || next.Kind == token.EOF || next.Lexeme == ";" {
+			return next.Span.Start.Offset
+		}
 	}
-	if offset > len(source) {
-		return len(source)
-	}
-	if newline := strings.IndexByte(source[offset:], '\n'); newline >= 0 {
-		return offset + newline
-	}
-	return len(source)
+	return offset
 }
 
-func semanticSymbol(name, source string, cursor int, context Context) (Symbol, bool) {
-	if symbol, ok := checkedSymbolLookup(source, cursor, context)(name); ok {
-		return symbol, true
+func semanticSymbol(item token.Token, source string, readUntil int, context Context) (Symbol, bool) {
+	name := item.Lexeme
+	lexical, _ := lexicalSymbolsAt(source, item.Span.End.Offset, readUntil, context)
+	if symbol, ok := symbolLookup(lexical, context)(name); ok {
+		return symbol, symbol.Type.Kind != types.Invalid
 	}
 	if detail, keyword := keywordDetails[name]; keyword {
 		return Symbol{Name: name, Kind: CompletionKeyword, Detail: detail}, true

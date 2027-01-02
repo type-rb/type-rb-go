@@ -585,6 +585,14 @@ end
 func TestCurrentBufferReferencesInInterpolations(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "main.trb")
 	for _, tc := range []struct{ name, marked string }{
+		{"initializer", "def main()\n §name := \"Ada\"\n" +
+			`if true; name := "📚 #{§name.upc}"; puts(name); end; puts(§name)` + "\nend\n"},
+		{"new binding", "def main()\n name := \"Ada\"\n" +
+			`if true; §name := "📚 #{name.upc}"; puts(§name); end; puts(name)` + "\nend\n"},
+		{"multiline initializer", "§name := \"Ada\"\nif true\n name := [1].map do |n|\n" +
+			`puts(n); "#{§name.upc}"` + "\n end\n puts(name)\nend\nputs(§name)"},
+		{"after conditional on same line", "def main()\n §name := \"Ada\"\n" +
+			`puts("ok"); if true; name := 2; puts(name); end; puts("📚 #{§name.upc}")` + "\nend\n"},
 		{"same field and label", "§name := User.new(name: \"Ada\")\n" +
 			`puts("📚 name #{§name.na} / #{§name.name}")`},
 		{"adjacent", "§name := \"Ada\"\n" +

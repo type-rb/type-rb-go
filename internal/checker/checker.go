@@ -2395,7 +2395,13 @@ func (c *Checker) checkStatementSequence(statements []ast.Statement, sc *scope) 
 				variableType.Readonly = false
 			}
 			if previous, exists := sc.values[n.Name]; exists {
-				c.errorRelated(diagnostic.DuplicateBinding, n.Span(), fmt.Sprintf("%s was already declared; use = to reassign", n.Name), "first declaration", previous.span)
+				message := n.Name + " was already declared"
+				if previous.mutable {
+					message += ". Use = to assign a compatible value"
+				} else {
+					message += " and is immutable. Choose another name"
+				}
+				c.errorRelated(diagnostic.DuplicateBinding, n.Span(), message, "first declaration", previous.span)
 			} else {
 				if n.Constant && isReferenceType(variableType) {
 					variableType.Readonly = true

@@ -3,6 +3,7 @@ package languageservice
 import (
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/type-rb/type-rb-go/internal/ast"
@@ -38,11 +39,8 @@ func (c *Context) cursorSource(source string, cursor int) (string, bool) {
 			return string(text), position.Text
 		}
 		start := offset + position.StringStart
-		// A quoted Symbol stores #{...} as data. Parse an empty quoted
-		// value at this position so even an unfinished input is unambiguous
-		// after an argument label, Hash key or conditional colon.
-		if prefix := string(text[:start]); strings.HasSuffix(strings.TrimRight(prefix, " \t\r"), ":") &&
-			(c.literalNames[start] || editorLiteralNames(prefix + `""`)[start]) {
+		// A quoted Symbol stores #{...} as data.
+		if c.symbolStart(string(text[:start])) {
 			return string(text), true
 		}
 		offset += position.ExpressionStart
@@ -53,6 +51,15 @@ func (c *Context) cursorSource(source string, cursor int) (string, bool) {
 		}
 		text[offset-1] = '('
 	}
+}
+
+// A Symbol with no name yet has no token at the cursor. Parse an empty
+// quoted value to distinguish it from an annotation, an argument label,
+// a Hash key or a conditional colon. REPL commands are handled by the reader.
+func (c Context) symbolStart(prefix string) bool {
+	before := strings.TrimRight(prefix, " \t\r")
+	return strings.HasSuffix(before, ":") && !strings.HasSuffix(before, "::") &&
+		(c.literalNames[len(prefix)] || editorLiteralNames(prefix + `""`)[len(prefix)])
 }
 
 // WithoutSources drops checked declarations from edited files. Locals in
@@ -77,10 +84,40 @@ func (c Context) WithoutSources(changed map[string]bool) Context {
 	return withoutHiddenTypes(c, hidden)
 }
 
+// A missing closing delimiter can make the parser treat several lines as
+// a single native statement. If a new declaration follows on its own line,
+// recover only the literal names in that suffix. Keep the original parse
+// and diagnostics, including the offsets used for edits.
+func parseEditorSource(source string) (*ast.Program, []diagnostic.Diagnostic, map[int]bool) {
+	program, problems, names := parseEditorFragment(source)
+	tokens := program.Tokens
+	for _, island := range program.NativeIslands {
+		span := island.Span
+		if !island.WholeStatement || span.Start.Line == span.End.Line {
+			continue
+		}
+		first := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Line > span.Start.Line })
+		for _, item := range tokens[first:] {
+			if item.Span.Start.Offset >= span.End.Offset {
+				break
+			}
+			if item.Lexeme == ":=" {
+				start := strings.LastIndexByte(source[:item.Span.Start.Offset], '\n') + 1
+				_, _, more := parseEditorFragment(source[start:span.End.Offset])
+				for offset := range more {
+					names[start+offset] = true
+				}
+				break
+			}
+		}
+	}
+	return program, problems, names
+}
+
 // A brace block is parsed only after its closing brace arrives. Recover
 // literal names for editor queries on an open block, without changing the
 // actual syntax tree, diagnostic list or any real source offsets.
-func parseEditorSource(source string) (*ast.Program, []diagnostic.Diagnostic, map[int]bool) {
+func parseEditorFragment(source string) (*ast.Program, []diagnostic.Diagnostic, map[int]bool) {
 	program, problems, names := parser.ParseWithSymbolNames([]byte(source))
 	if len(problems) == 0 || !strings.Contains(source, ":") {
 		return program, problems, names
@@ -145,11 +182,19 @@ func withSourceDeclarations(context Context, source string, cursor int, mode str
 		} else {
 			active := program
 			if len(problems) > 0 {
-				active = variablePrefix(source, cursor, literals)
+				active = variablePrefix(source, cursor, program.Tokens, literals)
 			}
 			if active != nil {
-				checked := checkEditorProgram(active, mode)
+				checked, diagnostics := checkEditorProgram(active, mode)
 				context.variables = localTypeNames(checked.Resolution).variableTypes(checked)
+				// The checker retains the first binding after a duplicate.
+				// Mark only the rejected declaration. A later use cannot
+				// safely take either type until the conflict is resolved.
+				for _, d := range diagnostics {
+					if d.Code == diagnostic.DuplicateBinding {
+						context.variables[d.Span.Start.Offset] = types.Type{Kind: types.Invalid}
+					}
+				}
 			}
 		}
 	}
