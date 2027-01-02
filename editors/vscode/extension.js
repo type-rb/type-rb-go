@@ -1,6 +1,6 @@
 "use strict";
 
-const { readFile, stat } = require("node:fs/promises");
+const { lstat, readFile, stat } = require("node:fs/promises");
 const path = require("node:path");
 const vscode = require("vscode");
 const { LanguageClient, State } = require("vscode-languageclient/node");
@@ -56,6 +56,7 @@ async function activate(context) {
 	const configs = vscode.workspace.createFileSystemWatcher("**/trbconfig.jsonc");
 	const refresh = () => projectManager?.scheduleReload();
 	context.subscriptions.push(
+		projectManager.watchDirectories(),
 		configs, configs.onDidCreate(refresh), configs.onDidChange(refresh), configs.onDidDelete(refresh),
 		vscode.workspace.onDidChangeWorkspaceFolders(refresh),
 		vscode.workspace.onDidChangeConfiguration((event) => {
@@ -165,7 +166,7 @@ class ProjectManager {
 		const retired = new Set(this.projects);
 		this.projects = candidates.map((project) => {
 			const previous = this.projectForConfigPath(project.configPath);
-			if (!force && previous?.client && previous.source === project.source
+			if (!force && previous?.client && !previous.rescanSources && previous.source === project.source
 				&& previous.workspaceFolder?.uri.fsPath === project.workspaceFolder?.uri.fsPath
 				&& previous.testCommand === project.server.command) {
 				retired.delete(previous);
@@ -209,6 +210,50 @@ class ProjectManager {
 		return this.projects.some((project) => containsPath(project.root, filename) || containsPath(project.sourceRoot, filename));
 	}
 
+	// When a directory moves VS Code can report just its path. Watch the
+	// workspace even when no project has been discovered yet.
+	watchDirectories(pattern = "**/*") {
+		const watcher = vscode.workspace.createFileSystemWatcher(pattern, false, true, false);
+		const ignored = (file) => file.split(path.sep).some((part) => [".git", ".trb", "node_modules"].includes(part))
+			|| this.projects.some((project) => containsPath(project.outputRoot, file));
+		watcher.onDidDelete(({ fsPath }) => {
+			if (ignored(fsPath)) return;
+			for (const project of this.projects) {
+				if (containsPath(fsPath, project.root)) this.scheduleReload();
+				if (containsPath(fsPath, project.sourceRoot)
+					|| (containsPath(project.sourceRoot, fsPath) && typeRBTests?.hasTestsBelow(project, fsPath))) {
+					project.rescanSources = true;
+					this.scheduleReload();
+				}
+			}
+		});
+		watcher.onDidCreate(async (uri) => {
+			const directory = uri.fsPath;
+			const folder = vscode.workspace.getWorkspaceFolder(uri);
+			if (ignored(directory)) return;
+			try {
+				if (!(await lstat(directory)).isDirectory()) return;
+				const contains = async (glob) => (await vscode.workspace.findFiles(
+					new vscode.RelativePattern(uri, glob), "**/{.git,.trb,node_modules}/**", 1
+				)).length > 0;
+				// Servers can cache file paths. Restart only the affected
+				// projects, keeping unsaved documents in the editor.
+				const owners = this.projects.filter((project) => containsPath(project.sourceRoot, directory));
+				const tests = owners.length > 0 && await contains("**/*_test.trb");
+				for (const project of this.projects) {
+					if (containsPath(directory, project.sourceRoot) || (tests && owners.includes(project))) {
+						project.rescanSources = true;
+						this.scheduleReload();
+					}
+				}
+				if (folder && await contains("**/trbconfig.jsonc")) this.scheduleReload();
+			} catch (error) {
+				if (error.code !== "ENOENT" && error.code !== "ENOTDIR") console.error("Cannot scan TypeRB directory:", error);
+			}
+		});
+		return watcher;
+	}
+
 	async startProject(project, index) {
 		const server = project.server;
 		// Deleting a whole project can produce only a directory event, with
@@ -218,6 +263,18 @@ class ProjectManager {
 			true, true, false
 		);
 		project.rootWatcher.onDidDelete(() => this.scheduleReload());
+		if (!vscode.workspace.getWorkspaceFolder(vscode.Uri.file(project.sourceRoot))) {
+			const root = containsPath(project.root, project.sourceRoot) ? project.root : project.sourceRoot;
+			project.directoryWatcher = this.watchDirectories(new vscode.RelativePattern(root, "**/*"));
+		}
+		// A server may exit at startup when sourceDir is absent. Keep the
+		// directory watcher alive until it returns, even for an empty folder.
+		try {
+			await stat(project.sourceRoot);
+		} catch (error) {
+			if (error.code === "ENOENT" || error.code === "ENOTDIR") return;
+			throw error;
+		}
 		project.watcher = vscode.workspace.createFileSystemWatcher(
 			new vscode.RelativePattern(project.sourceRoot, "**/*.trb")
 		);
@@ -566,6 +623,7 @@ async function disposeClient(project) {
 	project.clientState?.dispose();
 	project.fileRootNotification?.dispose();
 	project.rootWatcher?.dispose();
+	project.directoryWatcher?.dispose();
 	project.watcher?.dispose();
 	try {
 		if (project.client?.needsStop()) await project.client.dispose();
@@ -764,6 +822,15 @@ class TypeRBTestController {
 
 	async refresh() {
 		await Promise.all(this.manager.projects.map((project) => this.refreshProject(project)));
+	}
+
+	hasTestsBelow(project, directory) {
+		for (const entry of this.metadata.values()) {
+			if (entry.project !== project || entry.kind !== "file") continue;
+			const file = entry.item.uri.fsPath;
+			if (file !== directory && containsPath(directory, file)) return true;
+		}
+		return false;
 	}
 
 	removeProject(project) {

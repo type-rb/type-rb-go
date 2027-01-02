@@ -116,7 +116,8 @@ Without Debugging while their source-debugger adapters are developed.
 
 Use the Testing view to run a project or a file. In the Command Palette,
 **TypeRB: Run Test File** runs the current file. Failures link to the
-original assertion in the `.trb` source.
+original assertion in the `.trb` source. Moving a test folder or a configured
+project updates the Testing view, including when you move it outside the editor.
 
 - With `trbg`, place the cursor inside a `test` block and choose
   **TypeRB: Run Test**, or use **▶ Run Test** above the case. Select a

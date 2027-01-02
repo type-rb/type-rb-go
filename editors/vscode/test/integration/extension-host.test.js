@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { access, mkdir, mkdtemp, readFile, rm, writeFile } = require("node:fs/promises");
+const { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } = require("node:fs/promises");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const vscode = require("vscode");
@@ -810,7 +810,6 @@ end
 		}
 	});
 
-
 	test("refreshes and runs file-scoped Test Explorer items with identical suite and case names", async function () {
 		this.timeout(90000);
 		const source = 'import { describe, expect, test } from trb/std/test\ndescribe("Totals") do\n\ttest("same") do\n\t\texpect(1).to_equal(1)\n\tend\nend\n';
@@ -853,6 +852,41 @@ end
 			await vscode.workspace.fs.writeFile(files[1], Buffer.from(source.replace('"same"', '"new case"')));
 			await waitFor(async () => (await items(files[1])).length === 3, "recreated file replaces cached tests");
 			assert.equal(await vscode.commands.executeCommand("typerb.runTest", files[1], "Totals / new case"), true);
+
+			// A change outside VS Code may report only the parent directory.
+			const oldDir = path.join(root, "src", "before");
+			const newDir = path.join(root, "src", "after");
+			const child = (dir) => vscode.Uri.file(path.join(dir, "nested_test.trb"));
+			await mkdir(oldDir);
+			await vscode.workspace.fs.writeFile(child(oldDir), Buffer.from(source));
+			await waitFor(async () => (await items(child(oldDir))).length === 3, "nested tests appear");
+			await rename(oldDir, newDir);
+			await waitFor(async () => (await items(child(oldDir))).length === 0 &&
+				(await items(child(newDir))).length === 3, "moved tests use the new path");
+			await rm(newDir, { recursive: true });
+			await waitFor(async () => (await items(child(newDir))).length === 0 &&
+				(await items(files[0])).length === 3, "removed directory leaves sibling tests intact");
+
+			const src = path.join(root, "src");
+			const moved = path.join(root, "moved");
+			await rename(src, moved);
+			await waitFor(async () => (await items(files[0])).length === 0, "missing source directory");
+			await rename(moved, src);
+			await waitFor(async () => (await items(files[0])).length === 3 &&
+				(await items(files[1])).length === 3, "tests return with their source directory");
+
+			// Move the entire project back without writing its config again.
+			const staging = await mkdtemp(path.join(path.dirname(workspaceRoot), "staged-"));
+			try {
+				const outside = path.join(staging, "project");
+				await rename(root, outside);
+				await waitFor(async () => (await items(files[0])).length === 0, "project leaves workspace");
+				await rename(outside, root);
+				await waitFor(async () => (await items(files[0])).length === 3 &&
+					(await items(files[1])).length === 3, "existing project moves into workspace");
+			} finally {
+				await rm(staging, { recursive: true, force: true });
+			}
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
