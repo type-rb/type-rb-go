@@ -160,6 +160,7 @@ func TestRenameCheckedOccurrencesPreservesBehavior(t *testing.T) {
 	}{
 		{"instance field", "n", "value", "n: Integer\n\tdef initialize", 3},
 		{"local", "item", "row", "item :=", 3},
+		{"local named type", "item", "type", "item :=", 3},
 		{"from interpolation", "item", "row", "item.title", 3},
 		{"interpolated block", "item", "entry", "item| item.title", 2},
 		{"field", "title", "label", "title: String", 5},

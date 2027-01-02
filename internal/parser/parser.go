@@ -112,10 +112,6 @@ func (p *Parser) parseStatement() ast.Statement {
 		return p.parseTypeAlias()
 	case "newtype":
 		return p.parseNewtype()
-	case "type":
-		statement := p.parseTypeAlias()
-		p.migrationErrorAt(statement.Span(), typeAliasMovedMessage)
-		return statement
 	case "module":
 		return p.parseModule()
 	case "interface":
@@ -152,6 +148,14 @@ func (p *Parser) parseStatement() ast.Statement {
 	if len(line) == 0 {
 		p.pos = next
 		return nil
+	}
+	// Keep migration hints for unfinished declarations like "type UserId".
+	// A leading "type" can also be an ordinary binding or expression.
+	if word == "type" && len(line) > 1 && line[1].Kind == token.Identifier &&
+		(isConstantName(line[1].Lexeme) || topLevelIndex(line, "=") > 1) {
+		statement := p.parseTypeAlias()
+		p.migrationErrorAt(statement.Span(), typeAliasMovedMessage)
+		return statement
 	}
 	base := ast.Base{SourceSpan: spanOf(line), TrailingComment: comment}
 	if word == "return" {

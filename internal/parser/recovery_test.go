@@ -82,15 +82,37 @@ func TestParseAliasAndNewtypeDeclarations(t *testing.T) {
 }
 
 func TestParseLegacyTypeAliasReportsMigration(t *testing.T) {
-	program, diagnostics := Parse([]byte("type UserId = Integer\n"))
-	if len(program.Statements) != 1 {
-		t.Fatalf("statements=%#v", program.Statements)
+	for _, source := range []string{"type UserId = Integer", "type List<T> = Array<T>"} {
+		program, diagnostics := Parse([]byte(source + "\n"))
+		if len(program.Statements) != 1 {
+			t.Fatalf("%q: statements=%#v", source, program.Statements)
+		}
+		if _, ok := program.Statements[0].(*ast.TypeAliasStatement); !ok {
+			t.Fatalf("%q: recovered statement=%#v", source, program.Statements[0])
+		}
+		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Message, "use alias") || !strings.Contains(diagnostics[0].Message, "or newtype") {
+			t.Fatalf("%q: diagnostics=%v", source, diagnostics)
+		}
 	}
-	if _, ok := program.Statements[0].(*ast.TypeAliasStatement); !ok {
-		t.Fatalf("recovered statement=%#v", program.Statements[0])
+	_, diagnostics := Parse([]byte("type UserId\n"))
+	for _, item := range diagnostics {
+		if item.Message == typeAliasMovedMessage {
+			return
+		}
 	}
-	if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Message, "use alias") || !strings.Contains(diagnostics[0].Message, "or newtype") {
-		t.Fatalf("diagnostics=%v", diagnostics)
+	t.Fatalf("missing migration hint on unfinished alias: %v", diagnostics)
+}
+
+func TestParseTypeIdentifierAtStatementStart(t *testing.T) {
+	for _, source := range []string{
+		`type := "Ada"`, `type: String := "Ada"`, `type = "Gus"`,
+		"type", "type.upcase()", "type()", "type[0]", "type == other",
+		"type catch |error|\nreturn recover(error)\nend",
+	} {
+		program, diagnostics := Parse([]byte(source + "\n"))
+		if len(diagnostics) != 0 || len(program.Statements) != 1 || len(program.NativeIslands) != 0 {
+			t.Errorf("%q: statements=%#v diagnostics=%v", source, program.Statements, diagnostics)
+		}
 	}
 }
 
