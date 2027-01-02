@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/type-rb/type-rb-go/internal/diagnostic"
@@ -53,6 +54,40 @@ func TestAnalyzeProjectProducesSemanticArtifactsWithoutBackendOutput(t *testing.
 		if len(generated.Output) == 0 || generated.SourceMap.Version != sourcemap.Version {
 			t.Fatalf("compiled artifact has no generated output or source map: %#v", generated)
 		}
+	}
+}
+
+func TestDuplicateBindingReportsOriginalMutability(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			for _, tc := range []struct {
+				source  string
+				mutable bool
+			}{
+				{"def f()\n value := 1\n mut value := 2\n puts(value)\nend\n", false},
+				{"def f()\n mut value := 1\n value := 2\n puts(value)\nend\n", true},
+				{"def f(value: Integer)\n value := 2\n puts(value)\nend\n", false},
+				{"def f(mut value: Integer)\n value := 2\n puts(value)\nend\n", true},
+				{"LIMIT := 1\nLIMIT := 2\n", false},
+			} {
+				items := compileErrorDiagnostics(t, func() error {
+					_, err := Compile("example.trb", []byte(tc.source), mode)
+					return err
+				})
+				if len(items) != 1 || items[0].Code != diagnostic.DuplicateBinding {
+					t.Errorf("expected one duplicate binding for %q, got %+v", tc.source, items)
+					continue
+				}
+				item := items[0]
+				if strings.Contains(strings.ToLower(item.Message), "use =") != tc.mutable ||
+					strings.Contains(item.Message, "immutable") == tc.mutable {
+					t.Errorf("wrong assignment advice for %q: %s", tc.source, item.Message)
+				}
+				if len(item.Related) != 1 || item.Related[0].Location.Span.Start.Line != item.Span.Start.Line-1 {
+					t.Errorf("missing first declaration for %q: %+v", tc.source, item)
+				}
+			}
+		})
 	}
 }
 

@@ -257,6 +257,82 @@ func TestDiscardedIterationParametersAreNotReadable(t *testing.T) {
 	}
 }
 
+func TestCompletionAfterDuplicateBinding(t *testing.T) {
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		t.Run(mode, func(t *testing.T) {
+			const start = "def main()\n name := \"Ada\"\n"
+			for _, tc := range []struct{ body, want, reject string }{
+				{"name := name.upc^", "upcase", "positive?"},
+				{"if true; name: Integer := name.upc^ase().size() # end", "upcase", "positive?"},
+				{"name := greet(\n name.upc^\n)", "upcase", "positive?"},
+				{"name := [1].map { |n|\n puts(n); name.upc^\n}", "upcase", "positive?"},
+				{"name := [1].map do |n|\n puts(n)\n name.upc^\nend", "upcase", "positive?"},
+				{"name := if true\n name.upc^\nelse\n \"other\"\nend", "upcase", "positive?"},
+				{"name: Integer := name.upc^ase().size()", "upcase", "positive?"},
+				{"mut name := \"📚 #{name.upc^}\"", "upcase", "positive?"},
+				{"[1].each { |name| name := name.pos^ }", "positive?", "upcase"},
+				{"if true\n name: Integer := name.si^ze()\nend", "size", "positive?"},
+				{"if true\n name: Integer := name.size()\n puts(name.pos^)\nend", "positive?", "upcase"},
+				{"name := unknown()\n puts(nam^)", "", "name"},
+				{"name := unknown()\n puts(name.upc^)", "", "upcase"},
+				{"name := unknown()\n puts((name).upc^)", "", "upcase"},
+				{"name := unknown()\n puts(name.strip().upc^)", "", "upcase"},
+				{"name := unknown()\n puts(\"📚 #{name.upc^}\")", "", "upcase"},
+				{"name := 2\n puts(name.pos^)", "", "positive?"},
+				{"mut name: Integer := 2\n puts(name.pos^)", "", "positive?"},
+				{"name := 2\n puts(name.upc^)", "", "upcase"},
+				{"name := 2\n puts(name.^)", "", "upcase"},
+				{"name := 2; puts(name.^", "", "positive?"},
+				{"name := \"Bee\"; puts((name).upc^", "", "upcase"},
+				{"name := \"Bee\"; puts(\"📚 ; #{name.upc^", "", "upcase"},
+				{"name := \"Bee\"; puts(name.^ # ;", "", "upcase"},
+				{"[1].each { |name| name := \"Bee\"; puts(name.upc^", "", "upcase"},
+				{"if true\n [1].each { |name|\n name := 2\n puts(name.pos^", "", "positive?"},
+				{"[1].each { |n| if true; name := n; name := \"B\"; puts(name.upc^", "", "upcase"},
+				{"puts(name.upc^)\n name := 2", "upcase", "positive?"},
+				{"name = invalid()\n puts(name.upc^)", "upcase", "positive?"},
+				{"other := 1\n other := unknown()\n puts(name.upc^)", "upcase", "positive?"},
+				{"if true\n name := 2\n puts(name.pos^)\nend", "positive?", "upcase"},
+				{"if true\n name := 2\n name := unknown()\nend\n puts(name.upc^)", "upcase", "positive?"},
+				{"name := unknown()\n [3].each { |name| puts(name.pos^) }", "positive?", "upcase"},
+				{"name := unknown()\n puts(:name.upc^)", "upcase", "positive?"},
+			} {
+				source := start + strings.Replace(tc.body, "^", "", 1) + "\nend\n"
+				cursor := len(start) + strings.Index(tc.body, "^")
+				items := languageservice.Complete(languageservice.CompletionRequest{Mode: mode, Source: source, Cursor: cursor})
+				_, want := findCompletion(items, tc.want)
+				_, reject := findCompletion(items, tc.reject)
+				if tc.want != "" && !want || reject {
+					t.Errorf("Complete(%q) = %v, want %q, reject %q", tc.body, labels(items), tc.want, tc.reject)
+				}
+			}
+			for _, tc := range []struct{ body, want string }{
+				{"name := na^me.upcase()", "name: String"},
+				{"if true\n na^me: Integer := name.size()\nend", "name: Integer"},
+				{"if true; na^me: Integer := name.size(); end", "name: Integer"},
+				{"la^bel := \"a;b\"; label := 1; puts(label)", "label: String"},
+				{"la^bel := \"Ada\"; if true; label := 2; puts(label); end", "label: String"},
+				{"if true; na^me: Integer := name.size(); name := 2; end", "name: Integer"},
+				{"if true; name: Integer := na^me.size(); end", "name: String"},
+				{"name := 2\n puts(na^me)", ""},
+				{"name := unknown()\n puts(name.up^case())", ""},
+				{"name := unknown()\n puts(:na^me)", "String"},
+				{"other := 2\n other := 1\n puts(na^me)", "name: String"},
+				{"puts(na^me)\n name := 1", "name: String"},
+				{"if true\n name := 2\n puts(na^me)\nend", "name: Integer"},
+			} {
+				before, after, _ := strings.Cut(tc.body, "^")
+				hover, ok := languageservice.Hover(languageservice.SemanticRequest{
+					Mode: mode, Source: start + before + after + "\nend\n", Cursor: len(start) + len(before),
+				})
+				if ok != (tc.want != "") || hover.Detail != tc.want {
+					t.Errorf("Hover(%q) = (%q, %v), want %q", tc.body, hover.Detail, ok, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestMemberCompletionBeforeFirstSuccessfulCheck(t *testing.T) {
 	for _, test := range []struct{ source, want, reject string }{
 		{"User.", "new", "name"},

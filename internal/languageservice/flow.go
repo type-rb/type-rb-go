@@ -6,10 +6,11 @@ import (
 
 	"github.com/type-rb/type-rb-go/internal/ast"
 	"github.com/type-rb/type-rb-go/internal/checker"
+	"github.com/type-rb/type-rb-go/internal/diagnostic"
 	"github.com/type-rb/type-rb-go/internal/identity"
-	"github.com/type-rb/type-rb-go/internal/lexer"
 	"github.com/type-rb/type-rb-go/internal/parser"
 	"github.com/type-rb/type-rb-go/internal/resolver"
+	"github.com/type-rb/type-rb-go/internal/token"
 	"github.com/type-rb/type-rb-go/internal/types"
 )
 
@@ -85,21 +86,38 @@ func (names typeSpellings) variableTypes(checked checker.Result) map[int]types.T
 // An unfinished call can prevent parsing the file around the cursor.
 // Keep complete preceding statements and close only the pending blocks
 // in this query. No declarations after the cursor enter lexical scope.
-func variablePrefix(source string, cursor int, literals map[int]bool) *ast.Program {
+func variablePrefix(source string, cursor int, tokens []token.Token, literals map[int]bool) *ast.Program {
 	if cursor < 0 || cursor > len(source) {
 		return nil
 	}
-	end := strings.LastIndexByte(source[:cursor], '\n')
-	if end < 0 || !strings.Contains(source[:end], ":=") {
+	// Only real separators count. A semicolon in a string or a comment
+	// must not cut a declaration in half.
+	stop := -1
+	for i, item := range slices.Backward(tokens) {
+		if item.Span.End.Offset <= cursor && (item.Kind == token.Newline || item.Lexeme == ";") {
+			stop = i
+			break
+		}
+	}
+	if stop < 0 {
+		return nil
+	}
+	end := tokens[stop].Span.Start.Offset
+	if !strings.Contains(source[:end], ":=") {
 		return nil
 	}
 	prefix := source[:end]
-	tokens, _ := lexer.Lex([]byte(prefix))
+	tokens = slices.Clone(tokens[:stop])
 	classifyLiteralNames(tokens, literals)
 	scopes := lexicalScopeRanges(tokens)
 	suffix := strings.Builder{}
-	for _, scope := range scopes[1:] {
-		if !scope.Closed {
+	for _, scope := range slices.Backward(scopes[1:]) {
+		if scope.Closed {
+			continue
+		}
+		if scope.Kind == "{" {
+			suffix.WriteString("\n}")
+		} else {
 			suffix.WriteString("\nend")
 		}
 	}
@@ -110,10 +128,9 @@ func variablePrefix(source string, cursor int, literals map[int]bool) *ast.Progr
 	return program
 }
 
-func checkEditorProgram(program *ast.Program, mode string) checker.Result {
+func checkEditorProgram(program *ast.Program, mode string) (checker.Result, []diagnostic.Diagnostic) {
 	resolution, _ := resolver.Resolve(program, resolver.Options{Mode: mode})
-	checked, _ := checker.CheckWithOptions(program, resolution, checker.Options{InteractiveTopLevel: true, AllowUnusedImports: true})
-	return checked
+	return checker.CheckWithOptions(program, resolution, checker.Options{InteractiveTopLevel: true, AllowUnusedImports: true})
 }
 
 // The type of a nullable local can change at each use. Ask the checker for
@@ -129,7 +146,7 @@ func checkedExpressionAt(source, mode string, at int, member bool) (types.Type, 
 	if len(problems) > 0 {
 		return types.Type{}, false
 	}
-	checked := checkEditorProgram(program, mode)
+	checked, _ := checkEditorProgram(program, mode)
 	for expr, typ := range checked.Expressions {
 		if member {
 			access, ok := expr.(*ast.MemberExpression)

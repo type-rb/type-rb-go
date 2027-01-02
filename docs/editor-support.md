@@ -80,6 +80,16 @@ even when a variable called `name` holds a number. A quoted Symbol such as
 `:"#{name}"` stores the braces and their contents as text, so the language
 server skips expression completions inside it.
 
+With `name := "Ada"` in scope, type `tag := :` and press Tab. The REPL
+leaves the Symbol name for you to type. Complete `tag := :name.upc` to
+get `"NAME"`. In `{name: name}`, completion treats the key as literal text
+and offers the variable in the value. In `{name => 1}` the key is an
+expression, so the variable is available there too.
+
+VS Code can suggest words from the document even inside literal text.
+To turn those suggestions off for TypeRB in one workspace, add
+`"editor.wordBasedSuggestions": "off"` to its `"[trb]"` settings.
+
 Inside an instance method, type `@` to list the declared fields. For
 example, if the class declares `@name: String`, Tab after `@na` completes
 the field and `@name.upc` completes to `@name.upcase()`. This also works
