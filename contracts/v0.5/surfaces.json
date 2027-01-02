@@ -8921,6 +8921,7 @@
       "TestBareUniqueCompletionCanBeCancelled (internal/repl/reader_pty_test.go)",
       "TestBareUniqueCompletionConfirmsThenSubmitsItsImport (internal/repl/reader_pty_test.go)",
       "TestBindRetainsParameterMutability (internal/repl/evaluator_test.go)",
+      "TestBufferedInterruptPreservesNextSubmission (internal/repl/reader_pty_test.go)",
       "TestCallbackNullableInvalidationAcrossREPLSubmissions (internal/repl/callback_nullable_test.go)",
       "TestCaseArmRedrawRemovesTheOldIndent (internal/repl/reader_pty_test.go)",
       "TestClassCompletionUsesThePendingMultilineDeclaration (internal/repl/reader_pty_test.go)",

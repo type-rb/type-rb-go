@@ -574,8 +574,13 @@ leaves its surrounding text alone.
 - Ctrl-R searches history in reverse. Repeat Ctrl-R to see an older match.
   Backspace edits the query. Enter accepts the match for editing. Ctrl-G
   restores the draft and cursor.
-- Ctrl-C interrupts input or evaluation. Ctrl-D deletes the character under
-  the cursor and exits only on an empty buffer.
+- Ctrl-C discards the current draft without saving it to history. You can
+  start typing the next submission immediately. During a history search or
+  while previewing a completion, Ctrl-C restores the draft first. During
+  evaluation it interrupts the running code.
+- Backspace and Delete still edit the draft when Tab has listed choices and
+  no candidate is selected. Ctrl-D deletes the character under the cursor
+  and exits only on an empty buffer.
 
 The REPL imposes no fixed iteration-count limit on Range or `while` loops.
 Range `each` reads values incrementally, and `each_slice` materializes only the

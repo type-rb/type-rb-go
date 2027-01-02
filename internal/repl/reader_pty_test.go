@@ -31,6 +31,40 @@ func TestCompletionRemainsCommittedBeforeTrailingInput(t *testing.T) {
 	}
 }
 
+func TestBufferedInterruptPreservesNextSubmission(t *testing.T) {
+	t.Setenv(replHistoryPTYChild, "\"a history entry\"")
+	for _, tc := range []struct {
+		name, input, want string
+		interrupts        int
+	}{
+		{"new command", "discard := 5\x03\"Ada\".upc\t", "\"Ada\".upcase()", 1},
+		{"unicode", "draft\x03名前 := \"Ada\"", "名前 := \"Ada\"", 1},
+		{"multiline", "puts(\rvalue\x03puts(42)", "puts(42)", 1},
+		{"completed method", "\"Ada\".upc\t\x03:help", ":help", 1},
+		{"list without selection", "\"Ada\".\t\x03:help", ":help", 1},
+		{"repeated interrupt", "draft\x03\x03:quit", ":quit", 2},
+		{"paste", "draft\x03\x1b[200~\"Ada\"\x1b[201~.upc\t", "\"Ada\".upcase()", 1},
+		{"Ctrl-G", "5\x0742", "42", 1},
+		{"Ctrl-X Ctrl-G", "5\x18\x0742", "42", 1},
+		{"backspace after list", "\"Ada\".\t\x7f + \"!\"", "\"Ada\" + \"!\"", 0},
+		{"Ctrl-H after list", "\"Ada\".\t\x08 + \"!\"", "\"Ada\" + \"!\"", 0},
+		{"delete after list", ":type \"Ada\". \x1b[D\t\x1b[3~upc\t", ":type \"Ada\".upcase()", 0},
+		{"Ctrl-D after list", "\"Ada\".\t\x04upc\t", "\"Ada\".upcase()", 0},
+		{"cancel selection", "\"Ada\".\t\t\x03upc\t", "\"Ada\".upcase()", 0},
+		{"cancel import", "mat\t\x03X", "matX", 0},
+		{"cancel history search", "dr\x12entry\x03aft", "draft", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Send the cancellation and the next keystrokes in one write.
+			output := runCompletionPTY(t, tc.input+"\r")
+			if bytes.Count(output, []byte("[INTERRUPTED]")) != tc.interrupts ||
+				!bytes.Contains(output, []byte("[LINE:"+tc.want+"]")) {
+				t.Fatalf("want %d interrupts then %q, got %q", tc.interrupts, tc.want, output)
+			}
+		})
+	}
+}
+
 func TestZeroArgumentCompletionInsertsParentheses(t *testing.T) {
 	output := runCompletionPTY(t, "\"hello\".si\t\r")
 	if !bytes.Contains(output, []byte("[LINE:\"hello\".size()]")) {
@@ -353,6 +387,13 @@ func TestCompletionPTYChild(t *testing.T) {
 	}
 	reader := &terminalSubmissionReader{terminal: terminal}
 	line, err := reader.Read()
+	for errors.Is(err, errInputInterrupted) {
+		if terminal.History.Current().Len() != len(history) {
+			t.Fatal("the interrupted draft entered history")
+		}
+		fmt.Fprint(os.Stdout, "[INTERRUPTED]")
+		line, err = reader.Read()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

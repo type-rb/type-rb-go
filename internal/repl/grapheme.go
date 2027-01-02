@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -30,7 +31,7 @@ func configureTerminalEditing(terminal *readline.Shell) error {
 	for _, name := range []string{
 		"self-insert", "backward-char", "forward-char", "backward-delete-char",
 		"delete-char", "end-of-file", "undo", "bracketed-paste-begin", "yank",
-		"up-line-or-history", "down-line-or-history",
+		"up-line-or-history", "down-line-or-history", "abort",
 	} {
 		if commands[name] == nil {
 			return fmt.Errorf("readline %s command is unavailable", name)
@@ -46,6 +47,7 @@ func configureTerminalEditing(terminal *readline.Shell) error {
 		}
 	}
 	terminal.Keymap.Register(map[string]func(){
+		"abort": interruptCommand(terminal, commands["abort"]),
 		"self-insert": afterEdit(func() {
 			key := terminal.Keys.Caller()
 			if len(key) == 0 {
@@ -77,6 +79,50 @@ func configureTerminalEditing(terminal *readline.Shell) error {
 		"backward-delete-char":  graphemeCommand(terminal, commands["backward-delete-char"], -1, true),
 	})
 	return nil
+}
+
+// Readline's abort command checks for a terminator by dispatching a
+// pending key. This can consume the start of the next submission.
+func interruptCommand(terminal *readline.Shell, abort func()) func() {
+	input := terminal.Line()
+	return func() {
+		// Search and provisional selections have separate buffers. Let
+		// readline restore the draft and cursor in those cases.
+		if terminal.Line() != input {
+			abort()
+			return
+		}
+		key := string(terminal.Keys.Caller())
+		if terminal.Keymap.Local() == "menu-select" {
+			// A list with no selection still maps deletion keys to abort.
+			// Dismiss it and edit the draft with our normal grapheme commands.
+			var edit string
+			switch key {
+			case "\x7f", "\x08":
+				edit = "backward-delete-char"
+			case "\x1b[3~":
+				edit = "delete-char"
+			case "\x04":
+				edit = "end-of-file"
+			}
+			if edit != "" {
+				terminal.Keymap.ResetLocal()
+				terminal.Keymap.Commands()[edit]()
+				return
+			}
+		}
+		if terminal.Keys.Empty() || key != "\x03" && !strings.HasSuffix(key, "\x07") {
+			abort()
+			return
+		}
+		terminal.Iterations.Reset()
+		terminal.Selection().Reset()
+		if key == "\x03" && terminal.Config.GetBool("echo-control-characters") {
+			fmt.Print("^C")
+		}
+		terminal.Display.AcceptLine()
+		terminal.History.Accept(false, false, readline.ErrInterrupt)
+	}
 }
 
 func configureEditingKeys(config *inputrc.Config) error {
