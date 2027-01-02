@@ -92,10 +92,10 @@ func (a *Analyzer) AnalyzeCheckedProject(sources []SourceUnit, options Options) 
 	return CheckedProject{Artifacts: analysis.artifacts, Modules: analysis.checkedPrograms}, nil
 }
 
-// CheckIncompleteCall isolates a single recovered syntax tree from the live
+// CheckIncompleteMember isolates a single recovered syntax tree from the live
 // analyzer. Only locations from the temporary check are used for navigation.
-func CheckIncompleteCall(sources []SourceUnit, options Options, unit SourceUnit) CheckedProject {
-	program := parser.ParseIncompleteCall(sourceUnitContents(unit))
+func CheckIncompleteMember(sources []SourceUnit, options Options, unit SourceUnit, problem diagnostic.Diagnostic) CheckedProject {
+	program := parser.ParseIncompleteMember(sourceUnitContents(unit), problem)
 	if program == nil {
 		return CheckedProject{}
 	}

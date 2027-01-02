@@ -188,6 +188,9 @@ func TestCompletionPreservesMemberSpacingAndArguments(t *testing.T) {
 		{"puts(name.\n upc^)", "upcase", "puts(name.\n upcase())"},
 		{"puts(name. # keep .\r\n\tupc^ase ())", "upcase", "puts(name. # keep .\r\n\tupcase ())"},
 		{"puts([name.\n upc^][0])", "upcase", "puts([name.\n upcase()][0])"},
+		{"labels := {by: name. # member\r\n upc^}", "upcase", "labels := {by: name. # member\r\n upcase()}"},
+		{"labels := {name => name.upc^\n ()}", "upcase", "labels := {name => name.upcase\n ()}"},
+		{"labels := [{by: {label: name.\n upc^}}]", "upcase", "labels := [{by: {label: name.\n upcase()}}]"},
 		{"puts(maybe&.\n upc^)", "upcase", "puts(maybe&.\n upcase())"},
 		{"puts(name.upc^\n ())", "upcase", "puts(name.upcase\n ())"},
 		{"puts(name.upc^ # keep\n ())", "upcase", "puts(name.upcase # keep\n ())"},
@@ -223,7 +226,10 @@ func TestCompletionPreservesMemberSpacingAndArguments(t *testing.T) {
 }
 
 func TestMemberCompletionStopsAtStatementBoundary(t *testing.T) {
-	for _, body := range []string{"name.\n upc", "name. # note\n upc", "name.\n # .\n upc", "[name].each { |word| word.\n upc"} {
+	for _, body := range []string{
+		"name.\n upc", "name. # note\n upc", "name.\n # .\n upc",
+		"[name].each { |word| word.\n upc", "visit() { name.\n upc", "visit { name.\n upc",
+	} {
 		prefix := "def main()\n name := \"Ada\"\n " + body
 		items := languageservice.Complete(languageservice.CompletionRequest{Mode: "go", Source: prefix, Cursor: len(prefix)})
 		if _, ok := findCompletion(items, "upcase"); ok {

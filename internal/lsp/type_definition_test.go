@@ -152,7 +152,7 @@ end
 			}
 
 			active := source
-			check := func(needle, name, target string, line, col int, want string) {
+			checkTarget := func(method string, links bool, needle, name, target string, line, col int, want string) {
 				t.Helper()
 				base := strings.Index(active, needle)
 				i := strings.Index(needle, name)
@@ -160,7 +160,7 @@ end
 					t.Fatal(needle, name)
 				}
 				start := base + i
-				raw := request("textDocument/typeDefinition", documentPositionParams{
+				raw := request(method, documentPositionParams{
 					TextDocument: textDocumentIdentifier{URI: uri}, Position: positionAt([]byte(active), start+1),
 				})
 				if target == "" {
@@ -183,6 +183,10 @@ end
 						t.Errorf("%s: location %s, want %s %v", needle, raw, filepath.Base(target), dest)
 					}
 				}
+			}
+			check := func(needle, name, target string, line, col int, want string) {
+				t.Helper()
+				checkTarget("textDocument/typeDefinition", links, needle, name, target, line, col, want)
 			}
 			// The same spelling can denote both a local record and the
 			// original name of an import. Keep aliases through containers.
@@ -337,6 +341,75 @@ end
 					t.Errorf("%s: unexpected rename: %s", field, rename)
 				}
 			}
+			// A missing field name leaves the initializer unresolved. The
+			// receiver is still an Author, but the new local may not be.
+			for _, value := range []string{
+				"group[0].", "group[0]&.", "(group[0].)", "group[0]. # field", "group[0].na",
+				`Author.new(name: "Grace").`, `Author.new(name: "Grace").na`, `Author.new(name: "Grace").name.`,
+			} {
+				text := strings.Replace(source, "member := group[0]", "member := "+value, 1)
+				changeCaller(text)
+				if snapshot := server.currentSnapshot(); !snapshot.HasErrors() {
+					t.Fatalf("missing diagnostic for %s", value)
+				}
+				check("member.name", "member", "", 0, 0, "")
+				check("writer.name", "writer", people, 0, 7, "User")
+				use := strings.LastIndex(text, "member.name")
+				query.Position = positionAt([]byte(text), use+1)
+				if got := request("textDocument/hover", query); bytes.Contains(got, []byte("member: ")) {
+					t.Errorf("%s: unexpected receiver hover %s", value, got)
+				}
+				query.Position = positionAt([]byte(text), use+len("member."))
+				if got := request("textDocument/definition", query); string(got) != "null" {
+					t.Errorf("%s: followed field of the receiver: %s", value, got)
+				}
+				var suggestions completionList
+				if err := json.Unmarshal(request("textDocument/completion", query), &suggestions); err != nil {
+					t.Fatal(err)
+				}
+				if containsCompletion(suggestions.Items, "name") {
+					t.Errorf("%s: offered field of the receiver", value)
+				}
+				raw := request("textDocument/inlayHint", inlayHintParams{TextDocument: doc, Range: &rangeValue{End: positionAt([]byte(text), len(text))}})
+				at := positionAt([]byte(text), strings.Index(text, "member :=")+len("member"))
+				if err := json.Unmarshal(raw, &hints); err != nil || slices.ContainsFunc(hints, func(h inlayHint) bool { return h.Position == at }) {
+					t.Errorf("%s: unexpected binding hint %s", value, raw)
+				}
+			}
+			for _, value := range []string{
+				"[author.][0]", "{by: author.}[\"by\"]", "{by: author.name.}[\"by\"]",
+				"{one: author, two: author.}[\"two\"]", "(author\n .)", "(author # by\r\n .)",
+			} {
+				text := strings.Replace(source, "entry := post(author)", "entry := "+value, 1)
+				changeCaller(text)
+				check(value, "author", people, 0, 7, "User")
+				check("entry.author", "entry", "", 0, 0, "")
+			}
+			changeCaller(strings.Replace(source, "member := group[0]", "member: Author := group[0].", 1))
+			check("member.name", "member", people, 0, 7, "User")
+			changeCaller(source)
+			check("member.name", "member", people, 0, 7, "User")
+
+			for _, expr := range []string{"author\n .", "author # by\r\n ."} {
+				text := strings.Replace(source, "entry.author.name}", expr+"}", 1)
+				changeCaller(text)
+				check(expr, "author", people, 0, 7, "User")
+			}
+			// A broken suffix can follow a checked field on the next line.
+			// Keep the original field target through hashes and interpolation.
+			for _, expr := range []string{
+				"puts(\"📚 #{entry. # field\r\n author.na}\")",
+				"by := {key: entry.\n author.na}; puts(by[\"key\"])",
+			} {
+				text := strings.Replace(source, `puts("📚 #{entry.author.name}")`, expr, 1)
+				changeCaller(text)
+				check(expr, "author", people, 0, 7, "User")
+				checkTarget("textDocument/definition", false, expr, "author", entry, 7, 1, "author")
+				complete := strings.Replace(expr, "author.na", "author.name", 1)
+				changeCaller(strings.Replace(text, expr, complete, 1))
+				checkTarget("textDocument/definition", false, complete, "author", entry, 7, 1, "author")
+			}
+
 			// Keep the checked part of a chain while editing an argument.
 			// The local Post and the aliased field type have distinct targets.
 			for _, edit := range []struct {
@@ -372,6 +445,8 @@ end
 				{"puts([entry].map { |item| item.author.na }", diagnostic.SyntaxError},
 				{"puts(item.author.name.upcase()", diagnostic.SyntaxError},
 				{`puts("📚 #{item.author.}"`, diagnostic.SyntaxError},
+				{`puts(["📚 #{item.author.}"]`, diagnostic.SyntaxError},
+				{`puts({by: item.author.}["by"]`, diagnostic.SyntaxError},
 				{`puts("📚 #{item.author.} / #{item.author.name}"`, diagnostic.SyntaxError},
 				{`puts("📚 #{item.author.na}"`, diagnostic.SyntaxError},
 				{"puts(item.author.name", diagnostic.SyntaxError},

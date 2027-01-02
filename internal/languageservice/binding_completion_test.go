@@ -133,6 +133,7 @@ func TestCompletionUsesTheTypeOfTheWholeInitializer(t *testing.T) {
 		{"count > 2", "Boolean", "to_s", "to_s"},
 		{"1 + 0.5", "Float", "to_i", "to_i"},
 		{`"A" == "B"`, "Boolean", "to_s", "to_s"},
+		{"(\n  \"Ada\". # continued in parentheses\n  upcase()\n )", "String", "upc", "upcase"},
 	} {
 		for _, mut := range []string{"", "mut "} {
 			before := header + mut + "item := " + tc.value + "\n puts(item." + tc.prefix
@@ -164,7 +165,49 @@ func TestCompletionUsesTheTypeOfTheWholeInitializer(t *testing.T) {
 		t.Errorf("reported the condition as the result of an invalid branch: %+v", hover)
 	}
 
-	for _, init := range []string{"count > 1", `"a" == "b"`, `ok ? "Ada" : 2`} {
+	for _, tc := range []struct{ declaration, detail string }{
+		{"item", "item"},
+		{"item: Any", "item: Any"},
+		{"item: String", "item: String"},
+	} {
+		src := header + tc.declaration + " := \"Ada\".\n puts(item)"
+		got, ok := languageservice.Hover(languageservice.SemanticRequest{Source: src, Cursor: strings.LastIndex(src, "item"), Mode: "go"})
+		if !ok || got.Detail != tc.detail {
+			t.Errorf("hover for %q: %q, want %q", src, got.Detail, tc.detail)
+		}
+	}
+
+	// A collection still has its own operations while its element type is
+	// unknown. Only a genuine Any value should produce an Any hover.
+	for _, tc := range []struct{ value, detail, method string }{
+		{`["Ada".]`, "item: Array", "map"},
+		{`{by: "Ada".}`, "item: Hash", "each"},
+		{`["Ada".][0]`, "item", ""},
+		{`{by: "Ada".}["by"]`, "item", ""},
+		{`["Ada".].first()`, "item", ""},
+		{`["Ada".].reverse()[0]`, "item", ""},
+		{`{by: "Ada".}.values()[0]`, "item", ""},
+		{`{by: "Ada".}.keys()[0]`, "item: String", "upcase"},
+		{`[{by: "Ada".}]`, "item: Array<Hash>", "map"},
+		{`["Ada".].size()`, "item: Integer", "to_s"},
+		{`[input][0]`, "item: Any", ""},
+	} {
+		src := "def greet(input: Any)\n item := " + tc.value + "\n item."
+		got, ok := languageservice.Hover(languageservice.SemanticRequest{Source: src, Cursor: strings.LastIndex(src, "item"), Mode: "go"})
+		if !ok || got.Detail != tc.detail {
+			t.Errorf("hover for %q: %q, want %q", src, got.Detail, tc.detail)
+		}
+		items := languageservice.Complete(languageservice.CompletionRequest{Source: src, Cursor: len(src), Mode: "go"})
+		if _, ok := findCompletion(items, tc.method); tc.method != "" && !ok {
+			t.Errorf("missing %s for %q", tc.method, src)
+		}
+	}
+
+	for _, init := range []string{
+		"count > 1", `"a" == "b"`, `ok ? "Ada" : 2`,
+		`"Ada".`, `("Ada".)`, `["Ada"][0]&.`, `"Ada".strip().`, `"Ada". # still typing`,
+		"\"Ada\".\n upcase := 5", "\"Ada\". # note\n upcase: Integer := 5", "\"Ada\"&.\n upcase := 5",
+	} {
 		src := header + "item := " + init + "\n item.upc"
 		items := languageservice.Complete(languageservice.CompletionRequest{Source: src, Cursor: len(src), Mode: "go"})
 		if _, ok := findCompletion(items, "upcase"); ok {

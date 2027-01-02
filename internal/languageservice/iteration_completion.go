@@ -58,13 +58,17 @@ func iterationMembers(receiver types.Type) map[string]iterationMember {
 	void := types.FromName("Void")
 	found, index := element, types.FromName("Integer")
 	found.Nullable, index.Nullable = true, true
+	find := "find { |value| Boolean }"
+	if found.Kind != "" {
+		find += ": " + displayType(found)
+	}
 	members := map[string]iterationMember{
 		"each":       {"each { |value| ... }", void, items, true},
 		"each_slice": {"each_slice(size: Integer) { |slice| ... }", void, []types.Type{array}, true},
 		"map":        {"map { |value| U }: Array<U>", unknown, items, true},
 		"select":     {"select { |value| Boolean }: " + displayType(array), array, items, true},
 		"reduce":     {"reduce(initial: U) { |accumulator, value| U }: U", unknown, []types.Type{unknown, element}, false},
-		"find":       {"find { |value| Boolean }: " + displayType(found), found, items, false},
+		"find":       {find, found, items, false},
 		"find_index": {"find_index { |value| Boolean }: Integer?", index, items, false},
 	}
 	for _, name := range []string{"any?", "all?", "none?"} {

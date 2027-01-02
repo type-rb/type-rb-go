@@ -169,7 +169,7 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 		return definition, true
 	}
 	request.Context.literalNames = literals
-	tokens, item, ok := definitionTokenAt(request, program.Tokens)
+	tokens, item, projected, ok := definitionTokenAt(request, program.Tokens)
 	if ok && item.Kind == token.JSXLiteral {
 		item, ok = parser.JSXComponentIdentifierAt(item, request.Cursor)
 	}
@@ -178,9 +178,9 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 	}
 	analysisCursor := semanticCursor(tokens, item)
 	completionRequest := CompletionRequest{
-		Source: request.Source, Cursor: analysisCursor, Mode: request.Mode, Context: request.Context,
+		Source: projected, Cursor: analysisCursor, Mode: request.Mode, Context: request.Context,
 	}
-	if marker, receiver := memberReceiver(request.Source, item.Span.Start.Offset); marker != "" {
+	if marker, receiver := memberReceiver(projected, item.Span.Start.Offset); marker != "" {
 		for _, member := range memberSymbols(receiver, marker, completionRequest, item.Span.Start.Offset) {
 			if member.Name == item.Lexeme && member.Definition != nil {
 				return definitionInfo(member.Definition), true
@@ -213,16 +213,18 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 // An interpolated string is one token in the outer program. Re-lex its
 // expression with the same byte positions used for completion, keeping the
 // original buffer for checked occurrences and import ownership.
-func definitionTokenAt(request SemanticRequest, tokens []token.Token) ([]token.Token, token.Token, bool) {
+func definitionTokenAt(request SemanticRequest, tokens []token.Token) ([]token.Token, token.Token, string, bool) {
+	projected := request.Source
 	item, ok := semanticTokenAt(tokens, request.Cursor)
 	if ok && item.Kind == token.String {
 		if source, region := request.Context.cursorSource(request.Source, request.Cursor); region == cursorCode && source != request.Source {
+			projected = source
 			tokens, _ = lexer.Lex([]byte(source))
 			item, ok = semanticTokenAt(tokens, request.Cursor)
 		}
 	}
 	classifyLiteralNames(tokens, request.Context.literalNames)
-	return tokens, item, ok && !request.Context.literalNames[item.Span.Start.Offset]
+	return tokens, item, projected, ok && !request.Context.literalNames[item.Span.Start.Offset]
 }
 
 func importModuleDefinition(request SemanticRequest, program *ast.Program) (DefinitionInfo, bool) {
@@ -333,7 +335,7 @@ func References(request SemanticRequest, documents []SemanticDocument, includeDe
 	}
 	if _, _, checked := checkedAt(request); !checked {
 		tokens, _ := lexer.Lex([]byte(request.Source))
-		_, origin, ok := definitionTokenAt(request, tokens)
+		_, origin, _, ok := definitionTokenAt(request, tokens)
 		if !ok || origin.Kind != token.Identifier || !sameDefinitionName(origin.Lexeme, target.Name) {
 			return nil, false
 		}
@@ -861,7 +863,7 @@ func semanticDetail(symbol Symbol) string {
 	switch symbol.Kind {
 	case CompletionVariable, CompletionParameter, CompletionConstant, CompletionField:
 		if symbol.Type.Kind != "" {
-			return symbol.Name + ": " + symbol.Type.String()
+			return symbol.Name + ": " + displayType(symbol.Type)
 		}
 	case CompletionType:
 		if symbol.Detail == "built-in type" {

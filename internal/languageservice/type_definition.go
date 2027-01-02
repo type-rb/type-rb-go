@@ -54,16 +54,21 @@ func (s *checkedSource) typeUseAt(cursor int) (typeUse, bool) {
 func (s *checkedSource) unfinishedReceiver(request SemanticRequest) (typeUse, bool) {
 	program, _, literals := parseEditorSource(request.Source)
 	request.Context.literalNames = literals
-	tokens, item, ok := definitionTokenAt(request, program.Tokens)
+	tokens, item, projected, ok := definitionTokenAt(request, program.Tokens)
 	if !ok || item.Kind != token.Identifier {
 		return typeUse{}, false
 	}
-	if marker, _ := memberReceiver(request.Source, item.Span.Start.Offset); marker != "" {
+	if marker, _ := memberReceiver(projected, item.Span.Start.Offset); marker != "" {
 		return typeUse{}, false
 	}
 	i := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Offset >= item.Span.End.Offset })
-	if i >= len(tokens) || (tokens[i].Lexeme != "." && tokens[i].Lexeme != "&.") ||
-		i+1 < len(tokens) && tokens[i+1].Kind == token.Identifier {
+	tail := tokens[i:]
+	if len(tail) > 0 && (tail[0].Kind == token.Comment || tail[0].Kind == token.Newline) &&
+		insideCompletionGroup(completionTokens(tokens[:i])) {
+		tail = completionTokens(tail)
+	}
+	if len(tail) == 0 || (tail[0].Lexeme != "." && tail[0].Lexeme != "&.") ||
+		len(tail) > 1 && tail[1].Kind == token.Identifier {
 		return typeUse{}, false
 	}
 	local, ok := lexicalDeclaration(tokens, item)

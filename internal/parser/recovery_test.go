@@ -50,6 +50,23 @@ func TestParseMalformedCallExpressionFallsBackWithoutPanicking(t *testing.T) {
 }
 
 func TestIncompleteCallNavigationBoundaries(t *testing.T) {
+	// The argument is the unknown field, not its receiver. Neither the
+	// missing name nor the extra closing delimiter owns a source byte.
+	for _, operator := range []string{".", "&."} {
+		before := "def main()\r\n\tvalue := format(item" + operator
+		parsed := ParseIncompleteCall([]byte(before + " # label\r\nend\r\n"))
+		if parsed == nil {
+			t.Fatal(before)
+		}
+		decl := parsed.Statements[0].(*ast.MethodStatement).Body[0].(*ast.VariableStatement)
+		call := decl.Value.(*ast.CallExpression)
+		member, ok := call.Arguments[0].Value.(*ast.MemberExpression)
+		if !ok || member.Name != "" || member.NameSpan.Start != member.NameSpan.End ||
+			member.NameSpan.Start.Offset != len(before) || call.Span().End.Offset != len(before) || member.Safe != (operator == "&.") {
+			t.Errorf("%s: unexpected recovered argument %#v", before, call.Arguments[0].Value)
+		}
+	}
+
 	for _, input := range []string{
 		"puts((item.author.) # )",
 		"puts((item.author. # )\r\n\t)",
@@ -62,6 +79,8 @@ func TestIncompleteCallNavigationBoundaries(t *testing.T) {
 		"puts([item.author.na]",
 		"puts(item.author.name[0]",
 		`puts("by #{"📚 #{item.author.}"}"`,
+		`puts(["📚 #{item.author.}"]`,
+		`puts({by: item.author.}["by"]`,
 		`puts(("📚 #{item.author.} / #{item.title}")`,
 	} {
 		text := "def main()\r\n\t" + input + "\r\n\tputs(later)\r\nend\r\n"

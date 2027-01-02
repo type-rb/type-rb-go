@@ -1027,8 +1027,11 @@ func resolveCompletionTokens(tokens []token.Token, lookup func(string) (Symbol, 
 			// offer the condition's methods for the entire expression.
 			return Symbol{}, false
 		}
-		if tokens[index].Lexeme != "." && tokens[index].Lexeme != "&." && tokens[index].Lexeme != "::" || index+1 >= len(tokens) || tokens[index+1].Kind != token.Identifier {
+		if tokens[index].Lexeme != "." && tokens[index].Lexeme != "&." && tokens[index].Lexeme != "::" {
 			break
+		}
+		if index+1 >= len(tokens) || tokens[index+1].Kind != token.Identifier {
+			return Symbol{}, false
 		}
 		current, ok = completionAccess(current, tokens[index].Lexeme, tokens[index+1].Lexeme, context)
 		if !ok {
@@ -1539,11 +1542,16 @@ func completionItems(symbols []Symbol, replacement OffsetRange, source string) [
 	return result
 }
 
-// A newline inside parentheses or brackets is trivia. A brace block
-// starts its own statements, even when the block is inside a call.
+// A newline in an expression group is trivia. A block starts its own
+// statements even when the surrounding call is still open.
 func insideCompletionGroup(tokens []token.Token) bool {
 	open := max(unclosedDelimiter(tokens, "(", ")"), unclosedDelimiter(tokens, "[", "]"))
-	return open >= 0 && open > unclosedDelimiter(tokens, "{", "}")
+	brace := unclosedDelimiter(tokens, "{", "}")
+	if brace > open {
+		// A hash can continue its value across a newline.
+		return !hasPostfixReceiver(tokens, brace) && !lexicalBraceBlock(tokens, brace)
+	}
+	return open >= 0
 }
 
 func completionCallFollows(source string, end int) bool {
@@ -2120,7 +2128,8 @@ func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol,
 	if checked := context.variables[tokens[statement].Span.Start.Offset]; checked.Kind == types.Invalid || typ.Kind == "" {
 		typ = checked
 		if typ.Kind == "" {
-			typ = inferLexicalValue(tokens, assignment.operator+1, symbols, context)
+			expr := initializerExpression(tokens[assignment.operator+1:])
+			typ = inferLexicalValue(expr, symbols, context)
 		}
 	}
 	kind := CompletionVariable
@@ -2131,21 +2140,44 @@ func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol,
 	locals[name] = true
 }
 
-func inferLexicalValue(tokens []token.Token, start int, symbols map[string]Symbol, context Context) types.Type {
-	if start >= len(tokens) {
-		return types.FromName("Any")
+// The lexical stream omits comments and newlines. A name on the next
+// statement must not complete a trailing dot in the initializer.
+func initializerExpression(tokens []token.Token) []token.Token {
+	for i := 0; i < len(tokens); i++ {
+		if i > 0 && tokens[i-1].Span.End.Line < tokens[i].Span.Start.Line && !parser.ContinuesExpression(tokens[:i]) {
+			return tokens[:i]
+		}
+		switch tokens[i].Lexeme {
+		case ";", "}", "end":
+			return tokens[:i]
+		case "(", "[", "{":
+			i = completionMatchingClose(tokens, i)
+			if i < 0 {
+				return tokens
+			}
+		}
 	}
+	return tokens
+}
+
+func inferLexicalValue(tokens []token.Token, symbols map[string]Symbol, context Context) types.Type {
 	lookup := func(name string) (Symbol, bool) {
 		value, ok := symbols[name]
 		return value, ok
 	}
-	if resolved, ok := resolveCompletionTokens(tokens[start:], lookup, context); ok && resolved.Type.Kind != "" {
+	if resolved, ok := resolveCompletionTokens(tokens, lookup, context); ok && resolved.Type.Kind != "" {
 		return resolved.Type
 	}
-	if tokens[start].Kind == token.Identifier && start+2 < len(tokens) && tokens[start+1].Lexeme == "." && tokens[start+2].Lexeme == "new" {
-		return types.FromName(tokens[start].Lexeme)
+	// A constructor can be visible before its declaration is checked.
+	// Its type only describes the local if the initializer ends there.
+	if len(tokens) >= 3 && tokens[0].Kind == token.Identifier && tokens[1].Lexeme == "." && tokens[2].Lexeme == "new" {
+		if len(tokens) == 3 || tokens[3].Lexeme == "(" && completionMatchingClose(tokens, 3) == len(tokens)-1 {
+			return types.FromName(tokens[0].Lexeme)
+		}
 	}
-	return types.FromName("Any")
+	// An unknown initializer still introduces a local. Leave its type
+	// empty so that only a real Any annotation or result displays Any.
+	return types.Type{}
 }
 
 // Resolve complete literal elements without treating commas in calls or
@@ -2153,6 +2185,7 @@ func inferLexicalValue(tokens []token.Token, start int, symbols map[string]Symbo
 func completionCollection(tokens []token.Token, lookup func(string) (Symbol, bool), context Context) types.Type {
 	hash := tokens[0].Lexeme == "{"
 	var key, value types.Type
+	unknown := false
 	join := func(t, other types.Type) types.Type {
 		if t.Kind == "" {
 			return other
@@ -2182,12 +2215,14 @@ func completionCollection(tokens []token.Token, lookup func(string) (Symbol, boo
 		}
 		symbol, ok := resolveCompletionTokens(element, lookup, context)
 		if !ok || symbol.Type.Kind == "" {
-			value = types.FromName("Any")
+			// Leave the element unresolved, including through an index
+			// or a generic method. The collection and its key still exist.
+			value, unknown = types.Type{}, true
 			break
 		}
 		value = join(value, symbol.Type)
 	}
-	if value.Kind == "" {
+	if !unknown && value.Kind == "" {
 		value = types.FromName("Any")
 	}
 	if hash {

@@ -202,6 +202,12 @@ as `puts("By #{item.author.}"`. The editor keeps the syntax error and
 leaves the unknown member `na` unresolved. Finish the call before using
 Rename Symbol.
 
+While editing `writer := item.`, you can still follow `item` to its type.
+The editor waits until it can resolve the member before inferring the type
+of `writer`. Complete the expression as `writer := item.author` to go from
+`writer` to the type of `author`. If you annotate `writer`, the editor can
+use that type while the expression is incomplete.
+
 The server follows checked identities across files and import aliases.
 It returns no location for built-in types such as `String`, for a union
 without a single declaration, or while project errors prevent a fresh
