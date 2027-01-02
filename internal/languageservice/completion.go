@@ -1151,6 +1151,10 @@ func completionType(tokens []token.Token) (types.Type, bool) {
 	if len(tokens) == 0 || tokens[0].Kind != token.Identifier && tokens[0].Kind != token.String && tokens[0].Kind != token.Number {
 		return types.Type{}, false
 	}
+	array := len(tokens) > 2 && tokens[len(tokens)-2].Lexeme == "[" && tokens[len(tokens)-1].Lexeme == "]"
+	if array {
+		tokens = tokens[:len(tokens)-2]
+	}
 	name := tokens[0].Lexeme
 	index := 1
 	for index+1 < len(tokens) && tokens[index].Lexeme == "::" && tokens[index+1].Kind == token.Identifier {
@@ -1173,6 +1177,9 @@ func completionType(tokens []token.Token) (types.Type, bool) {
 		result.Args = arguments
 	}
 	result.Nullable = nullable
+	if array {
+		result = types.Type{Kind: types.Array, Name: "Array", Args: []types.Type{result}, Nullable: nullable}
+	}
 	return result, true
 }
 
@@ -1891,6 +1898,7 @@ func lexicalSymbolsAt(source string, cursor, readUntil int, context Context) ([]
 	for _, symbol := range context.Symbols {
 		known[symbol.Name] = symbol
 	}
+	assignments := lexicalAssignments(significant, initializers)
 	for index, item := range significant {
 		if !visibleOwner[index] {
 			continue
@@ -1947,8 +1955,8 @@ func lexicalSymbolsAt(source string, cursor, readUntil int, context Context) ([]
 		case "import":
 			collectImportedNames(significant, index+1, known)
 		default:
-			if inScope[index] && !strings.HasPrefix(item.Lexeme, "@") {
-				collectVariable(significant, index, known, context, locals, initializers)
+			if assignment, declared := assignments[item.Span.Start.Offset]; declared && inScope[index] && !strings.HasPrefix(item.Lexeme, "@") {
+				collectVariable(significant, index, known, context, locals, assignment)
 			}
 		}
 	}
@@ -2014,6 +2022,9 @@ func annotatedType(tokens []token.Token, start int) (types.Type, int) {
 			if close := completionMatchingTypeClose(tokens, end); close > 0 {
 				end = close + 1
 			}
+		}
+		if end+1 < len(tokens) && tokens[end].Lexeme == "[" && tokens[end+1].Lexeme == "]" {
+			end += 2
 		}
 		if end < len(tokens) && tokens[end].Lexeme == "?" {
 			end++
@@ -2082,19 +2093,12 @@ func collectImportedNames(tokens []token.Token, start int, symbols map[string]Sy
 	}
 }
 
-func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol, context Context, locals map[string]bool, initializers []int) {
+func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol, context Context, locals map[string]bool, assignment lexicalAssignment) {
 	name := tokens[index].Lexeme
 	if _, keyword := keywordDetails[name]; keyword || name == "_" || index > 0 && tokens[index-1].Lexeme == "def" {
 		return
 	}
-	declaration := index + 1
-	var typ types.Type
-	if declaration+1 < len(tokens) && tokens[declaration].Lexeme == ":" {
-		typ, declaration = annotatedType(tokens, declaration+1)
-	}
-	if declaration >= len(tokens) || tokens[declaration].Lexeme != ":=" || slices.Contains(initializers, tokens[declaration].Span.Start.Offset) {
-		return
-	}
+	typ := assignment.annotation
 	statement := index
 	if statement > 0 && tokens[statement-1].Lexeme == "mut" {
 		statement--
@@ -2102,7 +2106,7 @@ func collectVariable(tokens []token.Token, index int, symbols map[string]Symbol,
 	if checked := context.variables[tokens[statement].Span.Start.Offset]; checked.Kind == types.Invalid || typ.Kind == "" {
 		typ = checked
 		if typ.Kind == "" {
-			typ = inferLexicalValue(tokens, declaration+1, symbols, context)
+			typ = inferLexicalValue(tokens, assignment.operator+1, symbols, context)
 		}
 	}
 	kind := CompletionVariable

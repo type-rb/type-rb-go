@@ -241,6 +241,24 @@ end
 			}
 		})
 	}
+
+	// The last identifier of a type annotation is not a local binding.
+	for _, annotation := range []string{"Label", "String | Label", "(String) -> Label", "Array<Label>", "Outer::Label", "Array<Label", "Hash<String, Label"} {
+		source := "record Label\n title: String\nend\ndef main()\n tag: " + annotation +
+			" := \"Ada\"\n puts(tag.upc)\n value: Label := Lab\nend\n"
+		for _, offset := range []int{strings.Index(source, annotation+" :=") + strings.Index(annotation, "Label"), strings.LastIndex(source, "Label")} {
+			req := languageservice.SemanticRequest{Path: mainPath, Source: source, Cursor: offset + 1, Mode: "go"}
+			if got, ok := languageservice.RecoverDefinition(req, nil); ok {
+				t.Errorf("%s: type name resolved to a local %+v", annotation, got)
+			}
+		}
+		items := languageservice.Complete(languageservice.CompletionRequest{
+			Source: source, Cursor: strings.LastIndex(source, "Lab") + len("Lab"), Mode: "go",
+		})
+		if got, ok := findCompletion(items, "Label"); !ok || got.Kind != languageservice.CompletionType {
+			t.Errorf("%s: type completion = %+v", annotation, got)
+		}
+	}
 }
 
 func TestDefinitionResolvesImportedJSXComponentUse(t *testing.T) {
@@ -598,6 +616,51 @@ end
 	}
 	if outer[0].ID == inner[0].ID {
 		t.Fatalf("shadowed bindings share identity %q", outer[0].ID)
+	}
+
+	// When the initializer is unfinished, its receiver still reads the
+	// outer value. The later use refers to the annotated local.
+	for _, tc := range []struct{ annotation, value string }{
+		{"Array<Array<String>>", "[[name.upc]]"},
+		{"Array<Array<String> >", "[[name.upc]]"},
+		{"Array<Array<String>>?", "[[name.upc]]"},
+		{"String[]", "[name.upc]"},
+		{"Array<String>[]", "[[name.upc]]"},
+		{"Array<String", "[name.upc]"},
+		{"Hash<String, Array<String>>", "{key: [name.upc]}"},
+		{"List::Entry", "entry(name.upc)"},
+		{"Array<List::Entry>", "[entry(name.upc)]"},
+		{"String | Integer", "name.upc"},
+		{"String |\r\n\t Integer", "name.upc"},
+		{`"yes" | "no"`, "answer(name.upc)"},
+		{"42 | 43", "code(name.upc)"},
+		{"(String) -> String", "prefix(name.upc)"},
+		{"(String,\r\n\t Integer) -> String", "prefix(name.upc)"},
+	} {
+		t.Run(tc.annotation, func(t *testing.T) {
+			text := "def main()\r\n\tname := \"Ada\"\r\n\tputs(\"📚\"); if true; mut name: " + tc.annotation +
+				" := " + tc.value + "; puts(name); end\r\n\tputs(name)\r\nend\r\n"
+			doc := languageservice.SemanticDocument{Path: path, Source: text, Mode: "go"}
+			outer := []int{strings.Index(text, "name :="), strings.Index(text, "name.upc"), strings.LastIndex(text, "name)")}
+			inner := []int{strings.Index(text, "name:"), strings.Index(text, "name)")}
+			for _, uses := range [][]int{outer, inner} {
+				for _, start := range uses {
+					req := languageservice.SemanticRequest{Path: path, Source: text, Cursor: start + 1, Mode: doc.Mode}
+					if def, ok := languageservice.RecoverDefinition(req, nil); !ok || def.Range.Start != uses[0] {
+						t.Errorf("definition at %d = %+v, want %d", start, def, uses[0])
+					}
+					refs, ok := languageservice.References(req, []languageservice.SemanticDocument{doc}, true)
+					if !ok || len(refs) != len(uses) {
+						t.Fatalf("references at %d = %+v, want %v", start, refs, uses)
+					}
+					for i, ref := range refs {
+						if ref.Range.Start != uses[i] || ref.Declaration != (i == 0) {
+							t.Fatalf("references at %d = %+v, want %v", start, refs, uses)
+						}
+					}
+				}
+			}
+		})
 	}
 }
 

@@ -43,6 +43,12 @@ two bindings in `Hash#each`. An inner binding shadows the outer name until
 its block closes. While a buffer is incomplete, the language service can
 use nearby annotations and literals without executing the expression.
 
+For example, start with `name := "Ada"` and type
+`name: Array<Array<String>> := [[name.upc]]` inside an `if` block.
+On `name.upc`, completion offers `upcase` and **Go to Definition** opens
+the outer string declaration. On the next line inside the block, `name`
+refers to the array. **Find All References** keeps the two groups separate.
+
 In a `case` over `value: Integer | String`, type `when String(text)` and
 then `text.upc` on the next line. You can complete `text.upcase()` before
 writing the other branches. Each arm has its own bindings. For a generic
