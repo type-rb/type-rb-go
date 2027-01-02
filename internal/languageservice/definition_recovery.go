@@ -32,11 +32,11 @@ func RecoverDefinition(request SemanticRequest, lookup func(string) (SemanticDoc
 			return DefinitionInfo{Path: target.Path, Origin: &origin}, found
 		}
 	}
-	tokens, item, ok := definitionTokenAt(request, program.Tokens)
+	tokens, item, projected, ok := definitionTokenAt(request, program.Tokens)
 	if !ok || item.Kind != token.Identifier {
 		return DefinitionInfo{}, false
 	}
-	if marker, _ := memberReceiver(request.Source, item.Span.Start.Offset); marker != "" || callArgumentLabel(request, tokens, item) != nil {
+	if marker, _ := memberReceiver(projected, item.Span.Start.Offset); marker != "" || callArgumentLabel(request, tokens, item) != nil {
 		if checked, _, ok := checkedAt(request); ok {
 			return definitionInfo(checked), true
 		}

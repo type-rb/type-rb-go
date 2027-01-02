@@ -1,11 +1,8 @@
 package compilerservice
 
 import (
-	"slices"
-
 	"github.com/type-rb/type-rb-go/internal/compiler"
 	"github.com/type-rb/type-rb-go/internal/diagnostic"
-	"github.com/type-rb/type-rb-go/internal/parser"
 )
 
 // Check a single unfinished member access in isolation. Keep the original
@@ -25,26 +22,14 @@ func memberNavigation(units []compiler.SourceUnit, options compiler.Options, pro
 		if !ok {
 			continue
 		}
-		source := units[i].Source
-		if problem.Code == diagnostic.SyntaxError {
-			// An unclosed call can consume all remaining block terminators.
-			if problem.Span.Start.Offset == len(source) {
-				return compiler.CheckIncompleteCall(units, options, units[i])
-			}
-			// The only other parse failure we handle is a single incomplete
-			// interpolation, where the error spans the expression inside #{}.
-			if len(problems) != 1 {
-				continue
-			}
-		}
-		masked := parser.MaskIncompleteMember(source, problem)
-		if masked == nil {
+		// An unclosed call can consume all remaining block terminators.
+		// Other syntax errors must identify a single broken interpolation.
+		if problem.Code == diagnostic.SyntaxError && problem.Span.Start.Offset != len(units[i].Source) && len(problems) != 1 {
 			continue
 		}
-		trial := slices.Clone(units)
-		trial[i].Source = masked
-		project, _ := compiler.NewAnalyzer().AnalyzeCheckedProject(trial, options)
-		return project
+		if project := compiler.CheckIncompleteMember(units, options, units[i], problem); len(project.Modules) > 0 {
+			return project
+		}
 	}
 	return compiler.CheckedProject{}
 }

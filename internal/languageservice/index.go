@@ -1081,7 +1081,7 @@ func standardLibrarySymbol(library stdlib.Symbol) Symbol {
 	parameters := make([]CallParameter, len(library.Parameters))
 	for index, parameter := range library.Parameters {
 		parameters[index] = CallParameter{
-			Name: parameter.Name, Label: parameter.Name + ": " + displayType(parameter.Type),
+			Name: parameter.Name, Label: libraryParameterLabel(parameter.Name, parameter.Type),
 			NamedOnly: parameter.Keyword, Keyword: parameter.Keyword, Optional: parameter.Optional,
 		}
 	}
@@ -1560,6 +1560,13 @@ func constructorSignature(method *ir.Method, owner string) string {
 	return "new(" + strings.Join(parameters, ", ") + "): " + owner
 }
 
+func libraryParameterLabel(name string, typ types.Type) string {
+	if typ.Kind == "" {
+		return name
+	}
+	return name + ": " + displayType(typ)
+}
+
 func librarySignature(symbol stdlib.Symbol) string {
 	parameters := make([]string, 0, len(symbol.Parameters)+1)
 	namedBoundary := false
@@ -1568,18 +1575,35 @@ func librarySignature(symbol stdlib.Symbol) string {
 			parameters = append(parameters, "*")
 			namedBoundary = true
 		}
-		parameters = append(parameters, parameter.Name+": "+displayType(parameter.Type))
+		parameters = append(parameters, libraryParameterLabel(parameter.Name, parameter.Type))
 	}
 	result := symbol.Name + "(" + strings.Join(parameters, ", ") + ")"
 	valueType := symbol.Return
-	if valueType.Kind != types.Void {
+	if valueType.Kind != "" && valueType.Kind != types.Void {
 		result += ": " + displayType(valueType)
 	}
 	return result
 }
 
 func displayType(input types.Type) string {
-	return input.String()
+	return displayCollection(input).String()
+}
+
+// An incomplete element leaves a type argument unknown. Show the known
+// container without inventing an argument or rendering an empty slot.
+func displayCollection(input types.Type) types.Type {
+	if input.Kind != types.Array && input.Kind != types.Hash {
+		return input
+	}
+	input.Args = slices.Clone(input.Args)
+	for i, arg := range input.Args {
+		if arg.Kind == "" {
+			input.Args = nil
+			break
+		}
+		input.Args[i] = displayCollection(arg)
+	}
+	return input
 }
 
 func sortSymbols(symbols []Symbol) {

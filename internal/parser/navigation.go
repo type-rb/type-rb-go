@@ -64,8 +64,8 @@ func ParseIncompleteCall(source []byte) *ast.Program {
 			return nil
 		}
 		if dot == last {
-			tokens = slices.Delete(tokens, dot, dot+1)
-			end--
+			tokens = insertMissingMember(tokens, dot)
+			end++
 		}
 	}
 	at := tokens[end-1].Span.End
@@ -81,7 +81,8 @@ func ParseIncompleteCall(source []byte) *ast.Program {
 		at := diagnostics[0].Span
 		return span.Start.Offset <= at.Start.Offset && at.End.Offset <= span.End.Offset
 	}) {
-		if masked := MaskIncompleteMember(source, diagnostics[0]); masked != nil {
+		if dot, ok := trailingMember(source, diagnostics[0]); ok {
+			masked := maskMember(source, dot)
 			item := &tokens[last]
 			item.Lexeme = string(masked[item.Span.Start.Offset:item.Span.End.Offset])
 			program, diagnostics = parseTokens(masked, tokens, nil, nil)
@@ -170,13 +171,17 @@ func incompleteArgumentTail(tokens []token.Token, open, end int) int {
 		case "}":
 			i--
 		case "]":
-			// Step past a simple index, or into an array such as [item.name].
-			if i >= open+3 && tokens[i-2].Lexeme == "[" &&
-				(tokens[i-1].Kind == token.Number || tokens[i-1].Kind == token.Identifier) {
-				i -= 3
-			} else {
-				i--
+			// Step past a simple index. An interpolated string might
+			// itself contain the unfinished access in an array.
+			if i >= open+3 && tokens[i-2].Lexeme == "[" {
+				index := tokens[i-1]
+				if index.Kind == token.Number || index.Kind == token.Identifier ||
+					index.Kind == token.String && len(lexer.InterpolationSpans(index)) == 0 {
+					i -= 3
+					continue
+				}
 			}
+			i--
 		default:
 			return i
 		}
@@ -184,43 +189,83 @@ func incompleteArgumentTail(tokens []token.Token, open, end int) int {
 	return i
 }
 
-// MaskIncompleteMember returns a copy with one trailing member operator
-// replaced by spaces for read-only navigation, or nil for other errors.
-func MaskIncompleteMember(source []byte, problem diagnostic.Diagnostic) []byte {
-	start, end := problem.Span.Start.Offset, problem.Span.End.Offset
-	if problem.Code != diagnostic.TypeError && problem.Code != diagnostic.SyntaxError {
-		return nil
+// Keep the member access in the navigation tree. Removing the operator
+// would give a declaration such as "value := row." the type of row.
+// An empty, zero-width identifier cannot name an actual field or method.
+func insertMissingMember(tokens []token.Token, dot int) []token.Token {
+	at := tokens[dot].Span.End
+	return slices.Insert(tokens, dot+1, token.Token{Kind: token.Identifier, Span: token.Span{Start: at, End: at}})
+}
+
+// ParseIncompleteMember recovers one access for read-only navigation.
+func ParseIncompleteMember(source []byte, problem diagnostic.Diagnostic) *ast.Program {
+	if problem.Code == diagnostic.SyntaxError && problem.Span.Start.Offset == len(source) {
+		return ParseIncompleteCall(source)
 	}
-	if start < 0 || end <= start || end > len(source) {
-		return nil
-	}
-	if problem.Code == diagnostic.SyntaxError &&
-		(start < 2 || end == len(source) || string(source[start-2:start]) != "#{" || source[end] != '}') {
-		return nil
-	}
-	expr := source[start:end]
-	if !bytes.ContainsRune(expr, '.') {
-		return nil
-	}
-	tokens, ok := lexer.LexFragment(expr, problem.Span.Start)
+	dot, ok := trailingMember(source, problem)
 	if !ok {
 		return nil
 	}
-	// Skip EOF and the closing parentheses of a call like puts(item.).
-	// Do not remove a range operator, part of a literal or a dot after
-	// an incomplete subexpression.
-	i := len(tokens) - 2
-	for i > 0 && (tokens[i].Lexeme == ")" || tokens[i].Kind == token.Newline || tokens[i].Kind == token.Comment) {
-		i--
+	var program *ast.Program
+	var diagnostics []diagnostic.Diagnostic
+	if problem.Code == diagnostic.SyntaxError {
+		// A string is a single token in the outer stream. Its type does
+		// not depend on the result of the unfinished interpolation.
+		program, diagnostics = Parse(maskMember(source, dot))
+	} else {
+		tokens, errors := lexer.Lex(source)
+		i := slices.IndexFunc(tokens, func(t token.Token) bool {
+			return t.Span.Start.Offset == dot.Span.Start.Offset && t.Lexeme == dot.Lexeme
+		})
+		if len(errors) != 0 || i < 0 {
+			return nil
+		}
+		program, diagnostics = parseTokens(source, insertMissingMember(tokens, i), nil, nil)
 	}
-	if i < 1 {
+	if len(diagnostics) != 0 {
 		return nil
+	}
+	return program
+}
+
+func trailingMember(source []byte, problem diagnostic.Diagnostic) (token.Token, bool) {
+	start, end := problem.Span.Start.Offset, problem.Span.End.Offset
+	if problem.Code != diagnostic.TypeError && problem.Code != diagnostic.SyntaxError {
+		return token.Token{}, false
+	}
+	if start < 0 || end <= start || end > len(source) {
+		return token.Token{}, false
+	}
+	if problem.Code == diagnostic.SyntaxError &&
+		(start < 2 || end == len(source) || string(source[start-2:start]) != "#{" || source[end] != '}') {
+		return token.Token{}, false
+	}
+	expr := source[start:end]
+	if !bytes.ContainsRune(expr, '.') {
+		return token.Token{}, false
+	}
+	tokens, ok := lexer.LexFragment(expr, problem.Span.Start)
+	if !ok {
+		return token.Token{}, false
+	}
+	// The checked expression can span a line break before a dot
+	// inside a group. Keep the original offsets when skipping trivia.
+	tokens = slices.DeleteFunc(tokens, func(t token.Token) bool {
+		return t.Kind == token.Newline || t.Kind == token.Comment
+	})
+	i := incompleteArgumentTail(tokens, 0, len(tokens)-1)
+	if i < 1 {
+		return token.Token{}, false
 	}
 	dot, receiver := tokens[i], tokens[i-1]
 	if dot.Lexeme != "." && dot.Lexeme != "&." ||
 		receiver.Kind != token.Identifier && receiver.Lexeme != ")" && receiver.Lexeme != "]" {
-		return nil
+		return token.Token{}, false
 	}
+	return dot, true
+}
+
+func maskMember(source []byte, dot token.Token) []byte {
 	masked := bytes.Clone(source)
 	for j := dot.Span.Start.Offset; j < dot.Span.End.Offset; j++ {
 		masked[j] = ' '
