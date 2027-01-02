@@ -114,6 +114,12 @@ the edit replaces just the name. In a declaration such as
 `def greet(ok: Boolean = 1 < 2, *, name: String)`, the comparison in the
 default leaves `name` available for completion and signature help.
 
+Line comments can separate arguments. Try typing `User.new( # details`,
+press Enter and complete `na` on the next line. Signature help stays
+visible as you type the quoted value in `name: "Ada"`. It disappears
+inside a comment or when you start a new assignment before closing the
+call. A Symbol such as `:greet` never supplies argument labels.
+
 When a parameter needs a qualified type such as `Process::Output`, request
 completion after `Proc` or after `Process::`. The type list uses the local
 name of an imported module and omits its methods. In an expression,

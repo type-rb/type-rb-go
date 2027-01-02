@@ -8327,6 +8327,7 @@
     "source": "internal/languageservice",
     "members": [
       "TestArgumentLabelEditsRespectCallShape (internal/languageservice/source_context_test.go)",
+      "TestArgumentLabelsRequireACall (internal/languageservice/semantic_test.go)",
       "TestArgumentsAfterNestedTypeApplications (internal/languageservice/binding_completion_test.go)",
       "TestBlockCompletionUsesTypedParametersAndCursorScope (internal/languageservice/iteration_completion_test.go)",
       "TestBlockHoverAndCompletionRespectTextAfterCursor (internal/languageservice/iteration_completion_test.go)",
@@ -8440,6 +8441,7 @@
       "TestSemanticQueriesReturnNoResultOutsideSymbolsAndCalls (internal/languageservice/semantic_test.go)",
       "TestSemanticSignatureHelpTracksPositionalAndKeywordArguments (internal/languageservice/semantic_test.go)",
       "TestServiceReusesProjectContextForSessionUpdates (internal/languageservice/service_cache_test.go)",
+      "TestSignatureHelpInUnfinishedCalls (internal/languageservice/semantic_test.go)",
       "TestTopLevelCompletionExcludesClosedDeclarationMembers (internal/languageservice/source_context_test.go)",
       "TestUnrelatedFileDeclarationDoesNotReceiveScopedFileMethods (internal/languageservice/filesystem_block_internal_test.go)"
     ]

@@ -164,6 +164,97 @@ func TestSemanticSignatureHelpTracksPositionalAndKeywordArguments(t *testing.T) 
 	}
 }
 
+func TestSignatureHelpInUnfinishedCalls(t *testing.T) {
+	const defs = `def user(*, label: String): String
+	return label
+end
+def identity<T>(value: T): T
+	return value
+end
+def main()
+	name := "Ada"
+	mut text := "hi"
+	`
+	for _, mode := range []string{"go", "ruby", "typescript"} {
+		for _, tc := range []struct {
+			body, want string
+			active     int
+		}{
+			{`user(label: "a^b")`, "user", 0},
+			{`user(label: "📚 # ^")`, "user", 0},
+			{"user(\n label: ^name)", "user", 0},
+			{"user(label: # example ^\n name)", "", 0},
+			{"user(label: # example\n ^name)", "user", 0},
+			{`"📚 #{user(label: ^name)}"`, "user", 0},
+			{`user(label: :"#{user(label: ^name)}")`, "", 0},
+			{`user(label: "📚 #{user(label: "a^b")}")`, "user", 0},
+			{`user(label: :name.replace_all("a", ^"b"))`, "replace_all", 1},
+			{`false ? name : user(^)`, "user", 0},
+			{`{label: user(^)}`, "user", 0},
+			{`user(label: :user(^))`, "", 0},
+			{`:puts(^)`, "", 0},
+			{`"user"(^)`, "", 0},
+			{`identity<Array<String>>(^[name])`, "identity", 0},
+			{`:identity<Array<String>>(^[name])`, "", 0},
+			{"puts(\r\n value := :user(^)", "", 0},
+			{"puts(\n value := user(label: ^name)", "user", 0},
+			{"puts(\n value := \"📚 ^\"", "", 0},
+			{"puts(\n text += ^name", "", 0},
+			{"name := [\n other := name.replace_all(\"a\", ^\"b\")", "", 0},
+			{"name := [\n text = name.replace_all(\"a\", ^\"b\")", "", 0},
+			{"name := [\n name.replace_all(\"a\", ^\"b\")]", "replace_all", 1},
+			{"name := [\n value := :name.replace_all(\"a\", ^\"b\")", "replace_all", 1},
+			{"puts(\n return ^name", "", 0},
+			{"puts(; ^name", "", 0},
+			{"user(label: :return^)", "user", 0},
+			{"user(label: {return: name}[:return]^)", "user", 0},
+			{`user(label: [name, ^name].join(""))`, "", 0},
+			{`user(label: [name].map { |n| x := n; ^x }[0])`, "", 0},
+			{`user(label: [name].map { |n| x := n; x }[0]^)`, "user", 0},
+		} {
+			src := defs + tc.body + "\nend\n"
+			cursor := strings.IndexByte(src, '^')
+			help, ok := languageservice.Signatures(languageservice.SemanticRequest{
+				Source: strings.Replace(src, "^", "", 1), Cursor: cursor, Mode: mode,
+			})
+			if ok != (tc.want != "") || ok && (len(help.Signatures) != 1 ||
+				!strings.HasPrefix(help.Signatures[0].Label, tc.want+"(") || help.ActiveParameter != tc.active) {
+				t.Errorf("%s %q: got %+v, visible=%v, want %q at %d", mode, tc.body, help, ok, tc.want, tc.active)
+			}
+		}
+	}
+}
+
+func TestArgumentLabelsRequireACall(t *testing.T) {
+	const prefix = "def user(*, label: String): String\n return label\nend\ndef main()\n "
+	for _, test := range []struct {
+		expr string
+		want bool
+	}{
+		{"user(la", true},
+		{"user( # explain\n la", true},
+		{"user(\r\n # 📚\r\n # another\r\n la", true},
+		{"user( # la", false},
+		{"user(\n tmp := name, la", false},
+		{"user( # missing\n tmp := name, la", false},
+		{"user(; la", false},
+		{"user(\n label: name, # used\n la", false},
+		{"user(label: [name, la", false},
+		{"\"📚 #{user( # inside\n la", true},
+		{"\"📚 #{:user( # inside\n la", false},
+		{":user(la", false},
+		{"user(label: :user(la", false},
+		{"puts(\n tag := :user(la", false},
+		{`false ? "" : user(la`, true},
+	} {
+		src := prefix + test.expr
+		items := languageservice.Complete(languageservice.CompletionRequest{Source: src, Cursor: len(src), Mode: "go"})
+		if _, ok := findCompletion(items, "label:"); ok != test.want {
+			t.Errorf("label for %q: got %+v", test.expr, items)
+		}
+	}
+}
+
 func TestSemanticQueriesReturnNoResultOutsideSymbolsAndCalls(t *testing.T) {
 	service := languageservice.New("go")
 	if _, ok := service.Hover("value := 1\n", len("value :")); ok {

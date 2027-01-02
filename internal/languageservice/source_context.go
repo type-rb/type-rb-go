@@ -17,13 +17,21 @@ import (
 	"github.com/type-rb/type-rb-go/internal/types"
 )
 
+type cursorRegion uint8
+
+const (
+	cursorCode cursorRegion = iota
+	cursorText
+	cursorSymbol
+)
+
 // Retain byte and line offsets for edits within an interpolation. Only the
 // query's copy of the context sees the projected literal names. The editor
 // converts offsets to UTF-16 against the original document, including emoji.
-func (c *Context) cursorSource(source string, cursor int) (string, bool) {
+func (c *Context) cursorSource(source string, cursor int) (string, cursorRegion) {
 	prefix := source[:cursor]
 	if !strings.ContainsAny(prefix, "\"'\x60#%/") && !strings.Contains(prefix, "<<") {
-		return source, false
+		return source, cursorCode
 	}
 	// Each expression can contain another quoted string. Lex it in turn so a
 	// comment or literal in the innermost expression still blocks completion.
@@ -33,15 +41,18 @@ func (c *Context) cursorSource(source string, cursor int) (string, bool) {
 		if position.ExpressionStart == 0 {
 			// An unfinished string may have no parsed interpolations. The
 			// projected expression uses the same offsets as the document.
-			if offset != 0 && !position.Text {
+			if offset != 0 {
 				c.literalNames = editorLiteralNames(string(text))
 			}
-			return string(text), position.Text
+			if position.Text {
+				return string(text), cursorText
+			}
+			return string(text), cursorCode
 		}
 		start := offset + position.StringStart
 		// A quoted Symbol stores #{...} as data.
 		if c.symbolStart(string(text[:start])) {
-			return string(text), true
+			return string(text), cursorSymbol
 		}
 		offset += position.ExpressionStart
 		for i := start; i < offset-1; i++ {
@@ -102,6 +113,14 @@ func editorClosingBraces(tokens []token.Token) string {
 	return strings.Repeat("}", depth)
 }
 
+func assignmentOperator(op string) bool {
+	switch op {
+	case ":=", "=", "+=", "-=", "*=", "/=", "||=", "&&=":
+		return true
+	}
+	return false
+}
+
 // An unfinished call or array can swallow a later statement, even
 // on the right of an assignment. Recover its literal names without
 // replacing the original syntax tree.
@@ -117,8 +136,7 @@ func recoverStatementLiterals(source string, program *ast.Program, names map[int
 		assignment := false
 		for i := last - 1; i >= 0 && tokens[i].Span.Start.Offset > span.Start.Offset; i-- {
 			item := tokens[i]
-			switch item.Lexeme {
-			case ":=", "=", "+=", "-=", "*=", "/=", "||=", "&&=":
+			if assignmentOperator(item.Lexeme) {
 				assignment = true
 			}
 			if item.Kind != token.Newline && item.Lexeme != ";" {
