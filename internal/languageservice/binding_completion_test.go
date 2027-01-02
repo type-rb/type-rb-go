@@ -149,6 +149,15 @@ func TestCompletionUsesTheTypeOfTheWholeInitializer(t *testing.T) {
 			}
 		}
 	}
+
+	for _, decl := range []string{"def greet(items: String[])\n", header + "items: String[] := load()\n"} {
+		src := decl + " puts(items.joi"
+		items := languageservice.Complete(languageservice.CompletionRequest{Source: src, Cursor: len(src), Mode: "go"})
+		if _, ok := findCompletion(items, "join"); !ok {
+			t.Errorf("missing array method for %q: %v", src, items)
+		}
+	}
+
 	incomplete := header + "item := ok ? \"Ada\" : nil\n puts(item)"
 	hover, _ := languageservice.Hover(languageservice.SemanticRequest{Source: incomplete, Cursor: strings.LastIndex(incomplete, "item"), Mode: "go"})
 	if hover.Detail == "item: Boolean" {

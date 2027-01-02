@@ -490,7 +490,7 @@ func lexicalDefinition(path string, tokens []token.Token, reference token.Token)
 
 func lexicalDeclaration(tokens []token.Token, reference token.Token) (token.Token, bool) {
 	scopes := lexicalScopeRanges(tokens)
-	initializers := activeInitializers(tokens, scopes, reference.Span.Start.Offset)
+	assignments := lexicalAssignments(completionTokens(tokens), activeInitializers(tokens, scopes, reference.Span.Start.Offset))
 	var found token.Token
 	matched := false
 	foundScopeSize := 0
@@ -502,7 +502,7 @@ func lexicalDeclaration(tokens []token.Token, reference token.Token) (token.Toke
 			continue
 		}
 		scope := innermostLexicalScope(scopes, item.Span.Start.Offset)
-		if !lexicalAssignmentDeclaration(tokens, index, initializers) && !lexicalParameterDeclaration(tokens, index) && !lexicalBlockDeclaration(tokens, index) && !scope.Pattern.declares(item) {
+		if _, declared := assignments[item.Span.Start.Offset]; !declared && !lexicalParameterDeclaration(tokens, index) && !lexicalBlockDeclaration(tokens, index) && !scope.Pattern.declares(item) {
 			continue
 		}
 		if reference.Span.Start.Offset < scope.Start || scope.End < reference.Span.End.Offset {
@@ -658,22 +658,60 @@ func activeInitializers(tokens []token.Token, scopes []lexicalScopeRange, cursor
 	return active
 }
 
-func lexicalAssignmentDeclaration(tokens []token.Token, index int, initializers []int) bool {
-	for next := index + 1; next < len(tokens); next++ {
-		if tokens[next].Kind == token.Comment {
+type lexicalAssignment struct {
+	operator   int
+	annotation types.Type
+}
+
+// Work from each := so that a type name cannot become a second binding,
+// even if the annotation is still missing a closing >. Both callers pass
+// significant tokens. Key by byte offset for use with the original stream.
+func lexicalAssignments(tokens []token.Token, initializers []int) map[int]lexicalAssignment {
+	bindings := make(map[int]lexicalAssignment)
+	for op, item := range tokens {
+		if item.Lexeme != ":=" || op == 0 || slices.Contains(initializers, item.Span.Start.Offset) {
 			continue
 		}
-		if tokens[next].Kind == token.Newline || tokens[next].Kind == token.EOF {
-			return false
+		name := op - 1
+		if tokens[name].Span.End.Line != item.Span.Start.Line {
+			continue
 		}
-		if tokens[next].Lexeme == ":=" {
-			return !slices.Contains(initializers, tokens[next].Span.Start.Offset)
+		var typ types.Type
+		if colon := localAnnotationColon(tokens[:op]); colon > 0 {
+			var ok bool
+			typ, ok = completionType(parser.ExpandGenericClosers(tokens[colon+1 : op]))
+			if !ok {
+				// The binding still shadows an outer name while its type is incomplete.
+				typ = types.Type{Kind: types.Invalid}
+			}
+			name = colon - 1
 		}
-		if tokens[next].Lexeme != ":" && tokens[next].Kind != token.Identifier && tokens[next].Lexeme != "<" && tokens[next].Lexeme != ">" && tokens[next].Lexeme != "?" && tokens[next].Lexeme != "," {
-			return false
+		if tokens[name].Kind == token.Identifier {
+			bindings[tokens[name].Span.Start.Offset] = lexicalAssignment{operator: op, annotation: typ}
 		}
 	}
-	return false
+	return bindings
+}
+
+func localAnnotationColon(left []token.Token) int {
+	for i := len(left) - 1; i > 0; i-- {
+		switch left[i].Lexeme {
+		case ":":
+			return i
+		case ")":
+			// Parameter lists in function types can span multiple lines.
+			i = matchingCallOpen(left, i)
+			if i <= 0 {
+				return -1
+			}
+		case ";", ":=", "(", "{", "}", "do", "catch":
+			return -1
+		}
+		if left[i-1].Span.End.Line < left[i].Span.Start.Line && !parser.ContinuesExpression(left[:i]) {
+			break
+		}
+	}
+	return -1
 }
 
 func lexicalParameterDeclaration(tokens []token.Token, index int) bool {
