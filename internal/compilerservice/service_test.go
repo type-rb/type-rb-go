@@ -85,12 +85,28 @@ func TestInterpolationNavigationCannotPublishAMaskedSource(t *testing.T) {
 	unit.Source = []byte(updated)
 	service.SetDocument(unit)
 	current := service.Analyze()
-	if !current.Stale || !current.HasErrors() || current.Artifacts[0] != good.Artifacts[0] {
+	if !current.Stale || !current.HasErrors() || len(current.Artifacts) == 0 || current.Artifacts[0] != good.Artifacts[0] {
 		t.Fatal("navigation replaced the last good snapshot")
 	}
 	hints := current.NavigationContext("main").TypeHints(filename, updated)
 	if len(hints) != 1 || hints[0].Type != "Integer" || hints[0].Offset != strings.Index(updated, "name :=")+4 {
 		t.Fatalf("stale hints after edit: %+v", hints)
+	}
+
+	// Deleting the outer closing parenthesis must not publish the
+	// temporary parse or change the input held by the editor.
+	open := strings.Replace(updated, `")`, `"`, 1)
+	unit.Source = []byte(open)
+	service.SetDocument(unit)
+	current = service.Analyze()
+	if !current.Stale || !current.HasErrors() || len(current.Artifacts) == 0 || current.Artifacts[0] != good.Artifacts[0] {
+		t.Fatal("navigation replaced the last good snapshot for an open call")
+	}
+	if source, ok := current.Source(filename); !ok || string(source) != open {
+		t.Fatalf("source changed during navigation: %q", source)
+	}
+	if hints := current.NavigationContext("main").TypeHints(filename, open); len(hints) != 1 || hints[0].Type != "Integer" {
+		t.Fatalf("missing current hint in an open call: %v", hints)
 	}
 }
 

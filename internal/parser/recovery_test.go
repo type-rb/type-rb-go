@@ -49,6 +49,50 @@ func TestParseMalformedCallExpressionFallsBackWithoutPanicking(t *testing.T) {
 	}
 }
 
+func TestIncompleteCallNavigationBoundaries(t *testing.T) {
+	for _, input := range []string{
+		"puts((item.author.) # )",
+		"puts((item.author. # )\r\n\t)",
+		"puts( # outer\r\n\tupper(\r\n\t\titem.author.na",
+		"puts(((item.author.na\r\n\t)\r\n\t)",
+		"puts((item.author.na); puts(item)",
+		"puts(item.author.name.upcase()",
+		"puts([item].map { |entry| entry.author. }[index]",
+		"puts([\r\n\titem.author.\r\n\t][0]",
+		"puts([item.author.na]",
+		"puts(item.author.name[0]",
+		`puts("by #{"📚 #{item.author.}"}"`,
+		`puts(("📚 #{item.author.} / #{item.title}")`,
+	} {
+		text := "def main()\r\n\t" + input + "\r\n\tputs(later)\r\nend\r\n"
+		source := []byte(text)
+		parsed := ParseIncompleteCall(source)
+		if parsed == nil || len(parsed.NativeIslands) != 0 || string(source) != text {
+			t.Errorf("failed to isolate %q", input)
+			continue
+		}
+		method := parsed.Statements[0].(*ast.MethodStatement)
+		last := method.Body[len(method.Body)-1]
+		if last.Span().Start.Offset != strings.Index(text, "puts(later)") {
+			t.Errorf("%q moved later statement to %v", input, last.Span())
+		}
+	}
+	for _, input := range []string{
+		"puts((item.author))", "puts((item.author..)", "puts((item +)",
+		"puts(item.na\nputs(item.na", "puts(item.na; puts(item.na",
+		"puts(item.na # comment\n(item.na", "puts( # outer\nitem.na\nputs(item.na",
+		"puts((item.author.na]", "puts([item.author.na)",
+		"puts([item.author.na][", "puts(([item.author..][0])",
+		`puts("#{item.}", "#{item.name}"`,
+		"puts((item.author.na\nother.name)", "puts((item.author.na\n]",
+		`puts("📚 #{item.} / #{item.}"`, `puts("📚 #{item.`,
+	} {
+		if ParseIncompleteCall([]byte("def main()\n"+input+"\nend\n")) != nil {
+			t.Errorf("unexpected navigation tree for %q", input)
+		}
+	}
+}
+
 func TestParsePartialExpressionRetainsUnconsumedTokens(t *testing.T) {
 	for _, expression := range []string{"4.930380657631324e-32", "1.5 unexpected", "value() trailing"} {
 		t.Run(expression, func(t *testing.T) {
