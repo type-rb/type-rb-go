@@ -151,7 +151,10 @@ func TestCompleteInputSuggestsCommandsAndLanguageKeywords(t *testing.T) {
 
 func TestCompleteInputLeavesSymbolNamesAlone(t *testing.T) {
 	service := languageservice.New("go")
-	for _, input := range []string{"tag := :", "tag := :Str", ":type :", "false ? 1 : :", "puts(\"📚 #{:"} {
+	for _, input := range []string{
+		"tag := :", "tag := :Str", ":type :", "false ? 1 : :", "puts(\"📚 #{:",
+		"value := [\n tag := :Str", "puts(; tag := :Str", "puts(\n tag = :Str",
+	} {
 		if items := completionSuggestions(service, input, len(input)); len(items) != 0 {
 			t.Errorf("completionSuggestions(%q) offered %q", input, items[0].Label)
 		}

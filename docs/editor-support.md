@@ -86,6 +86,10 @@ get `"NAME"`. In `{name: name}`, completion treats the key as literal text
 and offers the variable in the value. In `{name => 1}` the key is an
 expression, so the variable is available there too.
 
+If an earlier call is missing `)`, you can still complete `tag := :name.upc`
+on a new line. Tab offers `upcase()` for the Symbol and leaves the open
+call for you to finish.
+
 VS Code can suggest words from the document even inside literal text.
 To turn those suggestions off for TypeRB in one workspace, add
 `"editor.wordBasedSuggestions": "off"` to its `"[trb]"` settings.

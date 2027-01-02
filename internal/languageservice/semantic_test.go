@@ -66,6 +66,25 @@ func TestLiteralNamesInUncheckedSource(t *testing.T) {
 	puts("#{name}")
 end
 `
+	checkLiteralNavigation(t, source)
+
+	for _, prefix := range []string{"pending := [\n\t", "puts(; "} {
+		t.Run(prefix, func(t *testing.T) {
+			checkLiteralNavigation(t, `def main()
+	name := 2
+	puts(:end)
+	`+prefix+`tag := :name
+	text := :"#{name}"
+	labels := ({(name): name})
+	puts("#{name}")
+end
+`)
+		})
+	}
+}
+
+func checkLiteralNavigation(t *testing.T, source string) {
+	t.Helper()
 	req := languageservice.SemanticRequest{Source: source, Mode: "go", Path: "main.trb"}
 	docs := []languageservice.SemanticDocument{{Path: req.Path, Source: source, Mode: req.Mode}}
 	lookup := func(string) (languageservice.SemanticDocument, bool) {
