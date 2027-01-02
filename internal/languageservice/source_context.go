@@ -84,58 +84,76 @@ func (c Context) WithoutSources(changed map[string]bool) Context {
 	return withoutHiddenTypes(c, hidden)
 }
 
-// A missing closing delimiter can make the parser treat several lines as
-// a single native statement. If a new declaration follows on its own line,
-// recover only the literal names in that suffix. Keep the original parse
-// and diagnostics, including the offsets used for edits.
-func parseEditorSource(source string) (*ast.Program, []diagnostic.Diagnostic, map[int]bool) {
-	program, problems, names := parseEditorFragment(source)
-	tokens := program.Tokens
-	for _, island := range program.NativeIslands {
-		span := island.Span
-		if !island.WholeStatement || span.Start.Line == span.End.Line {
-			continue
-		}
-		first := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Line > span.Start.Line })
-		for _, item := range tokens[first:] {
-			if item.Span.Start.Offset >= span.End.Offset {
-				break
-			}
-			if item.Lexeme == ":=" {
-				start := strings.LastIndexByte(source[:item.Span.Start.Offset], '\n') + 1
-				_, _, more := parseEditorFragment(source[start:span.End.Offset])
-				for offset := range more {
-					names[start+offset] = true
-				}
-				break
-			}
-		}
-	}
-	return program, problems, names
-}
-
-// A brace block is parsed only after its closing brace arrives. Recover
-// literal names for editor queries on an open block, without changing the
-// actual syntax tree, diagnostic list or any real source offsets.
-func parseEditorFragment(source string) (*ast.Program, []diagnostic.Diagnostic, map[int]bool) {
-	program, problems, names := parser.ParseWithSymbolNames([]byte(source))
-	if len(problems) == 0 || !strings.Contains(source, ":") {
-		return program, problems, names
-	}
+// An open brace block gets a body only when the parser sees its
+// closing brace. Use only real delimiters in the query or fragment.
+func editorClosingBraces(tokens []token.Token) string {
 	depth := 0
-	for _, item := range program.Tokens {
+	for _, item := range tokens {
 		switch item.Lexeme {
 		case "{":
 			depth++
 		case "}":
 			if depth == 0 {
-				return program, problems, names
+				return ""
 			}
 			depth--
 		}
 	}
-	if depth > 0 {
-		maps.Copy(names, parser.SymbolNameOffsets([]byte(source+strings.Repeat("}", depth))))
+	return strings.Repeat("}", depth)
+}
+
+// An unfinished call or array can swallow a later statement, even
+// on the right of an assignment. Recover its literal names without
+// replacing the original syntax tree.
+func recoverStatementLiterals(source string, program *ast.Program, names map[int]bool) {
+	tokens := program.Tokens
+	for _, island := range program.NativeIslands {
+		span := island.Span
+		end := span.End.Offset
+		last := sort.Search(len(tokens), func(i int) bool { return tokens[i].Span.Start.Offset >= end })
+		// Read backwards so each statement gets its own fragment. A
+		// newline in a call can also separate arguments. Split only
+		// at a clear statement boundary.
+		assignment := false
+		for i := last - 1; i >= 0 && tokens[i].Span.Start.Offset > span.Start.Offset; i-- {
+			item := tokens[i]
+			switch item.Lexeme {
+			case ":=", "=", "+=", "-=", "*=", "/=", "||=", "&&=":
+				assignment = true
+			}
+			if item.Kind != token.Newline && item.Lexeme != ";" {
+				continue
+			}
+			isReturn := i+1 < last && tokens[i+1].Lexeme == "return"
+			if !assignment && !isReturn && item.Lexeme != ";" {
+				continue
+			}
+			start := item.Span.End.Offset
+			fragment := source[start:end] + editorClosingBraces(tokens[i+1:last])
+			for offset := range parser.SymbolNameOffsets([]byte(fragment)) {
+				names[start+offset] = true
+			}
+			assignment = false
+			end = start
+			last = i
+		}
+	}
+}
+
+// Repair literal names for editor queries only. Keep the original
+// syntax tree, diagnostics and byte offsets for edits.
+func parseEditorSource(source string) (*ast.Program, []diagnostic.Diagnostic, map[int]bool) {
+	program, problems, names := parser.ParseWithSymbolNames([]byte(source))
+	// A malformed expression may be preserved as native code with no diagnostic.
+	if (len(problems) == 0 && len(program.NativeIslands) == 0) || !strings.Contains(source, ":") {
+		return program, problems, names
+	}
+	recoverStatementLiterals(source, program, names)
+	if braces := editorClosingBraces(program.Tokens); braces != "" {
+		closed := source + braces
+		repaired, _, more := parser.ParseWithSymbolNames([]byte(closed))
+		recoverStatementLiterals(closed, repaired, more)
+		maps.Copy(names, more)
 	}
 	return program, problems, names
 }
