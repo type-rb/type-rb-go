@@ -65,17 +65,21 @@ func Complete(request CompletionRequest) []CompletionItem {
 		// another completion. Honor that binding along with checked submissions.
 		request.Context = WithVisibleImports(request.Context, request.Candidates, request.Source)
 		request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor, request.Mode)
+	}
+	// Resolve both the callee and its arguments in the active interpolation.
+	// A constrained literal can still offer values inside a quoted argument.
+	var region cursorRegion
+	request.Source, region = request.Context.cursorSource(request.Source, request.Cursor)
+	if region == cursorSymbol {
+		return nil
+	}
+	if !request.ImportPathOnly {
 		callRequest = withCallArgumentCandidate(request)
 		if items, ok := completeConstrainedArguments(callRequest); ok {
 			return items
 		}
 	}
-	// Literal arguments have their own completion rules above.
-	// For general suggestions, preserve cursor offsets while exposing only
-	// the active expression inside an unfinished interpolation.
-	var text bool
-	request.Source, text = request.Context.cursorSource(request.Source, request.Cursor)
-	if text {
+	if region == cursorText {
 		return nil
 	}
 	replacement := completionRange(request.Source, request.Cursor)
@@ -150,7 +154,6 @@ func Complete(request CompletionRequest) []CompletionItem {
 	}
 	items := make([]CompletionItem, 0, capacity)
 	if !typePosition {
-		callRequest.Source = request.Source
 		items = append(items, argumentLabels(callRequest, replacement)...)
 	}
 	add := func(symbol Symbol) {
@@ -464,6 +467,9 @@ func unclosedTypeArguments(tokens []token.Token) bool {
 
 func completeConstrainedArguments(request CompletionRequest) ([]CompletionItem, bool) {
 	tokens, _ := lexer.Lex([]byte(request.Source[:request.Cursor]))
+	if inComment(tokens) {
+		return nil, true
+	}
 	significant := completionTokens(tokens)
 	open := innermostOpenCall(significant)
 	if open < 1 {
@@ -596,6 +602,11 @@ func completeLiteralArrayArgument(request CompletionRequest, callName string, to
 	return filterCompletions(items, prefix), true
 }
 
+func inComment(tokens []token.Token) bool {
+	// The lexer always appends EOF, even for an incomplete prefix.
+	return len(tokens) >= 2 && tokens[len(tokens)-2].Kind == token.Comment
+}
+
 func completionTokens(tokens []token.Token) []token.Token {
 	result := make([]token.Token, 0, len(tokens))
 	for _, item := range tokens {
@@ -638,9 +649,12 @@ func completionCallSymbol(tokens []token.Token, open int, request CompletionRequ
 	callee := tokens[open-1]
 	if callee.Lexeme == ">" || callee.Lexeme == ">>" {
 		start := receiverTokenStart(tokens[:open])
+		if request.Context.literalNames[tokens[start].Span.Start.Offset] {
+			return Symbol{}, false
+		}
 		return resolveCompletionTokens(tokens[start:open], checkedSymbolLookup(request.Source, request.Cursor, request.Context), request.Context)
 	}
-	if callee.Kind != token.Identifier {
+	if callee.Kind != token.Identifier || request.Context.literalNames[callee.Span.Start.Offset] {
 		return Symbol{}, false
 	}
 	lookup := checkedSymbolLookup(request.Source, request.Cursor, request.Context)

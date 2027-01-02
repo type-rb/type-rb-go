@@ -99,7 +99,13 @@ func Signatures(request SemanticRequest) (SignatureHelp, bool) {
 		return SignatureHelp{}, false
 	}
 	request.Context = withSourceDeclarations(request.Context, request.Source, request.Cursor, request.Mode)
-	request.Source, _ = request.Context.cursorSource(request.Source, request.Cursor)
+	var region cursorRegion
+	request.Source, region = request.Context.cursorSource(request.Source, request.Cursor)
+	// A quoted argument keeps its surrounding signature. Interpolation
+	// syntax in a quoted Symbol is data, so it has no active call.
+	if region == cursorSymbol {
+		return SignatureHelp{}, false
+	}
 	// Keep the active label when the cursor moves into its spelling.
 	end := request.Cursor
 	word := completionRange(request.Source, request.Cursor)
@@ -111,9 +117,13 @@ func Signatures(request SemanticRequest) (SignatureHelp, bool) {
 		}
 	}
 	tokens, _ := lexer.Lex([]byte(request.Source[:end]))
+	if inComment(tokens) {
+		return SignatureHelp{}, false
+	}
 	significant := completionTokens(tokens)
+	classifyLiteralNames(significant, request.Context.literalNames)
 	open := innermostOpenCall(significant)
-	if open < 1 {
+	if open < 1 || !inCallArguments(significant[open+1:]) {
 		return SignatureHelp{}, false
 	}
 	call, ok := completionCallSymbol(significant, open, CompletionRequest{
@@ -206,7 +216,7 @@ func Definition(request SemanticRequest) (DefinitionInfo, bool) {
 func definitionTokenAt(request SemanticRequest, tokens []token.Token) ([]token.Token, token.Token, bool) {
 	item, ok := semanticTokenAt(tokens, request.Cursor)
 	if ok && item.Kind == token.String {
-		if source, text := request.Context.cursorSource(request.Source, request.Cursor); !text && source != request.Source {
+		if source, region := request.Context.cursorSource(request.Source, request.Cursor); region == cursorCode && source != request.Source {
 			tokens, _ = lexer.Lex([]byte(source))
 			item, ok = semanticTokenAt(tokens, request.Cursor)
 		}
@@ -618,13 +628,26 @@ func innermostLexicalScope(scopes []lexicalScopeRange, offset int) lexicalScopeR
 	return result
 }
 
-// A local becomes visible after its initializer. Keep the active := at
-// each nesting level so a newline inside an argument or block cannot
-// make the new name hide the one used to compute its value.
-func activeInitializers(tokens []token.Token, scopes []lexicalScopeRange, cursor int) []int {
-	active := []int{-1}
+type initializerState uint8
+
+const (
+	readingInitializer initializerState = iota + 1
+	interruptedInitializer
+)
+
+// A local becomes visible after its initializer. Track the active := in
+// each argument, collection and block so a continued value can still read
+// an outer binding. A new statement inside an unclosed argument or
+// collection leaves the local's type unknown, but still hides that binding.
+func activeInitializers(tokens []token.Token, scopes []lexicalScopeRange, cursor int) map[int]initializerState {
+	type frame struct {
+		operator int
+		group    bool
+	}
+	active := []frame{{operator: -1}}
+	states := make(map[int]initializerState)
 	nextScope := 1
-	for _, item := range tokens {
+	for index, item := range tokens {
 		start := item.Span.Start.Offset
 		if start >= cursor {
 			break
@@ -632,30 +655,59 @@ func activeInitializers(tokens []token.Token, scopes []lexicalScopeRange, cursor
 		if item.Kind == token.String || item.Kind == token.Comment {
 			continue
 		}
+		top := &active[len(active)-1]
 		if nextScope < len(scopes) && scopes[nextScope].Start == start {
 			kind := scopes[nextScope].Kind
 			nextScope++
 			if kind != "" {
-				active = append(active, -1)
+				active = append(active, frame{operator: -1})
 			} else {
-				active[len(active)-1] = -1 // next branch of if or case
+				top.operator = -1 // next branch of if or case
 			}
 			continue
 		}
+
+		if statementBoundary(item) {
+			// A statement inside a block belongs to that block.
+			for i := len(active) - 1; i > 0 && active[i].group; i-- {
+				parent := &active[i-1]
+				if parent.operator >= 0 {
+					states[tokens[parent.operator].Span.Start.Offset] = interruptedInitializer
+					parent.operator = -1
+				}
+			}
+		}
 		switch {
 		case item.Lexeme == ":=":
-			active[len(active)-1] = start
+			top.operator = index
 		case item.Kind == token.Newline || item.Lexeme == ";":
-			active[len(active)-1] = -1
+			if op := top.operator; op >= 0 {
+				if item.Kind == token.Newline && parser.ContinuesExpression(tokens[op+1:index]) {
+					continue
+				}
+				if previousSemanticToken(tokens, index-1) == op {
+					states[tokens[op].Span.Start.Offset] = interruptedInitializer
+				}
+				top.operator = -1
+			}
 		case item.Lexeme == "(" || item.Lexeme == "[" || item.Lexeme == "{":
-			active = append(active, -1)
+			active = append(active, frame{operator: -1, group: true})
 		case item.Lexeme == ")" || item.Lexeme == "]" || item.Lexeme == "}" || item.Lexeme == "end":
 			if len(active) > 1 {
 				active = active[:len(active)-1]
 			}
 		}
 	}
-	return active
+	for _, entry := range active {
+		if entry.operator >= 0 {
+			states[tokens[entry.operator].Span.Start.Offset] = readingInitializer
+		}
+	}
+	return states
+}
+
+func statementBoundary(item token.Token) bool {
+	return item.Kind != token.String && (assignmentOperator(item.Lexeme) || item.Lexeme == "return" || item.Lexeme == ";")
 }
 
 type lexicalAssignment struct {
@@ -666,10 +718,10 @@ type lexicalAssignment struct {
 // Work from each := so that a type name cannot become a second binding,
 // even if the annotation is still missing a closing >. Both callers pass
 // significant tokens. Key by byte offset for use with the original stream.
-func lexicalAssignments(tokens []token.Token, initializers []int) map[int]lexicalAssignment {
+func lexicalAssignments(tokens []token.Token, initializers map[int]initializerState) map[int]lexicalAssignment {
 	bindings := make(map[int]lexicalAssignment)
 	for op, item := range tokens {
-		if item.Lexeme != ":=" || op == 0 || slices.Contains(initializers, item.Span.Start.Offset) {
+		if item.Lexeme != ":=" || op == 0 || initializers[item.Span.Start.Offset] == readingInitializer {
 			continue
 		}
 		name := op - 1
@@ -685,6 +737,9 @@ func lexicalAssignments(tokens []token.Token, initializers []int) map[int]lexica
 				typ = types.Type{Kind: types.Invalid}
 			}
 			name = colon - 1
+		}
+		if initializers[item.Span.Start.Offset] == interruptedInitializer {
+			typ = types.Type{Kind: types.Invalid}
 		}
 		if tokens[name].Kind == token.Identifier {
 			bindings[tokens[name].Span.Start.Offset] = lexicalAssignment{operator: op, annotation: typ}
@@ -820,6 +875,27 @@ func semanticDetail(symbol Symbol) string {
 		return symbol.Type.String()
 	}
 	return symbol.Name
+}
+
+// A new statement cannot be an argument to an unfinished call. A
+// declaration inside a completed block belongs to that block instead.
+func inCallArguments(tokens []token.Token) bool {
+	if unclosedDelimiter(tokens, "[", "]") >= 0 || unclosedDelimiter(tokens, "{", "}") >= 0 {
+		return false
+	}
+	var scopes []lexicalScopeRange
+	for _, item := range tokens {
+		if !statementBoundary(item) {
+			continue
+		}
+		if scopes == nil {
+			scopes = lexicalScopeRanges(tokens)
+		}
+		if !innermostLexicalScope(scopes, item.Span.Start.Offset).Closed {
+			return false
+		}
+	}
+	return true
 }
 
 func activeCallParameter(call *CallInfo, arguments [][]token.Token) int {

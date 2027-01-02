@@ -693,12 +693,26 @@ func TestCompletionUsesCandidateCalleeArgumentMetadata(t *testing.T) {
 		},
 	}}
 
-	literalSource := `configure("fa`
-	literal, ok := findCompletion(languageservice.Complete(languageservice.CompletionRequest{
-		Source: literalSource, Cursor: len(literalSource), Mode: "go", Candidates: candidates,
-	}), "fast")
-	if !ok || literal.Kind != languageservice.CompletionValue {
-		t.Fatalf("candidate callee literal completion=%#v, ok=%v", literal, ok)
+	for _, tc := range []struct {
+		src  string
+		want bool
+	}{
+		{`configure("fa`, true},
+		{"configure( # values\n \"fa", true},
+		{"configure( # fa", false},
+		{`:configure("fa`, false},
+		{`"📚 #{configure("fa`, true},
+		{`"📚 #{:configure("fa`, false},
+		{`:"#{configure("fa`, false},
+	} {
+		results := languageservice.Complete(languageservice.CompletionRequest{
+			Source: tc.src, Cursor: len(tc.src), Mode: "go", Candidates: candidates,
+		})
+		literal, ok := findCompletion(results, "fast")
+		if ok != tc.want || ok && (literal.Kind != languageservice.CompletionValue ||
+			literal.Replacement.Start != len(tc.src)-2 || literal.Replacement.End != len(tc.src)) {
+			t.Errorf("fast for %q: got %+v, visible=%v, want %v", tc.src, literal, ok, tc.want)
+		}
 	}
 }
 

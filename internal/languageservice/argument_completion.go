@@ -1,26 +1,23 @@
 package languageservice
 
-import (
-	"strings"
-
-	"github.com/type-rb/type-rb-go/internal/lexer"
-)
+import "github.com/type-rb/type-rb-go/internal/lexer"
 
 // Offer labels only at the beginning of an argument. A comma inside an
 // array, another call or a block does not advance this parameter list.
 func argumentLabels(request CompletionRequest, replacement OffsetRange) []CompletionItem {
-	before := strings.TrimRight(request.Source[:replacement.Start], " \t\r\n")
-	if !strings.HasSuffix(before, "(") && !strings.HasSuffix(before, ",") {
-		return nil
-	}
 	raw, _ := lexer.Lex([]byte(request.Source))
 	tokens := completionTokens(raw)
 	at := 0
 	for at < len(tokens) && tokens[at].Span.Start.Offset < replacement.Start {
 		at++
 	}
+	// A line comment between arguments does not consume the next slot.
+	if at == 0 || tokens[at-1].Lexeme != "(" && tokens[at-1].Lexeme != "," {
+		return nil
+	}
+	classifyLiteralNames(tokens[:at], request.Context.literalNames)
 	open := innermostOpenCall(tokens[:at])
-	if open < 1 || declarationParameterList(tokens, open) {
+	if open < 1 || declarationParameterList(tokens, open) || !inCallArguments(tokens[open+1:at]) {
 		return nil
 	}
 	preceding := splitCompletionArguments(tokens[open+1 : at])
