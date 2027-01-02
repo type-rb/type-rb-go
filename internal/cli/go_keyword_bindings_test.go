@@ -36,6 +36,20 @@ end
 	runPortableExecutionCase(t, source, "7\n11\n8\n9\n30\n3\n4\n10\n3\n", "")
 }
 
+func TestTypeIdentifierAcrossBackendsAndREPL(t *testing.T) {
+	source := `def display(mut type: String): String
+type = type.upcase()
+return type
+end
+def main()
+type := "Ada"
+puts(display(type))
+puts(type)
+end
+`
+	runPortableExecutionCase(t, source, "ADA\nAda\n", "")
+}
+
 func TestIterationBindingsShadowReceiversAcrossBackendsAndREPL(t *testing.T) {
 	source := `def main()
 values := [10, 20]

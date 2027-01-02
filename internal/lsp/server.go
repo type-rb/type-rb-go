@@ -2093,7 +2093,7 @@ var renameReservedWords = map[string]bool{
 	"fn": true, "for": true, "if": true, "implements": true, "import": true,
 	"interface": true, "module": true, "mut": true, "next": true, "nil": true,
 	"not": true, "or": true, "readonly": true, "record": true, "return": true,
-	"self": true, "then": true, "true": true, "try": true, "type": true,
+	"self": true, "then": true, "true": true, "try": true,
 	"alias": true, "newtype": true,
 	"unless": true, "until": true, "when": true, "while": true,
 }
